@@ -8,7 +8,9 @@ import android.graphics.HardwareBufferRenderer
 import android.graphics.HardwareRenderer
 import android.graphics.PixelFormat
 import android.graphics.RenderNode
+import android.hardware.DataSpace
 import android.hardware.HardwareBuffer
+import android.media.Image
 import android.media.ImageReader
 import android.os.Build
 import androidx.annotation.RequiresApi
@@ -65,55 +67,131 @@ internal object Baker {
      */
     fun renderText(node: RenderNode, width: Int, height: Int): Bitmap? {
         if (width <= 0 || height <= 0) return null
-        return if (Build.VERSION.SDK_INT >= 34) Api34.renderText(node, width, height) else render(node, width, height)
+        return if (Build.VERSION.SDK_INT >= 34) Api34.renderText(node, width, height) else Api33.renderText(node, width, height)
     }
 
     /** Frees the kept text buffer on the ink thread, after what is queued there. Any thread. */
-    fun dropText(work: Work) {
-        if (Build.VERSION.SDK_INT >= 34) onInkThread(work) { Api34.dropText() }
+    fun dropText(work: Work) = onInkThread(work) {
+        if (Build.VERSION.SDK_INT >= 34) Api34.dropText() else Api33.dropText()
     }
 
     /** On a background thread: draws `node` into a new buffer and waits for the graphics chip to finish it. */
     private fun draw(node: RenderNode, width: Int, height: Int): Bitmap? =
-        if (Build.VERSION.SDK_INT >= 34) Api34.draw(node, width, height) else drawLegacy(node, width, height)
+        if (Build.VERSION.SDK_INT >= 34) Api34.draw(node, width, height) else Api33.draw(node, width, height)
 
-    /** API 29–33 GPU-accelerated offscreen rendering via HardwareRenderer + ImageReader. */
-    private fun drawLegacy(node: RenderNode, width: Int, height: Int): Bitmap? {
-        val root = RenderNode("bake").neverDarkened()
-        root.setPosition(0, 0, width, height)
-        val c = root.beginRecording(width, height)
-        try {
-            c.drawColor(Color.TRANSPARENT, BlendMode.CLEAR)
-            c.drawRenderNode(node)
-        } finally { root.endRecording() }
-        val reader = ImageReader.newInstance(
-            width, height, PixelFormat.RGBA_8888, 1,
-            HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT,
-        )
-        val renderer = HardwareRenderer()
-        try {
-            renderer.setContentRoot(root)
-            renderer.setSurface(reader.surface)
-            val status = renderer.createRenderRequest().setWaitForPresent(true).syncAndDraw()
-            if (status != HardwareRenderer.SYNC_OK && status != HardwareRenderer.SYNC_REDRAW_REQUESTED) return null
-            val image = reader.acquireNextImage() ?: return null
+    /**
+     * API 33 GPU-accelerated offscreen rendering via HardwareRenderer + ImageReader, translucent (`isOpaque = false`) and
+     * sRGB so inked text and paper layers match API 34+'s HardwareBufferRenderer pixel for pixel.
+     */
+    private object Api33 {
+        private var textReader: ImageReader? = null
+        private var textRenderer: HardwareRenderer? = null
+        private var textImage: Image? = null
+        private var textW = 0
+        private var textH = 0
+        private var drawRenderer: HardwareRenderer? = null
+
+        fun renderText(node: RenderNode, width: Int, height: Int): Bitmap? = try {
+            textImage?.close()
+            textImage = null
+            if (textReader == null || textW != width || textH != height) {
+                textRenderer?.let { it.setSurface(null); it.destroy() }
+                textReader?.close()
+                val reader = readerOf(width, height, 2)
+                val renderer = HardwareRenderer().apply {
+                    isOpaque = false
+                    setSurface(reader.surface)
+                }
+                textReader = reader
+                textRenderer = renderer
+                textW = width
+                textH = height
+            }
+            renderWith(textRenderer!!, textReader!!, node, width, height, keepImage = true)
+        } catch (e: Exception) {
+            null
+        }
+
+        fun dropText() {
+            textImage?.close()
+            textImage = null
+            textRenderer?.let { it.setSurface(null); it.destroy() }
+            textRenderer = null
+            textReader?.close()
+            textReader = null
+            textW = 0
+            textH = 0
+            drawRenderer?.let { it.setSurface(null); it.destroy() }
+            drawRenderer = null
+        }
+
+        fun draw(node: RenderNode, width: Int, height: Int): Bitmap? {
+            val reader = readerOf(width, height, 1)
+            val renderer = drawRenderer ?: HardwareRenderer().apply { isOpaque = false }.also { drawRenderer = it }
             try {
-                val drawn = image.fence.use { it.await(Duration.ofSeconds(5)) }
-                if (!drawn) return null
-                val buffer = image.hardwareBuffer ?: return null
-                return try {
-                    Bitmap.wrapHardwareBuffer(buffer, SRGB)
+                renderer.setSurface(reader.surface)
+                return renderWith(renderer, reader, node, width, height, keepImage = false)
+            } finally {
+                renderer.setSurface(null)
+                renderer.clearContent()
+                reader.close()
+            }
+        }
+
+        private fun readerOf(width: Int, height: Int, maxImages: Int): ImageReader = try {
+            ImageReader.Builder(width, height)
+                .setMaxImages(maxImages)
+                .setDefaultHardwareBufferFormat(HardwareBuffer.RGBA_8888)
+                .setDefaultDataSpace(DataSpace.DATASPACE_SRGB)
+                .setUsage(USAGE)
+                .build()
+        } catch (_: Throwable) {
+            ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, maxImages, USAGE)
+        }
+
+        private fun renderWith(renderer: HardwareRenderer, reader: ImageReader, node: RenderNode, width: Int, height: Int, keepImage: Boolean): Bitmap? {
+            val root = RenderNode("bake").neverDarkened()
+            root.setPosition(0, 0, width, height)
+            val c = root.beginRecording(width, height)
+            try {
+                c.drawColor(Color.TRANSPARENT, BlendMode.CLEAR)
+                c.drawRenderNode(node)
+            } finally {
+                root.endRecording()
+            }
+            try {
+                renderer.setContentRoot(root)
+                var status = renderer.createRenderRequest().setVsyncTime(System.nanoTime()).setWaitForPresent(true).syncAndDraw()
+                if (status != HardwareRenderer.SYNC_OK && status != HardwareRenderer.SYNC_REDRAW_REQUESTED) return null
+                var image = reader.acquireLatestImage()
+                if (image == null && status == HardwareRenderer.SYNC_REDRAW_REQUESTED) {
+                    status = renderer.createRenderRequest().setVsyncTime(System.nanoTime()).setWaitForPresent(true).syncAndDraw()
+                    if (status != HardwareRenderer.SYNC_OK && status != HardwareRenderer.SYNC_REDRAW_REQUESTED) return null
+                    image = reader.acquireLatestImage()
+                }
+                val acquired = image ?: return null
+                var handed = false
+                try {
+                    // An empty (invalid) SyncFence means the buffer is already ready; SyncFence.await returns false on one.
+                    val drawn = acquired.fence.use { !it.isValid || it.await(Duration.ofSeconds(5)) }
+                    if (!drawn) return null
+                    val buffer = acquired.hardwareBuffer ?: return null
+                    val bitmap = try {
+                        Bitmap.wrapHardwareBuffer(buffer, SRGB)
+                    } finally {
+                        buffer.close()
+                    }
+                    if (keepImage && bitmap != null) {
+                        textImage = acquired
+                        handed = true
+                    }
+                    return bitmap
                 } finally {
-                    buffer.close()
+                    if (!handed) acquired.close()
                 }
             } finally {
-                image.close()
+                root.discardDisplayList()
             }
-        } finally {
-            renderer.setSurface(null)
-            renderer.destroy()
-            reader.close()
-            root.discardDisplayList()
         }
     }
 
@@ -128,7 +206,7 @@ internal object Baker {
             return try {
                 if (textBuffer == null || textW != width || textH != height) {
                     textRenderer?.close(); textBuffer?.close()
-                    val b = HardwareBuffer.create(width, height, HardwareBuffer.RGBA_8888, 1, HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT)
+                    val b = HardwareBuffer.create(width, height, HardwareBuffer.RGBA_8888, 1, USAGE)
                     textBuffer = b
                     textRenderer = HardwareBufferRenderer(b)
                     textW = width; textH = height
@@ -144,7 +222,7 @@ internal object Baker {
         }
 
         fun draw(node: RenderNode, width: Int, height: Int): Bitmap? {
-            val buffer = HardwareBuffer.create(width, height, HardwareBuffer.RGBA_8888, 1, HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT)
+            val buffer = HardwareBuffer.create(width, height, HardwareBuffer.RGBA_8888, 1, USAGE)
             val renderer = HardwareBufferRenderer(buffer)
             try {
                 return drawWith(renderer, buffer, node, width, height)
@@ -207,6 +285,7 @@ internal object Baker {
     }
 
     private val SRGB: ColorSpace = ColorSpace.get(ColorSpace.Named.SRGB)
+    private const val USAGE = HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT
     private const val WAIT_NS = 5_000_000_000L
     /** Alpha (of 255) above which a pixel counts as drawn. */
     private const val FAINT = 24
@@ -215,11 +294,11 @@ internal object Baker {
 }
 
 /**
- * Keeps Android's forced dark theme from recoloring a node drawn off screen. From API 37 the system darkens light-themed
- * apps while the phone is dark, and a page of light text on nothing was taken for a light background (light text came
- * out dark red-brown on night pages). The window itself opts out in styles.xml (forceDarkAllowed).
+ * Keeps Android's forced dark theme (and OEM force-dark modes on Android 13+) from recoloring a node drawn off screen: a
+ * page of light text on nothing can be taken for a light background (light text came out dark red-brown on night pages).
+ * The window itself opts out in styles.xml (forceDarkAllowed).
  */
 internal fun RenderNode.neverDarkened(): RenderNode {
-    if (Build.VERSION.SDK_INT >= 37) setForceDarkAllowed(false)
+    setForceDarkAllowed(false)
     return this
 }

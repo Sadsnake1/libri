@@ -350,21 +350,33 @@ internal class PdfFile(source: ByteSource) {
         return bytes.range(s.start, s.length.toInt())
     }
 
-    /** A stream decoded: no filter, or Flate with or without a PNG predictor. Anything else is not followed. */
+    /** A stream decoded: no filter, ASCIIHex, ASCII85, and/or Flate (with or without a PNG predictor). */
     fun decoded(s: PdfStream, most: Int): ByteArray {
         val filters = filterNames(s.dict["Filter"])
-        val raw = raw(s, most)
-        if (filters.isEmpty()) return raw
-        if (filters.size != 1 || filters[0] != "FlateDecode") throw PdfBroken("a filter not followed: $filters")
-        val inflated = inflate(raw, most)
-        val parms = resolve(s.dict["DecodeParms"]).let { if (it is List<*>) resolve(it.firstOrNull()) else it } as? PdfDict
-        val predictor = number(parms?.get("Predictor"))?.toInt() ?: 1
-        if (predictor <= 1) return inflated
-        if (predictor < 10) throw PdfBroken("a TIFF predictor")
-        val colors = number(parms?.get("Colors"))?.toInt() ?: 1
-        val bits = number(parms?.get("BitsPerComponent"))?.toInt() ?: 8
-        val columns = number(parms?.get("Columns"))?.toInt() ?: 1
-        return unpredict(inflated, colors, bits, columns)
+        var data = raw(s, most)
+        if (filters.isEmpty()) return data
+        val parmsList = resolve(s.dict["DecodeParms"]).let { if (it is List<*>) it else listOf(it) }
+        for ((i, filter) in filters.withIndex()) {
+            data = when (filter) {
+                "ASCIIHexDecode", "AHx" -> asciiHex(data, most)
+                "ASCII85Decode", "A85" -> ascii85(data, most)
+                "FlateDecode", "Fl" -> {
+                    val inflated = inflate(data, most)
+                    val parms = resolve(parmsList.getOrNull(i)) as? PdfDict
+                    val predictor = number(parms?.get("Predictor"))?.toInt() ?: 1
+                    if (predictor <= 1) inflated
+                    else if (predictor < 10) throw PdfBroken("a TIFF predictor")
+                    else unpredict(
+                        inflated,
+                        number(parms?.get("Colors"))?.toInt() ?: 1,
+                        number(parms?.get("BitsPerComponent"))?.toInt() ?: 8,
+                        number(parms?.get("Columns"))?.toInt() ?: 1,
+                    )
+                }
+                else -> throw PdfBroken("a filter not followed: $filters")
+            }
+        }
+        return data
     }
 
     fun filterNames(v: Any?): List<String> = when (val f = resolve(v)) {
@@ -669,6 +681,65 @@ internal class PdfFile(source: ByteSource) {
                 prior = row
             }
             return out
+        }
+
+        fun asciiHex(data: ByteArray, most: Int): ByteArray {
+            val out = ByteArrayOutputStream(minOf(most, data.size / 2 + 1))
+            var high = -1
+            for (b in data) {
+                val c = b.toInt() and 0xFF
+                if (c == '>'.code) break
+                val v = PdfLexer.hexValue(c)
+                if (v < 0) continue
+                if (high < 0) high = v else {
+                    if (out.size() >= most) throw PdfBroken("a stream decodes past the limit")
+                    out.write((high shl 4) or v)
+                    high = -1
+                }
+            }
+            if (high >= 0) {
+                if (out.size() >= most) throw PdfBroken("a stream decodes past the limit")
+                out.write(high shl 4)
+            }
+            return out.toByteArray()
+        }
+
+        fun ascii85(data: ByteArray, most: Int): ByteArray {
+            val out = ByteArrayOutputStream(minOf(most, data.size))
+            val tuple = IntArray(5)
+            var count = 0
+            var i = 0
+            while (i < data.size) {
+                val c = data[i++].toInt() and 0xFF
+                if (PdfLexer.isSpace(c)) continue
+                if (c == '~'.code) break
+                if (c == 'z'.code && count == 0) {
+                    if (out.size() + 4 > most) throw PdfBroken("a stream decodes past the limit")
+                    repeat(4) { out.write(0) }
+                    continue
+                }
+                if (c !in 33..117) throw PdfBroken("bad ASCII85 byte")
+                tuple[count++] = c - 33
+                if (count == 5) {
+                    if (out.size() + 4 > most) throw PdfBroken("a stream decodes past the limit")
+                    var v = 0L
+                    for (k in 0..4) v = v * 85L + tuple[k]
+                    out.write(((v ushr 24) and 0xFF).toInt())
+                    out.write(((v ushr 16) and 0xFF).toInt())
+                    out.write(((v ushr 8) and 0xFF).toInt())
+                    out.write((v and 0xFF).toInt())
+                    count = 0
+                }
+            }
+            if (count >= 2) {
+                for (k in count..4) tuple[k] = 84
+                var v = 0L
+                for (k in 0..4) v = v * 85L + tuple[k]
+                val emit = count - 1
+                if (out.size() + emit > most) throw PdfBroken("a stream decodes past the limit")
+                for (k in 0 until emit) out.write(((v ushr (24 - k * 8)) and 0xFF).toInt())
+            }
+            return out.toByteArray()
         }
     }
 }

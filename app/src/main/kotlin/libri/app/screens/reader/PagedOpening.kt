@@ -77,9 +77,11 @@ private fun PagedScreen.openPdf(file: FileChannel) {
     app.threads.reading {
         val made = runCatching {
             val descriptor = descriptor(book.file.uri) ?: throw IOException(Strings.Errors.MISSING)
+            val s = ChannelSource(file)
+            source = s
             // Whatever the renderer throws (a locked PDF throws a SecurityException), the descriptor is closed.
             val d = try {
-                PdfDoc(descriptor)
+                PdfDoc(descriptor, s)
             } catch (e: Exception) {
                 // A failing close must not replace the reason thrown below.
                 runCatching { descriptor.close() }
@@ -89,8 +91,6 @@ private fun PagedScreen.openPdf(file: FileChannel) {
             if (d.locked) throw BookError(BookError.Kind.Locked, "asks for a password")
             val n = d.pageCount
             if (n <= 0) throw BookError(BookError.Kind.Damaged, "no pages")
-            val s = ChannelSource(file)
-            source = s
             val scans = PdfScans(s)
             val start = pdfStart(n)
             val pp = PdfPages(d, scans, s, app.pictures, t, app.threads, context, app.made, book.fileKey, n)
