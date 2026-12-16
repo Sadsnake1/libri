@@ -7,9 +7,11 @@ import android.media.MediaCodecInfo
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
+import androidx.annotation.RequiresApi
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.inspector.MediaExtractorCompat
 import libri.core.audio.Landing
@@ -230,7 +232,7 @@ class AudioDecode(private val context: Context) {
             val over = CountDownLatch(1)
             val decoder = MediaCodec.createDecoderByType(mime).also { codec = it }
             val many = batches(decoder, mime)
-            if (many) {
+            if (many && Build.VERSION.SDK_INT >= 35) {
                 val frame = if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) else FRAME_IN
                 val out = FRAMES * FRAME_OUT * maxOf(1, state.channels) * 2
                 format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, FRAMES * frame)
@@ -298,7 +300,7 @@ class AudioDecode(private val context: Context) {
         private fun input(c: MediaCodec, i: Int) {
             if (inputDone || state.full) return
             val buffer = c.getInputBuffer(i)!!
-            if (many) { queueMany(c, i, buffer); return }
+            if (many && Build.VERSION.SDK_INT >= 35) { queueMany(c, i, buffer); return }
             val size = extractor.read(buffer)
             if (size < 0) {
                 c.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
@@ -310,6 +312,7 @@ class AudioDecode(private val context: Context) {
         }
 
         /** As many frames as the buffer holds, up to FRAMES, each its own entry; the end marked on the last. */
+        @RequiresApi(35)
         private fun queueMany(c: MediaCodec, i: Int, buffer: ByteBuffer) {
             val frames = java.util.ArrayDeque<MediaCodec.BufferInfo>()
             var at = 0
@@ -396,7 +399,8 @@ class AudioDecode(private val context: Context) {
      * asked is fed one frame a buffer, which every decoder takes.
      */
     private fun batches(decoder: MediaCodec, mime: String): Boolean =
-        runCatching { decoder.codecInfo.getCapabilitiesForType(mime).isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_MultipleFrames) }
+        if (Build.VERSION.SDK_INT < 35) false
+        else runCatching { decoder.codecInfo.getCapabilitiesForType(mime).isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_MultipleFrames) }
             .getOrDefault(false)
 
     companion object {

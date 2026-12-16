@@ -1,6 +1,7 @@
 package libri.app.page
 
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityEvent
@@ -87,10 +88,12 @@ internal class PageAccess(private val view: PageView) : AccessibilityNodeProvide
         info.addAction(if (focused == virtualViewId) AccessibilityAction.ACTION_CLEAR_ACCESSIBILITY_FOCUS else AccessibilityAction.ACTION_ACCESSIBILITY_FOCUS)
         boundsOf(piece)
         info.setBoundsInScreen(bounds)
-        val inWindow = Rect(bounds)
-        view.rootView.getLocationOnScreen(location)
-        inWindow.offset(-location[0], -location[1])
-        info.setBoundsInWindow(inWindow)
+        if (Build.VERSION.SDK_INT >= 34) {
+            val inWindow = Rect(bounds)
+            view.rootView.getLocationOnScreen(location)
+            inWindow.offset(-location[0], -location[1])
+            info.setBoundsInWindow(inWindow)
+        }
         return info
     }
 

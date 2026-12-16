@@ -8,7 +8,11 @@ import android.graphics.RectF
 import android.graphics.pdf.LoadParams
 import android.graphics.pdf.PdfRenderer
 import android.graphics.pdf.models.selection.SelectionBoundary
+import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.ext.SdkExtensions
+import androidx.annotation.RequiresApi
+import androidx.annotation.RequiresExtension
 import libri.engine.book.ContentsEntry
 import libri.engine.io.ByteSource
 import libri.engine.pages.PdfOutline
@@ -43,8 +47,9 @@ class PdfDoc(private val descriptor: ParcelFileDescriptor) {
     @Synchronized
     fun unlock(password: String): Boolean {
         if (!locked) return true
+        if (Build.VERSION.SDK_INT < 35 || SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) < 13) return false
         return try {
-            renderer = PdfRenderer(descriptor, LoadParams.Builder().setPassword(password).build())
+            renderer = Api35.unlock(descriptor, password)
             locked = false
             true
         } catch (e: SecurityException) {
@@ -72,31 +77,24 @@ class PdfDoc(private val descriptor: ParcelFileDescriptor) {
 
     /** The page's words, as the renderer reads them. */
     @Synchronized
-    fun text(page: Int): String = open(page).textContents.joinToString("") { it.text }
+    fun text(page: Int): String =
+        if (Build.VERSION.SDK_INT >= 35 && SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 13) Api35.text(open(page)) else ""
 
     /**
      * Every match of `query` on a page, in the page's order (the renderer's search, which ignores case): where each starts
      * in the page's text ([text]) and its rectangles, four numbers each, in page points.
      */
     @Synchronized
-    fun matches(page: Int, query: String): List<PdfMatch> = open(page).searchText(query).map { m -> PdfMatch(m.textStartIndex, boxesOf(m.bounds)) }
+    fun matches(page: Int, query: String): List<PdfMatch> =
+        if (Build.VERSION.SDK_INT >= 35 && SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 13) Api35.matches(open(page), query, ::boxesOf) else emptyList()
 
     /**
      * The words between two points of a page (page points), or the word at a point when both are the same: their text
      * and rectangles. Null where there is no text (a scanned page) or nothing under the points.
      */
     @Synchronized
-    fun select(page: Int, x0: Float, y0: Float, x1: Float, y1: Float): PdfMatch? {
-        val p = open(page)
-        val s = p.selectContent(
-            SelectionBoundary(Point(x0.toInt(), y0.toInt())),
-            SelectionBoundary(Point(x1.toInt(), y1.toInt())),
-        ) ?: return null
-        val parts = s.selectedTextContents
-        val text = parts.joinToString("") { it.text }
-        if (text.isBlank()) return null
-        return PdfMatch(0, boxesOf(parts.flatMap { it.bounds }), text)
-    }
+    fun select(page: Int, x0: Float, y0: Float, x1: Float, y1: Float): PdfMatch? =
+        if (Build.VERSION.SDK_INT >= 35 && SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 13) Api35.select(open(page), x0, y0, x1, y1, ::boxesOf) else null
 
     /** Rectangles as four numbers each: left, top, right, bottom. */
     private fun boxesOf(rects: List<RectF>): FloatArray {
@@ -107,12 +105,38 @@ class PdfDoc(private val descriptor: ParcelFileDescriptor) {
 
     /** The page's links: where each lies (rectangles in page points) and where it goes. */
     @Synchronized
-    fun links(page: Int): List<PdfLink> {
-        val p = open(page)
-        val out = ArrayList<PdfLink>()
-        for (l in p.gotoLinks) out += PdfLink(l.destination.pageNumber, null, l.bounds.map { RectF(it) })
-        for (l in p.linkContents) out += PdfLink(-1, l.uri.toString(), l.bounds.map { RectF(it) })
-        return out
+    fun links(page: Int): List<PdfLink> =
+        if (Build.VERSION.SDK_INT >= 35 && SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 13) Api35.links(open(page)) else emptyList()
+
+    @RequiresApi(35)
+    @RequiresExtension(extension = Build.VERSION_CODES.S, version = 13)
+    private object Api35 {
+        fun unlock(descriptor: ParcelFileDescriptor, password: String): PdfRenderer =
+            PdfRenderer(descriptor, LoadParams.Builder().setPassword(password).build())
+
+        fun text(page: PdfRenderer.Page): String =
+            page.textContents.joinToString("") { it.text }
+
+        fun matches(page: PdfRenderer.Page, query: String, boxesOf: (List<RectF>) -> FloatArray): List<PdfMatch> =
+            page.searchText(query).map { m -> PdfMatch(m.textStartIndex, boxesOf(m.bounds)) }
+
+        fun select(page: PdfRenderer.Page, x0: Float, y0: Float, x1: Float, y1: Float, boxesOf: (List<RectF>) -> FloatArray): PdfMatch? {
+            val s = page.selectContent(
+                SelectionBoundary(Point(x0.toInt(), y0.toInt())),
+                SelectionBoundary(Point(x1.toInt(), y1.toInt())),
+            ) ?: return null
+            val parts = s.selectedTextContents
+            val text = parts.joinToString("") { it.text }
+            if (text.isBlank()) return null
+            return PdfMatch(0, boxesOf(parts.flatMap { it.bounds }), text)
+        }
+
+        fun links(page: PdfRenderer.Page): List<PdfLink> {
+            val out = ArrayList<PdfLink>()
+            for (l in page.gotoLinks) out += PdfLink(l.destination.pageNumber, null, l.bounds.map { RectF(it) })
+            for (l in page.linkContents) out += PdfLink(-1, l.uri.toString(), l.bounds.map { RectF(it) })
+            return out
+        }
     }
 
     /** The contents list, read from the file by the engine (it does not pass through the renderer). */

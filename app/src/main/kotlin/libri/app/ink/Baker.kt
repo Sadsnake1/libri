@@ -5,14 +5,18 @@ import android.graphics.BlendMode
 import android.graphics.Color
 import android.graphics.ColorSpace
 import android.graphics.HardwareBufferRenderer
+import android.graphics.HardwareRenderer
+import android.graphics.PixelFormat
 import android.graphics.RenderNode
 import android.hardware.HardwareBuffer
+import android.media.ImageReader
 import android.os.Build
+import androidx.annotation.RequiresApi
 import libri.engine.book.Work
 import java.time.Duration
 import java.util.concurrent.Executor
 
-/** Renders a RenderNode into a picture on the graphics chip, off the main thread (HardwareBufferRenderer). */
+/** Renders a RenderNode into a picture on the graphics chip, off the main thread (HardwareBufferRenderer on API 34+, HardwareRenderer on API 33). */
 internal object Baker {
     /**
      * Renders `node` on the ink thread (not the pool the page index fills) and hands the picture to `done` on the main
@@ -61,68 +65,122 @@ internal object Baker {
      */
     fun renderText(node: RenderNode, width: Int, height: Int): Bitmap? {
         if (width <= 0 || height <= 0) return null
-        return try {
-            if (textBuffer == null || textW != width || textH != height) {
-                textRenderer?.close(); textBuffer?.close()
-                val b = HardwareBuffer.create(width, height, HardwareBuffer.RGBA_8888, 1, HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT)
-                textBuffer = b
-                textRenderer = HardwareBufferRenderer(b)
-                textW = width; textH = height
-            }
-            drawWith(textRenderer!!, textBuffer!!, node, width, height)
-        } catch (e: Exception) { null }
+        return if (Build.VERSION.SDK_INT >= 34) Api34.renderText(node, width, height) else render(node, width, height)
     }
 
     /** Frees the kept text buffer on the ink thread, after what is queued there. Any thread. */
-    fun dropText(work: Work) = onInkThread(work) {
-        textRenderer?.close(); textBuffer?.close()
-        textRenderer = null; textBuffer = null
-        textW = 0; textH = 0
+    fun dropText(work: Work) {
+        if (Build.VERSION.SDK_INT >= 34) onInkThread(work) { Api34.dropText() }
     }
-
-    private var textBuffer: HardwareBuffer? = null
-    private var textRenderer: HardwareBufferRenderer? = null
-    private var textW = 0
-    private var textH = 0
 
     /** On a background thread: draws `node` into a new buffer and waits for the graphics chip to finish it. */
-    private fun draw(node: RenderNode, width: Int, height: Int): Bitmap? {
-        val buffer = HardwareBuffer.create(width, height, HardwareBuffer.RGBA_8888, 1, HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT)
-        val renderer = HardwareBufferRenderer(buffer)
-        try {
-            return drawWith(renderer, buffer, node, width, height)
-        } finally {
-            renderer.close()
-            buffer.close()
-        }
-    }
+    private fun draw(node: RenderNode, width: Int, height: Int): Bitmap? =
+        if (Build.VERSION.SDK_INT >= 34) Api34.draw(node, width, height) else drawLegacy(node, width, height)
 
-    private fun drawWith(renderer: HardwareBufferRenderer, buffer: HardwareBuffer, node: RenderNode, width: Int, height: Int): Bitmap? {
+    /** API 29–33 GPU-accelerated offscreen rendering via HardwareRenderer + ImageReader. */
+    private fun drawLegacy(node: RenderNode, width: Int, height: Int): Bitmap? {
         val root = RenderNode("bake").neverDarkened()
         root.setPosition(0, 0, width, height)
         val c = root.beginRecording(width, height)
         try {
-            // A buffer's pixels are not promised to be clear: some GPUs leave what they drew last in it.
             c.drawColor(Color.TRANSPARENT, BlendMode.CLEAR)
             c.drawRenderNode(node)
         } finally { root.endRecording() }
-        renderer.setContentRoot(root)
-        val lock = Object()
-        var result: HardwareBufferRenderer.RenderResult? = null
-        val here = Executor { it.run() }
-        renderer.obtainRenderRequest().setColorSpace(SRGB).draw(here) { r ->
-            synchronized(lock) { result = r; lock.notifyAll() }
+        val reader = ImageReader.newInstance(
+            width, height, PixelFormat.RGBA_8888, 1,
+            HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT,
+        )
+        val renderer = HardwareRenderer()
+        try {
+            renderer.setContentRoot(root)
+            renderer.setSurface(reader.surface)
+            val status = renderer.createRenderRequest().setWaitForPresent(true).syncAndDraw()
+            if (status != HardwareRenderer.SYNC_OK && status != HardwareRenderer.SYNC_REDRAW_REQUESTED) return null
+            val image = reader.acquireNextImage() ?: return null
+            try {
+                val drawn = image.fence.use { it.await(Duration.ofSeconds(5)) }
+                if (!drawn) return null
+                val buffer = image.hardwareBuffer ?: return null
+                return try {
+                    Bitmap.wrapHardwareBuffer(buffer, SRGB)
+                } finally {
+                    buffer.close()
+                }
+            } finally {
+                image.close()
+            }
+        } finally {
+            renderer.setSurface(null)
+            renderer.destroy()
+            reader.close()
+            root.discardDisplayList()
         }
-        val r = synchronized(lock) {
-            val until = System.nanoTime() + WAIT_NS
-            while (result == null && System.nanoTime() < until) lock.wait(50)
-            result
-        } ?: return null
-        if (r.status != HardwareBufferRenderer.RenderResult.SUCCESS) return null
-        // A fence not signaled in time: the buffer may be half drawn or blank, so no picture (the page shows clean text).
-        val drawn = r.fence.use { it.await(Duration.ofSeconds(5)) }
-        if (!drawn) return null
-        return Bitmap.wrapHardwareBuffer(buffer, SRGB)
+    }
+
+    @RequiresApi(34)
+    private object Api34 {
+        private var textBuffer: HardwareBuffer? = null
+        private var textRenderer: HardwareBufferRenderer? = null
+        private var textW = 0
+        private var textH = 0
+
+        fun renderText(node: RenderNode, width: Int, height: Int): Bitmap? {
+            return try {
+                if (textBuffer == null || textW != width || textH != height) {
+                    textRenderer?.close(); textBuffer?.close()
+                    val b = HardwareBuffer.create(width, height, HardwareBuffer.RGBA_8888, 1, HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT)
+                    textBuffer = b
+                    textRenderer = HardwareBufferRenderer(b)
+                    textW = width; textH = height
+                }
+                drawWith(textRenderer!!, textBuffer!!, node, width, height)
+            } catch (e: Exception) { null }
+        }
+
+        fun dropText() {
+            textRenderer?.close(); textBuffer?.close()
+            textRenderer = null; textBuffer = null
+            textW = 0; textH = 0
+        }
+
+        fun draw(node: RenderNode, width: Int, height: Int): Bitmap? {
+            val buffer = HardwareBuffer.create(width, height, HardwareBuffer.RGBA_8888, 1, HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT)
+            val renderer = HardwareBufferRenderer(buffer)
+            try {
+                return drawWith(renderer, buffer, node, width, height)
+            } finally {
+                renderer.close()
+                buffer.close()
+            }
+        }
+
+        private fun drawWith(renderer: HardwareBufferRenderer, buffer: HardwareBuffer, node: RenderNode, width: Int, height: Int): Bitmap? {
+            val root = RenderNode("bake").neverDarkened()
+            root.setPosition(0, 0, width, height)
+            val c = root.beginRecording(width, height)
+            try {
+                // A buffer's pixels are not promised to be clear: some GPUs leave what they drew last in it.
+                c.drawColor(Color.TRANSPARENT, BlendMode.CLEAR)
+                c.drawRenderNode(node)
+            } finally { root.endRecording() }
+            renderer.setContentRoot(root)
+            val lock = Object()
+            var result: HardwareBufferRenderer.RenderResult? = null
+            val here = Executor { it.run() }
+            renderer.obtainRenderRequest().setColorSpace(SRGB).draw(here) { r ->
+                synchronized(lock) { result = r; lock.notifyAll() }
+            }
+            val r = synchronized(lock) {
+                val until = System.nanoTime() + WAIT_NS
+                while (result == null && System.nanoTime() < until) lock.wait(50)
+                result
+            } ?: return null
+            if (r.status != HardwareBufferRenderer.RenderResult.SUCCESS) return null
+            // A fence not signaled in time: the buffer may be half drawn or blank, so no picture (the page shows clean text).
+            val drawn = r.fence.use { it.await(Duration.ofSeconds(5)) }
+            if (!drawn) return null
+            return Bitmap.wrapHardwareBuffer(buffer, SRGB)
+        }
     }
 
     /**

@@ -15,7 +15,7 @@ android {
     defaultConfig {
         // The old app's id, kept so the update carries the reader's library over (docs/DATA.md).
         applicationId = "io.github.sadsnake1.libri"
-        minSdk = 35        // Android 15 and up, decided 2026-11-28 (first 17; lowered so other people can install it)
+        minSdk = 33        // Android 13 and up; API 34/35 calls are guarded so Android 15+ behavior is unchanged
         targetSdk = 37
         // Android installs an update only over a lower code, and updaters compare it. Above the old app's 1000
         // (android/version.properties) and above the 2000 that the earlier releases all carried.
