@@ -141,7 +141,7 @@ internal fun captionOf(alt: String): String {
 }
 
 /**
- * Contents, a drawer from the left (docs/LOOK.md, "Contents"): the book's head with a draggable progress track, tabs for
+ * Contents, a drawer from the left: the book's head with a draggable progress track, tabs for
  * chapters, pages, pictures, bookmarks and highlights, and the chapter before and after at the foot.
  */
 class ContentsSheet(private val screen: ContentsHost) : Sheet() {

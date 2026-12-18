@@ -10,7 +10,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * The charts' grooves pressed into their card and the flat fills inside them (LOOK.md, "Charts"). Drawn in a card's or a
+ * The charts' grooves pressed into their card and the flat fills inside them. Drawn in a card's or a
  * sheet's layer, never in a scrolling list's cell.
  */
 internal object Grooves {

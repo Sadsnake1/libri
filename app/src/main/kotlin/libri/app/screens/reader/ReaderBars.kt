@@ -26,7 +26,7 @@ import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /**
- * The reading view's bars (docs/LOOK.md, "Reading"), shown and hidden at once with no animation: the top row, the foot
+ * The reading view's bars, shown and hidden at once with no animation: the top row, the foot
  * pill with its page count, and a [strip] under Android's navigation that comes and goes with them.
  */
 class ReaderBars(context: Context, private val actions: Actions) {

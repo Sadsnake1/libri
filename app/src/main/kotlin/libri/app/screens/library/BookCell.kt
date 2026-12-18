@@ -24,8 +24,8 @@ import libri.core.library.sortable
 import libri.core.model.BookRecord
 
 /**
- * One book on the shelf, drawn by hand in one view so a shelf of thousands scrolls at the screen's rate (docs/LOOK.md,
- * "Cover"): in the grid the framed cover with no title (TalkBack says it), in the list a small cover beside its words.
+ * One book on the shelf, drawn by hand in one view so a shelf of thousands scrolls at the screen's rate: in the grid
+ * the framed cover with no title (TalkBack says it), in the list a small cover beside its words.
  */
 class BookCell(context: Context, private val covers: CoverCache, private val made: MadeCoverPainter) : View(context) {
     /** One listener for the cell, so asking again while a cover comes adds nothing. */

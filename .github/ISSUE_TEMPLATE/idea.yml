@@ -7,7 +7,7 @@ body:
     attributes:
       label: Not planned
       options:
-        - label: I have read docs/NOT-PLANNED.md, and this is not on it.
+        - label: I have read "Not planned" in CONTRIBUTING.md, and this is not on it.
           required: true
   - type: textarea
     id: idea

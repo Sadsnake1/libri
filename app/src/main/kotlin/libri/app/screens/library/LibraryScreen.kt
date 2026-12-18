@@ -51,8 +51,8 @@ import libri.core.stats.FinishedKind
 import libri.core.stats.itemsForKeys
 
 /**
- * The app's first screen (docs/LOOK.md, "Shelf"): the pages Read, Listen and Stats with their tabs. It must be on screen,
- * with real covers, within the startup budget of docs/PERFORMANCE.md.
+ * The app's first screen: the pages Read, Listen and Stats with their tabs. It must be on screen,
+ * with real covers, within its startup budget.
  */
 class LibraryScreen : Screen() {
     private lateinit var top: TopRow

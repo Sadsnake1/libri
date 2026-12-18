@@ -3,7 +3,7 @@ package libri.app.ink
 /**
  * The ink as AGSL programs (RuntimeShader): what makes a page's text look printed. They run once per page as it is
  * baked (InkLayer), never per frame. Steps and numbers follow the SVG ink filter in core (Inks.inkFilter); its fractal
- * noise is rebuilt with other random numbers, a different pattern with the same spread (docs/INK.md).
+ * noise is rebuilt with other random numbers, a different pattern with the same spread.
  */
 object Shaders {
     /**

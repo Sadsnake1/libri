@@ -138,7 +138,7 @@ abstract class SettingsPage(private val title: String) : Screen() {
     protected fun toast(words: String) = host.toast(words)
 }
 
-/** Settings as one short page (docs/LOOK.md): its pages as keys in three groups told apart by air, then Day or night. */
+/** Settings as one short page: its pages as keys in three groups told apart by air, then Day or night. */
 class SettingsScreen : SettingsPage(Strings.Settings.TITLE) {
     override fun fill(context: Context) {
         val s = Strings.Settings
