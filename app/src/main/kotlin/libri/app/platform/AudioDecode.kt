@@ -7,25 +7,31 @@ import android.media.MediaCodecInfo
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
+import androidx.annotation.RequiresApi
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.inspector.MediaExtractorCompat
 import libri.core.audio.Landing
+import libri.core.audio.PacketSlices
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 
 /**
  * An audiobook's sound as 16 kHz mono samples in memory, for reading and listening at one place: decoded by the
- * platform's extractor and decoder, channels averaged, resampled by straight lines. The decoder runs by its callbacks on
- * its own thread; a stretch may be cut in pieces decoded side by side. A file the platform's extractor finds no sound in
- * goes through Media3's, in one piece, its extractor kept open until [close]. Where the decoder takes many frames a
- * buffer (Android 15's multiple-frames feature), a buffer carries up to [FRAMES]: a round trip costs far more than
- * decoding a frame. Blocks: off the main thread. Opts in to Media3's unstable extractor, its version pinned.
+ * platform's extractor and decoder, channels averaged, resampled by straight lines. On Android 15+, where the decoder
+ * supports multiple frames per buffer, a buffer carries up to [FRAMES]. On Android 13–14 (or where multiple-frame
+ * buffers are unavailable), compressed packets are read in one sequential pass per stretch (supporting MP3 and Media3
+ * extractors too) and decoded in parallel across pooled synchronous [MediaCodec] instances so Binder round-trips overlap
+ * across cores. Blocks: off the main thread. Opts in to Media3's unstable extractor, its version pinned.
  */
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 class AudioDecode(private val context: Context) {
@@ -80,10 +86,12 @@ class AudioDecode(private val context: Context) {
     private val withSound = HashSet<String>()
     /** Whether each file read is an MP3, by its address (found once, from its sound track's type). */
     private val mp3 = HashMap<String, Boolean>()
+    /** Whether a MIME type's default decoder supports Android 15's multiple-frames feature, cached once per type. */
+    private val batchMime = HashMap<String, Boolean>()
 
     /**
-     * An MP3 is decoded in one piece: its seeks land only near the second asked (seconds off at a varying bitrate), so
-     * pieces begun at seeks of their own would not join.
+     * An MP3 sought by several extractors at once lands only near each second asked (seconds off at a varying bitrate);
+     * Android 15's per-extractor path decodes an MP3 in one piece, while the packet-slab path seeks once and splits frames.
      */
     private fun isMp3(uri: String): Boolean {
         synchronized(mp3) { mp3[uri]?.let { return it } }
@@ -102,6 +110,18 @@ class AudioDecode(private val context: Context) {
     private var kept: Kept? = null
     private class Kept(val uri: String, val extractor: Media3, val track: Int)
 
+    /** Reusable synchronous MediaCodec instances keyed by file URI, flushed between stretches and released by [close]. */
+    private val pooledCodecs = HashMap<String, ArrayDeque<PooledCodec>>()
+    private var workerPool: ExecutorService? = null
+
+    private class PooledCodec(
+        val codec: MediaCodec,
+        var rate: Int,
+        var channels: Int,
+        var floatPcm: Boolean = false,
+        var readyToFlush: Boolean = false,
+    )
+
     /** The platform's extractor on the file and its sound track; null when it finds no sound (or cannot read it). */
     private fun platform(uri: String): Pair<Extractor, Int>? {
         val parsed = Uri.parse(uri)
@@ -110,7 +130,7 @@ class AudioDecode(private val context: Context) {
             if (parsed.scheme == "file") platform.x.setDataSource(parsed.path ?: uri) else platform.x.setDataSource(context, parsed, null)
             val track = soundTrack(platform)
             if (track >= 0) return platform to track
-        } catch (e: IOException) {
+        } catch (_: IOException) {
             // Not readable by the platform's extractor: Media3's may read it.
         }
         platform.release()
@@ -130,13 +150,13 @@ class AudioDecode(private val context: Context) {
     @Synchronized
     private fun media3(uri: String): Pair<Extractor, Int> {
         kept?.let { if (it.uri == uri) return it.extractor to it.track }
-        close()
+        releaseKeptAndIdle()
         val media3 = Media3(MediaExtractorCompat(context))
         try {
             // By its address, so its own data source opens the file again at each seek (given an opened file, it closes it
             // once it has read the tracks, and the first seek then fails).
             media3.x.setDataSource(Uri.parse(uri), 0L)
-        } catch (e: IOException) {
+        } catch (_: IOException) {
             media3.release()
             throw NoSound(0)
         }
@@ -165,9 +185,7 @@ class AudioDecode(private val context: Context) {
     /** A platform extractor a piece is done with, kept for the next. */
     private fun putBack(uri: String, opened: Pair<Extractor, Int>) = synchronized(idle) { idle.getOrPut(uri) { ArrayDeque() }.addLast(opened) }
 
-    /** Lets go of the extractors kept open: call when the decoding is over (a pairing, a jump, a check). */
-    @Synchronized
-    fun close() {
+    private fun releaseKeptAndIdle() {
         kept?.extractor?.release()
         kept = null
         synchronized(idle) {
@@ -176,17 +194,37 @@ class AudioDecode(private val context: Context) {
         }
     }
 
+    /** Lets go of the extractors, pooled decoders and worker threads kept open: call when the decoding is over. */
+    @Synchronized
+    fun close() {
+        releaseKeptAndIdle()
+        synchronized(pooledCodecs) {
+            for (queue in pooledCodecs.values) {
+                for (p in queue) {
+                    runCatching { p.codec.stop() }
+                    runCatching { p.codec.release() }
+                }
+            }
+            pooledCodecs.clear()
+        }
+        workerPool?.shutdownNow()
+        workerPool = null
+    }
+
     /** What one file gave: samples written, the slowest seek, the whole time, its format, and whether Media3's read it. */
     class Part(val samples: Int, val seekMs: Long, val tookMs: Long, val mime: String, val sampleRate: Int, val channels: Int, val media3: Boolean)
 
     /**
      * Decodes the file at `uri` from `fromS` seconds into `into` from index `at` until `until` or the file's end, in
-     * `pieces` stretches side by side (one for a file read through Media3's extractor); `stop` true ends it early. Throws
-     * [NoSound] for a file with no sound track, and what the decoder throws for one it cannot decode.
+     * `pieces` stretches side by side; `stop` true ends it early. Throws [NoSound] for a file with no sound track, and
+     * what the decoder throws for one it cannot decode.
      */
     fun decode(uri: String, fromS: Double, into: ShortArray, at: Int, until: Int = into.size, pieces: Int = 1, stop: () -> Boolean = { false }): Part {
         val start = SystemClock.elapsedRealtime()
         val viaMedia3 = byMedia3(uri)
+        if (Build.VERSION.SDK_INT < 35 || !fileSupportsBatches(uri)) {
+            return decodeFast(uri, fromS, into, at, until, pieces, stop, viaMedia3, start)
+        }
         val cut = libri.core.audio.pieces(at, until, if (viaMedia3 || isMp3(uri)) 1 else pieces)
         val results = arrayOfNulls<Piece>(cut.size)
         val failure = arrayOfNulls<Throwable>(1)
@@ -208,6 +246,316 @@ class AudioDecode(private val context: Context) {
         return Part(done.sumOf { it.samples }, done.maxOf { it.seekMs }, SystemClock.elapsedRealtime() - start, first.mime, first.rate, first.channels, viaMedia3)
     }
 
+    private fun fileSupportsBatches(uri: String): Boolean {
+        if (Build.VERSION.SDK_INT < 35) return false
+        val opened = open(uri)
+        val mime = try {
+            opened.first.format(opened.second).getString(MediaFormat.KEY_MIME) ?: return false
+        } finally {
+            if (opened.first is Platform) putBack(uri, opened)
+        }
+        synchronized(batchMime) { batchMime[mime]?.let { return it } }
+        val ok = runCatching {
+            val c = MediaCodec.createDecoderByType(mime)
+            try { batches(c, mime) } finally { runCatching { c.release() } }
+        }.getOrDefault(false)
+        synchronized(batchMime) { batchMime[mime] = ok }
+        return ok
+    }
+
+    // ---- Fast single-pass packet slab + parallel pooled synchronous MediaCodec pipeline (Android 13 & 14) ----
+
+    private class PacketSlab {
+        var data = ByteArray(512 * 1024)
+        var offsets = IntArray(2048)
+        var sizes = IntArray(2048)
+        var timesUs = LongArray(2048)
+        var count = 0
+        var bytesUsed = 0
+        var eof = false
+        private var scratch: ByteBuffer = ByteBuffer.allocateDirect(65536)
+
+        fun carryTail(keepCount: Int) {
+            if (keepCount <= 0 || count <= 0) {
+                count = 0
+                bytesUsed = 0
+                return
+            }
+            val n = minOf(keepCount, count)
+            val first = count - n
+            var writeAt = 0
+            for (i in 0 until n) {
+                val sz = sizes[first + i]
+                System.arraycopy(data, offsets[first + i], data, writeAt, sz)
+                offsets[i] = writeAt
+                sizes[i] = sz
+                timesUs[i] = timesUs[first + i]
+                writeAt += sz
+            }
+            count = n
+            bytesUsed = writeAt
+        }
+
+        fun fillUntil(extractor: Extractor, wantEndUs: Long, stop: () -> Boolean) {
+            var afterEnd = 0
+            for (i in 0 until count) if (timesUs[i] > wantEndUs) afterEnd++
+            while (!eof && afterEnd < TAIL_PACKETS && bytesUsed < MAX_SLAB_BYTES && !stop()) {
+                val hint = extractor.sampleSize
+                if (hint < 0L) {
+                    eof = true
+                    break
+                }
+                val needScratch = maxOf(65536, hint.toInt() + 1024)
+                if (scratch.capacity() < needScratch) scratch = ByteBuffer.allocateDirect(needScratch)
+                scratch.clear()
+                val time = extractor.sampleTime
+                val n = extractor.read(scratch, 0)
+                if (n < 0) {
+                    eof = true
+                    break
+                }
+                if (count == offsets.size) {
+                    val nextCap = offsets.size * 2
+                    offsets = offsets.copyOf(nextCap)
+                    sizes = sizes.copyOf(nextCap)
+                    timesUs = timesUs.copyOf(nextCap)
+                }
+                if (bytesUsed + n > data.size) {
+                    var nextBytes = maxOf(data.size * 2, bytesUsed + n)
+                    if (nextBytes > MAX_SLAB_BYTES + n) nextBytes = MAX_SLAB_BYTES + n
+                    data = data.copyOf(nextBytes)
+                }
+                scratch.position(0)
+                scratch.limit(n)
+                scratch.get(data, bytesUsed, n)
+                offsets[count] = bytesUsed
+                sizes[count] = n
+                timesUs[count] = time
+                bytesUsed += n
+                count++
+                extractor.advance()
+                if (time > wantEndUs) afterEnd++
+            }
+        }
+    }
+
+    private fun decodeFast(
+        uri: String,
+        fromS: Double,
+        into: ShortArray,
+        at: Int,
+        until: Int,
+        pieces: Int,
+        stop: () -> Boolean,
+        viaMedia3: Boolean,
+        startedMs: Long,
+    ): Part {
+        if (until <= at) return Part(0, 0L, SystemClock.elapsedRealtime() - startedMs, "", 0, 0, viaMedia3)
+        val opened = open(uri)
+        val (extractor, track) = opened
+        try {
+            val format = extractor.format(track)
+            if (!format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE) || format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) < MIN_INPUT_BYTES) {
+                format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, MIN_INPUT_BYTES)
+            }
+            val mime = format.getString(MediaFormat.KEY_MIME) ?: error("no sound type")
+            val baseRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            val baseChannels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            val seekStart = SystemClock.elapsedRealtime()
+            extractor.seekTo((fromS * 1_000_000).toLong())
+            val seekMs = SystemClock.elapsedRealtime() - seekStart
+            val slab = PacketSlab()
+            var curAt = at
+            var totalSamples = 0
+            var outRateSeen = baseRate
+            var outChannelsSeen = baseChannels
+            while (curAt < until && !stop()) {
+                val wantUntil = minOf(until, curAt + WINDOW_SAMPLES)
+                val wantEndUs = Math.round((fromS + (wantUntil - at).toDouble() / OUT_RATE) * 1_000_000.0)
+                if (curAt > at) slab.carryTail(PREROLL_PACKETS + TAIL_PACKETS)
+                slab.fillUntil(extractor, wantEndUs, stop)
+                if (slab.count == 0 || stop()) break
+                val safeIdx = maxOf(0, slab.count - 1 - TAIL_PACKETS)
+                val actualUntil = if (slab.eof || slab.timesUs[safeIdx] >= wantEndUs) {
+                    wantUntil
+                } else {
+                    val reachedS = slab.timesUs[safeIdx] / 1_000_000.0
+                    (at + Math.floor((reachedS - fromS) * OUT_RATE).toInt()).coerceIn(curAt + 1, wantUntil)
+                }
+                val workers = if (pieces <= 1 || actualUntil - curAt < OUT_RATE * 4) 1
+                else maxOf(pieces, minOf(MAX_WORKERS, Runtime.getRuntime().availableProcessors()))
+                val slices = PacketSlices.cut(
+                    outFrom = curAt,
+                    outTo = actualUntil,
+                    baseAt = at,
+                    baseFromS = fromS,
+                    outRate = OUT_RATE,
+                    workers = workers,
+                    timesUs = slab.timesUs,
+                    packetCount = slab.count,
+                    eof = slab.eof && actualUntil == wantUntil,
+                    preroll = PREROLL_PACKETS,
+                    tail = TAIL_PACKETS,
+                )
+                if (slices.isEmpty()) break
+                if (slices.size == 1) {
+                    val res = decodeSlice(uri, format, mime, baseRate, baseChannels, slab, slices[0], into, stop)
+                    totalSamples += res.samples
+                    outRateSeen = res.rate
+                    outChannelsSeen = res.channels
+                } else {
+                    val pool = workersFor()
+                    val results = arrayOfNulls<SliceDone>(slices.size)
+                    val failure = arrayOfNulls<Throwable>(1)
+                    val futures = ArrayList<Future<*>>(slices.size)
+                    for ((k, slice) in slices.withIndex()) {
+                        futures += pool.submit {
+                            try {
+                                results[k] = decodeSlice(uri, format, mime, baseRate, baseChannels, slab, slice, into, stop)
+                            } catch (e: Throwable) {
+                                synchronized(failure) { if (failure[0] == null) failure[0] = e }
+                            }
+                        }
+                    }
+                    for (f in futures) f.get()
+                    failure[0]?.let { throw handed(it) }
+                    for (r in results) if (r != null) {
+                        totalSamples += r.samples
+                        outRateSeen = r.rate
+                        outChannelsSeen = r.channels
+                    }
+                }
+                curAt = actualUntil
+                if (slab.eof && actualUntil == wantUntil) break
+            }
+            return Part(totalSamples, seekMs, SystemClock.elapsedRealtime() - startedMs, mime, outRateSeen, outChannelsSeen, viaMedia3)
+        } finally {
+            if (extractor is Platform) putBack(uri, opened)
+        }
+    }
+
+    private class SliceDone(val samples: Int, val rate: Int, val channels: Int)
+
+    @Synchronized
+    private fun workersFor(): ExecutorService = workerPool ?: Executors.newFixedThreadPool(MAX_WORKERS) { task ->
+        Thread(task, "audio-decode-fast").apply { isDaemon = true }
+    }.also { workerPool = it }
+
+    private fun takeCodec(uri: String, format: MediaFormat, mime: String, rate: Int, channels: Int): PooledCodec {
+        synchronized(pooledCodecs) { pooledCodecs[uri]?.removeLastOrNull() }?.let { pooled ->
+            try {
+                pooled.codec.flush()
+                return pooled
+            } catch (_: Throwable) {
+                runCatching { pooled.codec.stop() }
+                runCatching { pooled.codec.release() }
+            }
+        }
+        val decoder = MediaCodec.createDecoderByType(mime)
+        try {
+            decoder.configure(format, null, null, 0)
+            decoder.start()
+            return PooledCodec(decoder, rate, channels)
+        } catch (e: Throwable) {
+            runCatching { decoder.release() }
+            throw e
+        }
+    }
+
+    private fun returnCodec(uri: String, pooled: PooledCodec, reusable: Boolean) {
+        if (!reusable || !pooled.readyToFlush) {
+            runCatching { pooled.codec.stop() }
+            runCatching { pooled.codec.release() }
+            return
+        }
+        var drop = false
+        synchronized(pooledCodecs) {
+            val queue = pooledCodecs.getOrPut(uri) { ArrayDeque() }
+            if (queue.size < MAX_WORKERS) queue.addLast(pooled) else drop = true
+        }
+        if (drop) {
+            runCatching { pooled.codec.stop() }
+            runCatching { pooled.codec.release() }
+        }
+    }
+
+    private fun decodeSlice(
+        uri: String,
+        format: MediaFormat,
+        mime: String,
+        baseRate: Int,
+        baseChannels: Int,
+        slab: PacketSlab,
+        slice: PacketSlices.Slice,
+        into: ShortArray,
+        stop: () -> Boolean,
+    ): SliceDone {
+        val pooled = takeCodec(uri, format, mime, baseRate, baseChannels)
+        val codec = pooled.codec
+        val state = Sink(into, slice.outFrom, slice.outTo, slice.fromS, pooled.rate, pooled.channels).also { it.float = pooled.floatPcm }
+        val info = MediaCodec.BufferInfo()
+        var nextPkt = slice.packetFrom
+        var inputDone = false
+        var outputDone = false
+        var clean = false
+        val deadline = SystemClock.elapsedRealtime() + LIMIT_S * 1000L
+        try {
+            while (!outputDone && !state.full && !stop()) {
+                while (!inputDone) {
+                    val inIdx = codec.dequeueInputBuffer(0L)
+                    if (inIdx < 0) break
+                    val inBuf = codec.getInputBuffer(inIdx)!!
+                    inBuf.clear()
+                    if (nextPkt >= slice.packetTo) {
+                        codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        inputDone = true
+                    } else {
+                        val sz = slab.sizes[nextPkt]
+                        if (sz <= inBuf.capacity()) {
+                            inBuf.put(slab.data, slab.offsets[nextPkt], sz)
+                            codec.queueInputBuffer(inIdx, 0, sz, slab.timesUs[nextPkt], 0)
+                        } else {
+                            // Packet larger than input buffer: skip rather than overflow.
+                            codec.queueInputBuffer(inIdx, 0, 0, slab.timesUs[nextPkt], 0)
+                        }
+                        nextPkt++
+                    }
+                }
+                var waitUs = if (inputDone) 8_000L else 3_000L
+                while (!outputDone && !state.full) {
+                    val outIdx = codec.dequeueOutputBuffer(info, waitUs)
+                    waitUs = 0L
+                    if (outIdx >= 0) {
+                        pooled.readyToFlush = true
+                        if (info.size > 0 && !state.full) {
+                            state.take(codec.getOutputBuffer(outIdx)!!.order(ByteOrder.nativeOrder()), info)
+                        }
+                        codec.releaseOutputBuffer(outIdx, false)
+                        if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
+                    } else if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        val f = codec.outputFormat
+                        pooled.rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                        pooled.channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                        pooled.floatPcm = f.containsKey(MediaFormat.KEY_PCM_ENCODING) && f.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
+                        pooled.readyToFlush = true
+                        state.rate = pooled.rate
+                        state.channels = pooled.channels
+                        state.float = pooled.floatPcm
+                    } else {
+                        break
+                    }
+                }
+                if (SystemClock.elapsedRealtime() > deadline) error("the decoder did not finish in $LIMIT_S s")
+            }
+            clean = true
+            return SliceDone(state.n - slice.outFrom, state.rate, state.channels)
+        } finally {
+            returnCodec(uri, pooled, clean)
+        }
+    }
+
+    // ---- Android 15+ multi-frame callback path ----
+
     private class Piece(val samples: Int, val seekMs: Long, val mime: String, val rate: Int, val channels: Int)
 
     /** What a decoding threw, handed to its caller: an exception or out of memory as it is, any other error in an exception. */
@@ -223,6 +571,9 @@ class AudioDecode(private val context: Context) {
         val calls = Handler(thread.looper)
         try {
             val format = extractor.format(track)
+            if (!format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE) || format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) < MIN_INPUT_BYTES) {
+                format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, MIN_INPUT_BYTES)
+            }
             val mime = format.getString(MediaFormat.KEY_MIME) ?: error("no sound type")
             extractor.seekTo((fromS * 1_000_000).toLong())
             val seekMs = SystemClock.elapsedRealtime() - start
@@ -230,7 +581,7 @@ class AudioDecode(private val context: Context) {
             val over = CountDownLatch(1)
             val decoder = MediaCodec.createDecoderByType(mime).also { codec = it }
             val many = batches(decoder, mime)
-            if (many) {
+            if (many && Build.VERSION.SDK_INT >= 35) {
                 val frame = if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) else FRAME_IN
                 val out = FRAMES * FRAME_OUT * maxOf(1, state.channels) * 2
                 format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, FRAMES * frame)
@@ -298,7 +649,7 @@ class AudioDecode(private val context: Context) {
         private fun input(c: MediaCodec, i: Int) {
             if (inputDone || state.full) return
             val buffer = c.getInputBuffer(i)!!
-            if (many) { queueMany(c, i, buffer); return }
+            if (many && Build.VERSION.SDK_INT >= 35) { queueMany(c, i, buffer); return }
             val size = extractor.read(buffer)
             if (size < 0) {
                 c.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
@@ -310,6 +661,7 @@ class AudioDecode(private val context: Context) {
         }
 
         /** As many frames as the buffer holds, up to FRAMES, each its own entry; the end marked on the last. */
+        @RequiresApi(35)
         private fun queueMany(c: MediaCodec, i: Int, buffer: ByteBuffer) {
             val frames = java.util.ArrayDeque<MediaCodec.BufferInfo>()
             var at = 0
@@ -396,7 +748,8 @@ class AudioDecode(private val context: Context) {
      * asked is fed one frame a buffer, which every decoder takes.
      */
     private fun batches(decoder: MediaCodec, mime: String): Boolean =
-        runCatching { decoder.codecInfo.getCapabilitiesForType(mime).isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_MultipleFrames) }
+        if (Build.VERSION.SDK_INT < 35) false
+        else runCatching { decoder.codecInfo.getCapabilitiesForType(mime).isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_MultipleFrames) }
             .getOrDefault(false)
 
     companion object {
@@ -407,6 +760,13 @@ class AudioDecode(private val context: Context) {
         /** A frame's most bytes in, when the file does not say; a frame's most samples out a channel (AAC's 2,048 with SBR). */
         private const val FRAME_IN = 8192
         private const val FRAME_OUT = 2048
+        /** Parallel MediaCodec workers, sub-window length (2 min), slab cap (8 MB), and packet pre-roll / tail margins. */
+        private const val MAX_WORKERS = 6
+        private const val WINDOW_SAMPLES = OUT_RATE * 120
+        private const val MAX_SLAB_BYTES = 8 * 1024 * 1024
+        private const val PREROLL_PACKETS = 8
+        private const val TAIL_PACKETS = 4
+        private const val MIN_INPUT_BYTES = 65_536
         /** The longest one piece may take. */
         private const val LIMIT_S = 120L
         /** A long wait's step (ms). */

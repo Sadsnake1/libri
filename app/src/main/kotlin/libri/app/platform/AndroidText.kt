@@ -8,6 +8,7 @@ import android.graphics.fonts.Font
 import android.graphics.fonts.FontFamily
 import android.graphics.fonts.FontStyle
 import android.graphics.text.TextRunShaper
+import android.os.Build
 import libri.engine.text.FaceMetrics
 import libri.engine.text.FontTables
 import libri.engine.text.Fonts
@@ -356,14 +357,18 @@ class AndroidText : Fonts, Shaper {
             k.face = face
         }
         val heavier = k.heavier
+        val askedWeight = if (Build.VERSION.SDK_INT < 35) paint.typeface?.weight ?: 400 else 0
+        val askedItalic = if (Build.VERSION.SDK_INT < 35) paint.typeface?.isItalic == true else false
         val glyphs = TextRunShaper.shapeTextRun(text, start, count, start, count, 0f, 0f, rtl, paint)
         val n = glyphs.glyphCount()
         if (k.xs.size < n) k.xs = FloatArray(n * 2)
         // The glyphs of a run mostly come from one font: its drawing face is looked up again only when the font changes.
         for (i in 0 until n) {
             val font = glyphs.getFont(i)
-            val bold = glyphs.getFakeBold(i)
-            val italic = glyphs.getFakeItalic(i)
+            val bold = if (Build.VERSION.SDK_INT >= 35) glyphs.getFakeBold(i)
+                else askedWeight >= 600 && askedWeight - font.style.weight >= 200
+            val italic = if (Build.VERSION.SDK_INT >= 35) glyphs.getFakeItalic(i)
+                else askedItalic && font.style.slant != FontStyle.FONT_SLANT_ITALIC
             val source = font.sourceIdentifier
             val ttc = font.ttcIndex
             if (face != k.lastFace || source != k.lastSource || ttc != k.lastTtc || bold != k.lastBold || italic != k.lastItalic) {
