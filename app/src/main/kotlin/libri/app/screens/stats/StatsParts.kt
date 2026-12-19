@@ -18,11 +18,13 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
-import android.widget.ScrollView
+import java.util.Locale
+import kotlin.math.abs
 import libri.app.kit.Card
 import libri.app.kit.HeadLink
 import libri.app.kit.Key
 import libri.app.kit.Label
+import libri.app.kit.PageScrollView
 import libri.app.kit.Room
 import libri.app.kit.Strings
 import libri.app.kit.Style
@@ -33,8 +35,6 @@ import libri.app.kit.scrollToLines
 import libri.app.kit.showScrollBar
 import libri.app.kit.textPaint
 import libri.core.stats.formatDuration
-import java.util.Locale
-import kotlin.math.abs
 
 // ---------- The stars ----------
 
@@ -46,7 +46,7 @@ object Stars {
     const val OUTLINE = "outline"
 
     /** The interface's star: sharp, with mitered corners. */
-    val ui: Path = star(floatArrayOf(12f, 2.8f, 14.29f, 9.24f, 21.13f, 9.43f, 15.71f, 13.61f, 17.64f, 20.17f, 12f, 16.3f, 6.36f, 20.17f, 8.29f, 13.61f, 2.87f, 9.43f, 9.71f, 9.24f))
+    private val ui: Path = star(floatArrayOf(12f, 2.8f, 14.29f, 9.24f, 21.13f, 9.43f, 15.71f, 13.61f, 17.64f, 20.17f, 12f, 16.3f, 6.36f, 20.17f, 8.29f, 13.61f, 2.87f, 9.43f, 9.71f, 9.24f))
 
     /** The share pictures' star: five sharp points, straight edges. */
     val picture: Path =
@@ -90,7 +90,7 @@ object Stars {
     }
 
     /** One star in a box `size` px square at (x, y). The paint is shared, hence synchronized: any thread may draw. */
-    fun draw(canvas: Canvas, fill: String, x: Float, y: Float, size: Float, color: Int, shape: Path = ui) = synchronized(paint) {
+    fun draw(canvas: Canvas, fill: String, x: Float, y: Float, size: Float, color: Int) = synchronized(paint) {
         canvas.save()
         canvas.translate(x, y)
         canvas.scale(size / 24f, size / 24f)
@@ -99,14 +99,14 @@ object Stars {
         if (fill == FULL) {
             // Filled out to the outline's outer edge, so a filled star is as big as an outlined one beside it.
             paint.style = Paint.Style.FILL_AND_STROKE
-            canvas.drawPath(shape, paint)
+            canvas.drawPath(ui, paint)
         } else {
             paint.style = Paint.Style.STROKE
-            canvas.drawPath(shape, paint)
+            canvas.drawPath(ui, paint)
             if (fill == HALF) {
                 canvas.clipRect(0f, 0f, 12f, 24f)
                 paint.style = Paint.Style.FILL
-                canvas.drawPath(shape, paint)
+                canvas.drawPath(ui, paint)
             }
         }
         canvas.restore()
@@ -180,15 +180,12 @@ internal class CountCell(context: Context, value: View, word: String) : LinearLa
         val pad = Tokens.dp(context, 10f)
         setPadding(Tokens.dp(context, 4f), pad, Tokens.dp(context, 4f), pad)
         addView(value)
-        addView(Label(context, Tokens.TINY, 600, muted = true).apply { text = word.uppercase(); letterSpacing = 0.12f; gravity = Gravity.CENTER }.fitOneLine(0.6f),
+        addView(smallCaps(context, word),
             LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Tokens.dp(context, 2f) })
     }
-}
 
-/** A time cut into its numbers and its units, the numbers big ("1h 03" as 1 · h · 03); a dash for none. */
-internal fun timeParts(ms: Long): List<Pair<String, Boolean>> {
-    if (ms <= 0) return listOf("–" to true)
-    return Regex("\\d+|\\D+").findAll(formatDuration(ms)).map { it.value.trim() to it.value[0].isDigit() }.filter { it.first.isNotEmpty() }.toList()
+    private fun smallCaps(context: Context, words: String): Label =
+        Label(context, Tokens.TINY, 600, muted = true).apply { text = words.uppercase(); letterSpacing = 0.12f; gravity = Gravity.CENTER }.fitOneLine(0.6f)
 }
 
 /** A cell's figure: its numbers semi-bold, its words between them smaller, medium and gray. */
@@ -262,7 +259,7 @@ class OverlayFrame(context: Context, title: String, back: () -> Unit) : LinearLa
     val backKey: Key = bar.back(Strings.Stats.BACK, back)
     var title: String = title
         set(value) { field = value; bar.title(value, big = true) }
-    val scroll: ScrollView = ScrollView(context).apply {
+    val scroll: PageScrollView = PageScrollView(context).apply {
         showScrollBar(this)
         overScrollMode = View.OVER_SCROLL_NEVER
         isFillViewport = true
@@ -280,6 +277,8 @@ class OverlayFrame(context: Context, title: String, back: () -> Unit) : LinearLa
         addView(bar, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         scroll.addView(body, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(scroll, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        // With E-ink on, a page longer than the screen turns by the page, its foot under it.
+        addView(scroll.foot(), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         // The body cut at the row's line as it scrolls.
         scrollToLines(scroll, over = { bar.airUnder }, watch = listOf(bar))
         repaint()
@@ -329,12 +328,43 @@ internal class Sideways(context: Context, content: View, room: Int) : Horizontal
         rooms.grow(params)
         super.setLayoutParams(params)
     }
+
+    private var downX = 0f
+    private var paging = false
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+
+    /** With E-ink on the row does not follow the finger: a swipe moves it a view's width when it lifts. */
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        if (!Tokens.still) return super.onInterceptTouchEvent(ev)
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { downX = ev.x; paging = false }
+            MotionEvent.ACTION_MOVE -> if (!paging && abs(ev.x - downX) > slop) {
+                paging = true
+                parent?.requestDisallowInterceptTouchEvent(true)
+                return true
+            }
+        }
+        return false
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (!Tokens.still) return super.onTouchEvent(ev)
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> downX = ev.x
+            MotionEvent.ACTION_UP -> if (abs(ev.x - downX) > slop) {
+                val across = width - paddingLeft - paddingRight
+                scrollTo(scrollX + if (ev.x < downX) across else -across, 0)
+            }
+        }
+        return true
+    }
 }
 
-/** A row of views that leaves its children unclipped, so the shadows of raised parts in it show. */
-internal fun looseRow(context: Context, gravity: Int = Gravity.CENTER_VERTICAL): LinearLayout = LinearLayout(context).apply {
+/** A row of views centered on its middle line that leaves its children unclipped, so the shadows of raised parts in it show. */
+internal fun looseRow(context: Context): LinearLayout = LinearLayout(context).apply {
     orientation = LinearLayout.HORIZONTAL
-    this.gravity = gravity
+    gravity = Gravity.CENTER_VERTICAL
     clipChildren = false
     clipToPadding = false
 }
@@ -353,3 +383,4 @@ fun LinearLayout.addCard(card: View) {
     addView(card,
         LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { if (childCount > 0) topMargin = Tokens.dp(context, Tokens.GROUP_GAP) })
 }
+

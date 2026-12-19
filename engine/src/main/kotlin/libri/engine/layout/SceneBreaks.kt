@@ -43,6 +43,15 @@ internal fun Layouter.sceneBreak(node: Int, x: Float, width: Float) {
     stopIfPast()
 }
 
+/** Takes the last row back, a scene break's (with its marks): the chapter ends on the space before it. */
+internal fun Layouter.dropLastRow() {
+    val row = out.rowCount - 1
+    while (out.markCount > 0 && out.markRow[out.markCount - 1] == row) out.markCount--
+    y = out.rowY[row]
+    pendingMargin = 0f
+    out.rowCount = row
+}
+
 /** Whether element `n` holds only a scene break's marks ([BREAK_MARKS]) and spaces. */
 internal fun Layouter.breakMarks(n: Int): Boolean {
     var marks = 0

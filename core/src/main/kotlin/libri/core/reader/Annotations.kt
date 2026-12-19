@@ -27,6 +27,16 @@ val HIGHLIGHT_CSS: Map<String, String> = linkedMapOf(
     HighlightColor.GREEN to "#6FD6A8",
 )
 
+/** The line under a highlight with E-ink on by day: on a gray panel the three colors are near grays, and it tells them. */
+enum class HighlightLine { SOLID, DASHED, DOTTED }
+
+/** Solid for yellow, dashed for pink, dotted for green; a color not offered is drawn as yellow is. */
+fun highlightLine(color: String): HighlightLine = when (color) {
+    HighlightColor.PINK -> HighlightLine.DASHED
+    HighlightColor.GREEN -> HighlightLine.DOTTED
+    else -> HighlightLine.SOLID
+}
+
 private fun stringOrEmpty(value: Any?): String = value as? String ?: ""
 
 private fun numberOrZero(value: Any?): Double = (value as? Number)?.toDouble()?.takeIf { it.isFinite() } ?: 0.0

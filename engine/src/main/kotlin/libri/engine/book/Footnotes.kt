@@ -85,7 +85,7 @@ internal object Footnotes {
             tag == Name.I || tag == Name.B || tag == Name.SMALL || tag == Name.BIG
 
     /** Whether attribute `name` of an element holds one of `tokens` among its words (any case). */
-    private fun hasToken(dom: Dom, node: Int, name: Int, tokens: Set<String>): Boolean {
+    internal fun hasToken(dom: Dom, node: Int, name: Int, tokens: Set<String>): Boolean {
         if (name < 0) return false
         val i = dom.attr(node, name)
         if (i < 0) return false
@@ -99,4 +99,23 @@ internal object Footnotes {
         }
         return false
     }
+}
+
+/** A link the reader takes for a note's mark, and where it leads: a chapter (-1 for none of the book's) and the id after its `#`. */
+class NoteMark(@JvmField val node: Int, @JvmField val chapter: Int, @JvmField val id: String?)
+
+/**
+ * The note marks of chapter `chapter`'s tree, by the reader's own rule ([Footnotes.isNoteRef]), for `desk sweep`: a mark
+ * set above the line by its style alone is not seen here, as a tree holds no styles.
+ */
+fun TextBook.noteMarks(chapter: Int, dom: Dom): List<NoteMark> {
+    val out = ArrayList<NoteMark>()
+    for (a in 1 until dom.size) {
+        if (!dom.isElement(a) || dom.tag[a] != Name.A) continue
+        val href = dom.attrText(a, Name.HREF) ?: continue
+        if (Links.leavesBook(href) || !Footnotes.isNoteRef(dom, a, false)) continue
+        val to = Links.target(this, chapter, href)
+        out.add(NoteMark(a, to.chapter, to.fragment))
+    }
+    return out
 }

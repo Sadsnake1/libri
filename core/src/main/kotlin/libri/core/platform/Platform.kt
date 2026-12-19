@@ -1,7 +1,5 @@
 package libri.core.platform
 
-class Insets(val top: Int, val bottom: Int, val left: Int, val right: Int, val cutoutTop: Int)
-
 /** Small things the phone does for the app. Main thread. */
 interface SystemControls {
     /** The system bars: dark icons or light (the navigation strip's may differ), and which are hidden. */
@@ -16,7 +14,6 @@ interface SystemControls {
 
     /** 0.01 to 1, or negative for the system's own. */
     fun setBrightness(level: Float)
-    fun insets(): Insets
 
     /** Opens an http, https or mailto link outside the app. False when nothing could. */
     fun openLink(url: String): Boolean

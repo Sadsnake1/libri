@@ -43,7 +43,7 @@ class AndroidAudio(private val context: Context) : Audio {
     /** The app's screens (activities) alive now. */
     private var screens = 0
 
-    /** Releases the controller (main thread); the calls still waiting for one are dropped, as when it could not connect. */
+    /** Releases the controller (main thread). */
     private fun letGoOfController() {
         val c = controller ?: return
         controller = null
@@ -201,15 +201,14 @@ class AndroidAudio(private val context: Context) : Audio {
     override fun open(request: OpenRequest): PlayerState {
         if (request.items.isEmpty()) throw IllegalArgumentException("This audiobook has no audio files.")
         val guess = PlayerState(request.id, false, request.startIndex.coerceIn(0, request.items.size - 1), request.items.size, maxOf(0L, request.startMs), -1,
-            request.speed.coerceIn(0.5f, 3f), -1, false, false, true)
+            request.speed.coerceIn(SPEEDS), -1, false, false, true)
         last = guess
-        trouble = null
         return command({ guess }) { c ->
             PlaybackService.instance?.switchTo(request.id, request.chapters.map { it.startMs }.toLongArray(), request.chosen)
             c.pause()
             val items = PlaybackService.mediaItemsOf(request)
             c.setMediaItems(items, request.startIndex.coerceIn(0, items.size - 1), maxOf(0L, request.startMs))
-            c.setPlaybackSpeed(request.speed.coerceIn(0.5f, 3f))
+            c.setPlaybackSpeed(request.speed.coerceIn(SPEEDS))
             c.prepare()
         }
     }
@@ -217,8 +216,7 @@ class AndroidAudio(private val context: Context) : Audio {
     override fun play(): PlayerState = command { c ->
         // Over: its last half minute again, not the whole book from 0:00, and not a start that ends at once.
         if (heardToEnd(stateOf(c))) {
-            val length = c.duration
-            c.seekTo(c.currentMediaItemIndex, if (length == C.TIME_UNSET) 0L else maxOf(0L, length - REPLAY_END_MS))
+            c.seekTo(c.currentMediaItemIndex, replayFrom(c.duration))
         }
         // A player let go after a long pause, or stopped by a file that would not open, is made ready again.
         if (c.playbackState == Player.STATE_IDLE && c.mediaItemCount > 0) c.prepare()
@@ -249,7 +247,7 @@ class AndroidAudio(private val context: Context) : Audio {
     }
 
     override fun setSpeed(rate: Float): PlayerState = command { c ->
-        val speed = rate.coerceIn(0.5f, 3f)
+        val speed = rate.coerceIn(SPEEDS)
         c.setPlaybackSpeed(speed)
         // Kept at once, with the book's record too.
         PlaybackService.instance?.speedChosen(speed)
@@ -260,8 +258,7 @@ class AndroidAudio(private val context: Context) : Audio {
         if (minutes <= 0 && !endOfChapter) service?.clearSleep() else service?.setSleep(minutes.toFloat(), endOfChapter)
     }
 
-    override fun savedPosition(audiobookId: String): SavedPosition? =
-        PlaybackService.savedPosition(context, audiobookId)?.let { SavedPosition(it.first, it.second, it.third) }
+    override fun savedPosition(audiobookId: String): SavedPosition? = PlaybackService.savedPosition(context, audiobookId)
 
     override fun rememberSpeed(audiobookId: String, speed: Float) = PlaybackService.rememberSpeed(context, audiobookId, speed)
 
@@ -298,25 +295,18 @@ class AndroidAudio(private val context: Context) : Audio {
     // ---------- A file that would not play ----------
 
     /** The player stopped on a file that would not open or play: the reader is told rather than left in silence. */
-    class Trouble(val id: String?, val index: Int, val notThere: Boolean, val unsupported: Boolean = false)
-
-    /** The last trouble, until another book is loaded. */
-    @Volatile var trouble: Trouble? = null
-        private set
+    class Trouble(val id: String?, val index: Int, val unsupported: Boolean)
 
     /** Told of each trouble, on the main thread, while the player screen shows; else a message says it. */
     var onTrouble: ((Trouble) -> Unit)? = null
 
     private fun troubled(c: MediaController, error: PlaybackException) {
-        val notThere = error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ||
-            error.errorCode == PlaybackException.ERROR_CODE_IO_NO_PERMISSION
         // A kind of file this phone's decoders do not know, not a damaged one.
         val unsupported = error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
             error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ||
             error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ||
             error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
-        val t = Trouble(idOf(c), c.currentMediaItemIndex, notThere, unsupported)
-        trouble = t
+        val t = Trouble(idOf(c), c.currentMediaItemIndex, unsupported)
         val told = onTrouble
         if (told != null) told(t) else (context.applicationContext as? App)?.say(Strings.Player.stopped(c.mediaMetadata.albumTitle?.toString() ?: ""))
     }
@@ -325,5 +315,11 @@ class AndroidAudio(private val context: Context) : Audio {
         private val IDLE = PlayerState(null, false, 0, 0, 0, -1, 1f, -1, false, false, false)
         /** Play on a book that is over plays this much of its end again (here and from the notification: PlaybackService). */
         const val REPLAY_END_MS = 30_000L
+
+        /** Where play on a book that is over starts in its last file, `lengthMs` long: its last [REPLAY_END_MS]. */
+        fun replayFrom(lengthMs: Long): Long = if (lengthMs == C.TIME_UNSET) 0L else maxOf(0L, lengthMs - REPLAY_END_MS)
+
+        /** The speeds the player plays at. */
+        val SPEEDS = 0.5f..3f
     }
 }

@@ -10,12 +10,13 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
-import android.widget.ScrollView
+import kotlin.math.abs
 import libri.app.kit.Grain
+import libri.app.kit.PageScrollView
+import libri.app.kit.ShadowHolder
 import libri.app.kit.Strings
 import libri.app.kit.Tokens
 import libri.app.kit.Widest
-import kotlin.math.abs
 
 /**
  * One full screen of the app: a plain object that makes its view once and is told when it is shown and hidden. No
@@ -31,7 +32,10 @@ abstract class Screen {
     /** A book's screen: its page has its own paper, so no grain over it, and the night light warms it as nothing else. */
     open val ownPaper: Boolean get() = false
 
-    /** A book's screen comes on with no fade: it covers its page in the paper's color until inked, which a fade would delay. */
+    /**
+     * A book's screen comes on with no fade: it covers its page in the paper's color until inked, which a fade would delay.
+     * The player opens the same way, so a book and an audiobook open alike.
+     */
     open val arrivesAtOnce: Boolean get() = false
 
     /** Builds the screen's view. Called once, just before it is first shown. */
@@ -51,6 +55,9 @@ abstract class Screen {
 
     /** A theme or the phone's dark setting changed: repaint from the palette. */
     open fun onPalette() {}
+
+    /** The settings changed under it (the colors put back by the reset key): a screen that shows them takes them again. */
+    open fun onSettingsChanged() {}
 
     /** Where a docked card (MainActivity.dock) stands on this screen; null for the middle of the screen. */
     open fun dockArea(): View? = null
@@ -102,6 +109,7 @@ class Screens(private val host: MainActivity, private val frame: FrameLayout) {
         finishMoving()
         val below = stack.lastOrNull()
         val view = place(screen)
+        Timings.onScreen(screen)
         if (below == null) {
             screen.onShow()
             return
@@ -127,6 +135,7 @@ class Screens(private val host: MainActivity, private val frame: FrameLayout) {
         finishMoving()
         val leaving = stack.removeAt(stack.size - 1)
         val shown = stack.last()
+        Timings.onScreen(shown)
         leaving.onHide()
         shown.view?.visibility = View.VISIBLE
         host.sendInsets(shown)
@@ -143,17 +152,6 @@ class Screens(private val host: MainActivity, private val frame: FrameLayout) {
                 leaving.destroy()
             }
         return true
-    }
-
-    /** Swaps the top screen for another, with no way back to it (book → next book). */
-    fun replace(screen: Screen) {
-        finishMoving()
-        val old = stack.removeAt(stack.size - 1)
-        old.onHide()
-        old.view?.let { frame.removeView(it) }
-        old.destroy()
-        place(screen)
-        screen.onShow()
     }
 
     /** Back: first an open sheet, then the top screen's own [Screen.onBack], then [pop]. */
@@ -205,6 +203,8 @@ abstract class Sheet {
     open val card: Boolean get() = false
     open fun onShow() {}
     open fun onClose() {}
+    /** Libri leaves the screen with this sheet open: what closing would save is saved now (the app may not come back). */
+    open fun onPause() {}
     /** Back while the sheet is open: true when the sheet took it itself (a page of it back to its first); else it closes. */
     open fun onBack(): Boolean = false
 }
@@ -218,6 +218,9 @@ class Sheets(private val host: MainActivity, private val layer: FrameLayout) {
     private var holder: View? = null
 
     val open: Sheet? get() = current
+
+    /** The open sheet's view, or null: what a page key turns first with E-ink on. */
+    val openView: View? get() = holder
 
     /** The keyboard's height over Android's strip, in px (0 when down): sheets stand on it, the screens never move. */
     fun keyboard(px: Int) {
@@ -260,7 +263,10 @@ class Sheets(private val host: MainActivity, private val layer: FrameLayout) {
         // A card's shadow lies in its room past the scroll that holds it: neither the holder nor the layer cuts it off.
         if (sheet.card) { slide.clipChildren = false; layer.clipChildren = false }
         // A sheet keeps to its widest, centered; a card taller than the screen scrolls; a drawer is its own width.
-        val shown = if (sheet.drawer) p else if (!sheet.card) Widest(host, p, Tokens.SHEET_WIDEST) else ScrollView(host).apply {
+        // The card's scroll is a ShadowHolder: the card's shadow, in its room past the scroll's bounds, is not cut there.
+        val shown = if (sheet.drawer) p else if (!sheet.card) Widest(host, p, Tokens.SHEET_WIDEST) else object : PageScrollView(host), ShadowHolder {}.apply {
+            // With E-ink on, a card taller than the screen turns by the page, its place in its corner.
+            cornerMark = true
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
             clipChildren = false
@@ -340,7 +346,8 @@ class Sheets(private val host: MainActivity, private val layer: FrameLayout) {
 /**
  * Holds an open sheet and lets it be slid away (a drawer to the left): a drag carries it unless what is under the finger
  * can still scroll back; let go past a quarter of the way, or flung, it closes, else it springs back. A part that takes
- * its own drags (a wheel, a slider) claims them first.
+ * its own drags (a wheel, a slider) claims them first. With E-ink on the drag moves nothing: the lift alone decides, by
+ * the same distance and speed, and the sheet either closes or was never moved.
  */
 private class SlideAway(context: Context, private val sideways: Boolean, private val moved: (gone: Float) -> Unit, private val away: () -> Unit) : FrameLayout(context) {
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
@@ -391,7 +398,7 @@ private class SlideAway(context: Context, private val sideways: Boolean, private
         val size = (if (sideways) p.width else p.height).coerceAtLeast(1).toFloat()
         val shift = (along(e) - startAlong).coerceAtLeast(0f)
         when (e.actionMasked) {
-            MotionEvent.ACTION_MOVE -> {
+            MotionEvent.ACTION_MOVE -> if (!Tokens.still) {
                 if (sideways) p.translationX = -shift else p.translationY = shift
                 moved((shift / size).coerceIn(0f, 1f))
             }
@@ -403,7 +410,7 @@ private class SlideAway(context: Context, private val sideways: Boolean, private
                 t?.recycle()
                 tracker = null
                 if (e.actionMasked == MotionEvent.ACTION_UP && (shift > size / 4 || speed > fling)) away()
-                else {
+                else if (!Tokens.still) {
                     moved(0f)
                     if (sideways) p.animate().translationX(0f).setDuration(Tokens.ms(Tokens.MOVE)).setInterpolator(DecelerateInterpolator())
                     else p.animate().translationY(0f).setDuration(Tokens.ms(Tokens.MOVE)).setInterpolator(DecelerateInterpolator())

@@ -9,6 +9,8 @@ import libri.engine.xml.Name
 class Styler(private val set: StyleSet, private val fonts: FontBook, private val parser: CssParser, private val rootSize: Float) {
     /** The largest each heading, h1 to h6, may be, in px (LayoutSpec.libriSetting); null, as the book has them. */
     var headingCaps: FloatArray? = null
+    /** The page's height, in px: how far up an element must be moved to be off the page. */
+    var pageHeight = Float.MAX_VALUE
 
     private val candidates = IntList(32)
     private val inlineStyles = HashMap<String, Array<Decl>>()
@@ -27,6 +29,7 @@ class Styler(private val set: StyleSet, private val fonts: FontBook, private val
 
     /** The style of element `node`, a child of an element styled `parent`; `width` is what a percent is taken of. */
     fun style(dom: Dom, node: Int, parent: Style, width: Float): Style {
+        if (dom.tag[node] == Name.HTML) pageWidth = width
         candidates.clear()
         set.candidates(dom.tag[node], dom.idOf[node], dom.classes, dom.c0[node], dom.c1[node], candidates)
         var n = 0
@@ -44,7 +47,7 @@ class Styler(private val set: StyleSet, private val fonts: FontBook, private val
         s.face = -1
         // A passage's own language, for its hyphenation.
         if (langAttr >= 0) s.lang = String(dom.chars, dom.attrV0[langAttr], dom.attrV1[langAttr] - dom.attrV0[langAttr]).trim()
-        relative = false; top = Float.NaN; bottom = Float.NaN; hintAlign = -1
+        relative = false; outOfFlow = false; top = Float.NaN; placedTop = Float.NaN; bottom = Float.NaN; left = Float.NaN; hintAlign = -1
         if (hinted) hints(dom, node, s, parent, width, true)
         val inline = if (styleAttr < 0) null else inlineDecls(String(dom.chars, dom.attrV0[styleAttr], dom.attrV1[styleAttr] - dom.attrV0[styleAttr]))
         // Font size first: every em below is measured in it.
@@ -98,6 +101,9 @@ class Styler(private val set: StyleSet, private val fonts: FontBook, private val
         if (!page && !bookIndent.isNaN() && bookIndent <= 0f) s.indent = bookIndent
         // `position: relative` with `top` moves the text by that much (how many books set their superscripts).
         if (relative) { if (!top.isNaN()) s.shift += top else if (!bottom.isNaN()) s.shift -= bottom }
+        // Taken out of the flow and moved a page or more off it (words kept for screen readers, a title set as a
+        // picture): not set at all. Its ems measured at 16 px, so the words do not come and go with the reader's size.
+        if (outOfFlow && (left <= -pageWidth || placedTop <= -pageHeight)) s.display = Key.NONE
         bordersByStyle(s)
         return s
     }
@@ -108,6 +114,9 @@ class Styler(private val set: StyleSet, private val fonts: FontBook, private val
     private fun bookShape(s: Style, d: Decl) {
         if (d.prop == Prop.TEXT_INDENT) bookIndent = s.indent
         if (d.prop == Prop.MARGIN_TOP) bookTop = s.marginTop
+        // A book's line height in px or pt grows with the reader's size, as its font sizes in px or pt do ([fontSize]):
+        // kept as written, lines overlap once the text grows past it.
+        if (d.prop == Prop.LINE_HEIGHT && d.kind == Decl.PX) s.lineHeightPx = d.num * rootSize / DEFAULT_SIZE
     }
 
     /** A side's width drawn only where its style is not none, after every rule, so their order does not matter. */
@@ -123,10 +132,17 @@ class Styler(private val set: StyleSet, private val fonts: FontBook, private val
     /** A border style keyword as drawn: none (or hidden), double, or any other as one line. */
     private fun borderStyle(key: Int): Int = when (key) { Key.NONE, Key.HIDDEN -> Key.NONE; Key.DOUBLE -> Key.DOUBLE; else -> Key.SOLID }
 
-    // What `position`, `top` and `bottom` came to for the element being styled; read once the cascade is done.
+    // What `position`, `top`, `bottom` and `left` came to for the element being styled; read once the cascade is done.
     private var relative = false
+    /** `position: absolute` or `fixed`. */
+    private var outOfFlow = false
     private var top = Float.NaN
+    /** [top] with its ems at 16 px ([placed]), as [left] is: for the rule that leaves out what is moved off the page. */
+    private var placedTop = Float.NaN
     private var bottom = Float.NaN
+    private var left = Float.NaN
+    /** The page's width, as `<html>` was styled: how far off an element must be moved to be off the page. */
+    private var pageWidth = Float.MAX_VALUE
 
     private fun alignOf(d: Decl, was: Int): Int = if (d.prop == Prop.TEXT_ALIGN && d.kind == Decl.KEYWORD) d.key else was
 
@@ -260,6 +276,14 @@ class Styler(private val set: StyleSet, private val fonts: FontBook, private val
         }
     }
 
+    /** `top`, `bottom` or `left` in px; NaN for any value but a length (a percent among them). */
+    private fun offset(s: Style, d: Decl, width: Float): Float =
+        if (d.kind == Decl.PX || d.kind == Decl.EM || d.kind == Decl.REM) px(s, d, width) else Float.NaN
+
+    /** An offset as the book was made for it: an em of its text at the reader's 16 px, not at the reader's own size. */
+    private fun placed(s: Style, d: Decl, width: Float): Float =
+        if (d.kind == Decl.EM) d.num * s.size * DEFAULT_SIZE / rootSize else offset(s, d, width)
+
     private fun px(s: Style, d: Decl, width: Float): Float = when (d.kind) {
         Decl.PX -> d.num
         Decl.EM -> d.num * s.size
@@ -338,9 +362,10 @@ class Styler(private val set: StyleSet, private val fonts: FontBook, private val
             Prop.FONT_VARIANT -> if (inherit) s.variant = parent.variant else if (d.kind == Decl.KEYWORD && (d.key == Key.SMALL_CAPS || d.key == Key.ALL_SMALL_CAPS || d.key == Key.NORMAL)) s.variant = d.key
             Prop.LIST_STYLE_TYPE -> if (inherit) s.listType = parent.listType else if (d.kind == Decl.KEYWORD && Key.isListType(d.key)) s.listType = d.key
             Prop.WIDTH -> s.width = if (d.kind == Decl.KEYWORD || inherit) -1f else px(s, d, width)
-            Prop.POSITION -> if (d.kind == Decl.KEYWORD) relative = d.key == Key.RELATIVE
-            Prop.TOP -> top = if (d.kind == Decl.PX || d.kind == Decl.EM || d.kind == Decl.REM) px(s, d, width) else Float.NaN
-            Prop.BOTTOM -> bottom = if (d.kind == Decl.PX || d.kind == Decl.EM || d.kind == Decl.REM) px(s, d, width) else Float.NaN
+            Prop.POSITION -> if (d.kind == Decl.KEYWORD) { relative = d.key == Key.RELATIVE; outOfFlow = d.key == Key.ABSOLUTE || d.key == Key.FIXED }
+            Prop.TOP -> { top = offset(s, d, width); placedTop = placed(s, d, width) }
+            Prop.BOTTOM -> bottom = offset(s, d, width)
+            Prop.LEFT -> left = placed(s, d, width)
             Prop.ORPHANS -> if (d.kind == Decl.NUMBER) s.orphans = d.num.toInt().coerceAtLeast(1)
             Prop.WIDOWS -> if (d.kind == Decl.NUMBER) s.widows = d.num.toInt().coerceAtLeast(1)
             Prop.DIRECTION -> if (inherit) s.direction = parent.direction else if (d.kind == Decl.KEYWORD && (d.key == Key.RTL || d.key == Key.LTR)) s.direction = d.key

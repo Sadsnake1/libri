@@ -1,14 +1,21 @@
 package libri.engine
 
+import libri.engine.book.ContentsEntry
 import libri.engine.book.Page
 import libri.engine.book.Reader
 import libri.engine.book.ReaderListener
+import libri.engine.book.Work
 import libri.engine.cache.MadeStore
+import libri.engine.cache.PageIndex
 import libri.engine.epub.EpubBook
 import libri.engine.io.ArraySource
 import libri.engine.io.BookError
 import libri.engine.io.Zip
 import libri.engine.layout.LayoutSpec
+import libri.engine.layout.TextPiece
+import libri.engine.text.Fonts
+import libri.engine.text.GlyphBuffer
+import libri.engine.text.Shaper
 import libri.engine.xml.Name
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -136,6 +143,28 @@ class ReaderTest {
         assertEquals("only the page before Two's ends an entry", listOf(two - 1), pages.indices.filter { pages[it].endsEntry })
     }
 
+    @Test fun anEntryListedOutOfReadingOrderEndsNoPage() {
+        // A list of illustrations at the contents' end sends into One, to a picture on a page of its own (a forced break):
+        // the page before it is no end of an entry, so scrolled text runs on into the picture rather than stopping there
+        // and jumping to Two, the next entry, skipping the rest of One. One's own end of file still says it.
+        val nav = ("<?xml version=\"1.0\"?><html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\"><body><nav epub:type=\"toc\"><ol>" +
+            "<li><a href=\"text/c0.xhtml#a\">One</a></li><li><a href=\"text/c1.xhtml\">Two</a></li>" +
+            "<li><a href=\"text/c0.xhtml#p\">Illustrations</a></li></ol></nav></body></html>").toByteArray()
+        val one = "<h2 id=\"a\">One</h2>" + paragraphs(12, 100) + "<div id=\"p\" style=\"page-break-before:always\"><p>w500</p></div>" + paragraphs(16, 200)
+        val bytes = Books.epub(listOf(one, paragraphs(3, 400)), items = "<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>",
+            extra = mapOf("OEBPS/nav.xhtml" to nav))
+        val names = Name.interner()
+        val book = EpubBook(Zip(ArraySource(bytes)), names)
+        val seen = Seen()
+        val r = Reader(book, "book-6-2", names, FakeText(), FakeText(), "serif", Kept(), InlineWork, seen, contents = book.contents())
+        r.open(LayoutSpec(80f, 400f, 16f, "serif", "p{line-height:20px}", libriSetting = true), null, 0.0)
+        val pages = ArrayList<Page>()
+        do pages += seen.current while (r.next())
+        val picture = pages.indexOfFirst { it.chapter == 0 && it.entry == 2 }
+        assertTrue("the listed place begins a page of its own inside One", picture > 0 && pages[picture - 1].chapter == 0)
+        assertTrue("no page of One ends an entry", pages.none { it.chapter == 0 && it.endsEntry })
+    }
+
     @Test fun aChapterSetInTheCoversFileStartsAtItsWords() {
         // Some books set the cover picture and chapter one in one file, and their contents send chapter one to that file: the
         // screen gives the cover a row of its own before the book's (here entry 0). Chapter one starts at its words, so the
@@ -145,8 +174,8 @@ class ReaderTest {
             extra = mapOf("OEBPS/text/cover.png" to OtherBooks.png(300, 400)))
         val names = Name.interner()
         val book = EpubBook(Zip(ArraySource(bytes)), names)
-        val contents = listOf(libri.engine.book.ContentsEntry("Cover", 0, null, 0), libri.engine.book.ContentsEntry("One", 0, null, 0),
-            libri.engine.book.ContentsEntry("Two", 1, null, 0))
+        val contents = listOf(ContentsEntry("Cover", 0, null, 0), ContentsEntry("One", 0, null, 0),
+            ContentsEntry("Two", 1, null, 0))
         val seen = Seen()
         val r = Reader(book, "book-4-1", names, FakeText(), FakeText(), "serif", Kept(), InlineWork, seen, contents = contents)
         r.open(spec(), null, 0.0)
@@ -319,8 +348,8 @@ class ReaderTest {
         val key = made.files.keys.single { it.startsWith("index/") }
         val right = made.files.getValue(key)
         // The same key, the first chapter's pages wrong.
-        val wrong = libri.engine.cache.PageIndex.read(right, 2, spec().key)!!
-        val bad = libri.engine.cache.PageIndex(2, spec().key)
+        val wrong = PageIndex.read(right, 2, spec().key)!!
+        val bad = PageIndex(2, spec().key)
         bad.set(0, intArrayOf(0, 0))
         bad.set(1, wrong.startsIn(1)!!)
         made.files[key] = bad.write()
@@ -408,11 +437,11 @@ class ReaderTest {
         val seen = Seen()
         val r = reader(seen)
         r.open(spec(), null, 0.0)
-        var pieces: List<libri.engine.layout.TextPiece> = emptyList()
+        var pieces: List<TextPiece> = emptyList()
         r.piecesOf(seen.current) { pieces = it }
         assertEquals("the first paragraph whole, as the page shows it", words(8, 100), pieces[0].text)
         assertTrue("in reading order, nothing past the page's foot", pieces.zipWithNext().all { (a, b) -> b.top >= a.bottom } && pieces.all { it.bottom <= 100.01f && !it.picture })
-        var next: List<libri.engine.layout.TextPiece> = emptyList()
+        var next: List<TextPiece> = emptyList()
         r.piecesOf(seen.next!!) { next = it }
         val read = (pieces + next).flatMap { it.text.split(' ') }.map { it.removePrefix("w").toInt() }
         assertEquals("the next page goes on from the word after this one's last", (100 until 100 + read.size).toList(), read)
@@ -483,6 +512,58 @@ class ReaderTest {
         val shownFirst = seen.firstOfEach[0]
         sameDrawing(seen.current, shownFirst)
         assertEquals("the first page handed is the chapter's own, with its number", seen.current.index, shownFirst.index)
+    }
+
+    private val capped = "p{margin:0}.cap{float:left;font-size:3em;line-height:1}"
+
+    // A capital floated at a chapter's start reaches only as far down as it is tall: a page from a saved place far after
+    // it is laid out from its own paragraph, not from the float's (which laid the whole chapter out first). The book's own
+    // cap, and Libri's under a heading with Drop caps on.
+    @Test fun aSavedPlaceFarAfterAFloatedCapShowsItsPageBeforeItsChapterIsLaidOut() {
+        val own = Books.epub(listOf("<p><span class=\"cap\">T</span>${words(30, 1)}</p>" + paragraphs(1100, 100), paragraphs(5, 20000)), capped)
+        val made = Books.epub(listOf("<h2>Chapter</h2><p>The ${words(30, 1)}</p>" + paragraphs(1100, 100), paragraphs(5, 20000)))
+        val caps = LayoutSpec(80f, 100f, 16f, "serif", "p{line-height:20px}", "en", dropCaps = true, libriSetting = true)
+        for ((bytes, spec) in listOf(own to spec(), made to caps)) {
+            fun capped(seen: Seen, text: FakeText = FakeText()): Reader {
+                val names = Name.interner()
+                return Reader(EpubBook(Zip(ArraySource(bytes)), names), "book-10-1", names, text, text, "serif", Kept(), InlineWork, seen)
+            }
+            val first = Seen()
+            val r = capped(first)
+            r.open(spec, null, 0.9)
+            val left = first.current
+            var cfi = ""
+            r.cfiOf(left.place) { cfi = it }
+            r.close()
+
+            val text = FakeText()
+            val seen = Seen(text)
+            capped(seen, text).open(spec, cfi, left.fraction)
+            assertNull(seen.error)
+            sameDrawing(left, seen.firstOfEach[0])
+            assertTrue("Drop caps ${spec.dropCaps}: only the paragraphs from the page's own were shaped, not the chapter's 8,800 words: ${seen.shapedAtFirstPage}", seen.shapedAtFirstPage in 1..40)
+        }
+    }
+
+    // Reopened with its page index kept, a book that floats its own capitals gets a quick first page, and it is the page
+    // the reader settles on; with Drop caps on too (Libri's cap is made neither inside the book's nor after it).
+    @Test fun aBookWithItsOwnFloatedCapsReopensOnAQuickPageThatIsTheRightOne() {
+        val bytes = Books.epub((1..3).map { "<h2>Chapter $it</h2><p><span class=\"cap\">T</span>${words(30, it * 10000)}</p>" + paragraphs(300, it * 10000 + 100) }, capped)
+        for (caps in listOf(false, true)) {
+            val spec = LayoutSpec(80f, 100f, 16f, "serif", "p{line-height:20px}", "en", dropCaps = caps, libriSetting = true)
+            val made = Kept()
+            for (f in listOf(0.2, 0.5, 0.8)) {
+                val names = Name.interner()
+                Reader(EpubBook(Zip(ArraySource(bytes)), names), "book-11-1", names, FakeText(), FakeText(), "serif", made, InlineWork, Seen()).apply { open(spec, null, f); close() }
+                val text = FakeText()
+                val seen = Seen(text)
+                val again = Name.interner()
+                Reader(EpubBook(Zip(ArraySource(bytes)), again), "book-11-1", again, text, text, "serif", made, InlineWork, seen).open(spec, null, f)
+                assertNull(seen.error)
+                sameDrawing(seen.current, seen.firstOfEach[0])
+                assertTrue("Drop caps $caps, at $f: a quick first page, not its chapter's 2,430 words: ${seen.shapedAtFirstPage}", seen.shapedAtFirstPage in 1..100)
+            }
+        }
     }
 
     /** What every hand-over brought, with how many words had been shaped by then. */
@@ -618,5 +699,64 @@ class ReaderTest {
         assertEquals(2, seen.pages.last().chapter); assertEquals(0, seen.pages.last().index)
         assertTrue(r.previous())
         assertEquals(1, seen.pages.last().chapter); assertEquals(3, seen.pages.last().index)
+    }
+
+    // ---- the place kept when the page's size changes at opening ----
+
+    /** The reading thread as a queue the test empties, so a call made while a task runs waits its turn as on the phone. */
+    private class QueuedWork : Work {
+        private val queue = java.util.ArrayDeque<Runnable>()
+        override fun reading(task: Runnable) { queue.add(task) }
+        override fun background(task: Runnable) {}
+        override fun main(task: Runnable) = task.run()
+        fun run() { while (true) (queue.poll() ?: break).run() }
+    }
+
+    /** A shaper that calls `hook` once, when it is first asked for a word starting with `trigger`. */
+    private class HookText(private val trigger: String, private val inner: FakeText = FakeText()) : Fonts by inner, Shaper {
+        var hook: (() -> Unit)? = null
+        override fun shape(face: Int, text: CharArray, start: Int, end: Int, rtl: Boolean, out: GlyphBuffer): Float {
+            val h = hook
+            if (h != null && String(text, start, end - start).startsWith(trigger)) { hook = null; h() }
+            return inner.shape(face, text, start, end, rtl, out)
+        }
+    }
+
+    private fun narrow(w: Float = 80f) = LayoutSpec(w, 100f, 16f, "serif", "p{line-height:20px}")
+    private val threeChapters by lazy { Books.epub(listOf(paragraphs(10, 100), paragraphs(300, 10000), paragraphs(5, 90000))) }
+
+    private fun savedPlace(): String {
+        val names = Name.interner(); val seen = Seen(); val text = FakeText()
+        val r = Reader(EpubBook(Zip(ArraySource(threeChapters)), names), "b", names, text, text, "serif", Kept(), InlineWork, seen)
+        r.open(narrow(), null, 0.0)
+        r.goToFraction(0.5)
+        var cfi = ""
+        r.cfiOf(seen.current.place) { cfi = it }
+        return cfi
+    }
+
+    private fun openedAt(cfi: String, resize: Boolean): Page {
+        val names = Name.interner(); val seen = Seen(); val work = QueuedWork()
+        // A word near the long chapter's end: only the chapter's full layout shapes it.
+        val text = HookText("w12300")
+        val r = Reader(EpubBook(Zip(ArraySource(threeChapters)), names), "b", names, text, text, "serif", Kept(), work, seen)
+        if (resize) text.hook = { r.respec(narrow(90f)) }
+        r.open(narrow(), cfi, 0.5)
+        work.run()
+        return seen.current
+    }
+
+    /** Guard: opened at a saved place with nothing changing, the book shows that place. */
+    @Test fun aBookOpensAtItsSavedPlace() {
+        val p = openedAt(savedPlace(), resize = false)
+        assertEquals(1, p.chapter)
+        assertEquals(0.5, p.fraction, 0.05)
+    }
+
+    /** The page's size changes while the chapter is first laid out (bars hiding, the phone turned): the place stays. */
+    @Test fun thePlaceIsKeptWhenThePagesSizeChangesAtOpening() {
+        val p = openedAt(savedPlace(), resize = true)
+        assertEquals("the chapter of the saved place", 1, p.chapter)
+        assertEquals("the saved place, not the book's start", 0.5, p.fraction, 0.05)
     }
 }

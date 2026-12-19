@@ -2,6 +2,7 @@ package libri.app.screens.reader
 
 import libri.app.kit.Tokens
 import libri.app.page.Gestures
+import libri.core.reader.PageDirection
 import libri.core.reader.TapAction
 import libri.core.reader.tapAction
 
@@ -23,7 +24,9 @@ internal class ReaderTouches(private val screen: ReaderScreen) : Gestures.Listen
         val s = screen.app.settings
         // Scrolled text is turned by taps only with Tap & scroll; with Scroll alone a tap opens the menus.
         val turns = s.tapToTurn && (!s.scrollText || s.scrollTaps)
-        when (tapAction(turns, x.toDouble(), screen.page.width.toDouble(), screen.page.height.toDouble(), s.tapZones, y.toDouble())) {
+        // Read right to left, the sides swap: the left one turns forward.
+        val tx = if (s.pageDirection == PageDirection.RTL) screen.page.width - x else x
+        when (tapAction(turns, tx.toDouble(), screen.page.width.toDouble(), screen.page.height.toDouble(), s.tapZones, y.toDouble())) {
             TapAction.PREV -> screen.page.turn(-1)
             TapAction.NEXT -> screen.page.turn(1)
             else -> screen.showBars(true)
@@ -68,7 +71,7 @@ internal class ReaderTouches(private val screen: ReaderScreen) : Gestures.Listen
         screen.page.drag(dx)
     }
 
-    override fun onDragEnd(turn: Int, velocity: Float) {
+    override fun onDragEnd(turn: Int) {
         if (screen.bars.shown) { screen.showBars(false); return }
         screen.page.release(turn)
     }

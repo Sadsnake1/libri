@@ -3,13 +3,12 @@ package libri.app.kit
 import android.content.Context
 import android.graphics.Canvas
 import android.view.accessibility.AccessibilityNodeInfo
-import kotlin.math.max
 
 /**
  * One choice of a switch: a raised pill, pressed in while chosen, its words gray when not chosen and set smaller where
- * the cell is narrow. As wide as its words and 44 dp high, or the size it is given ([fill]).
+ * the cell is narrow. As wide as its words and 44 dp high.
  */
-class ChoiceCell(context: Context, private val words: String, private val fill: Boolean = false) : Part(context, Tokens.LIFT_KEY_WIDE) {
+class ChoiceCell(context: Context, private val words: String) : Part(context, Tokens.LIFT_KEY_WIDE) {
     var on = false
         set(value) { if (field != value) { field = value; sunk = value; invalidate() } }
     private val text = textPaint(context, Tokens.KEY_TEXT, 500).apply { fontFeatureSettings = "'tnum'" }
@@ -27,8 +26,7 @@ class ChoiceCell(context: Context, private val words: String, private val fill: 
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        if (fill) measureShape(max(0, MeasureSpec.getSize(widthMeasureSpec) - 2 * room), max(0, MeasureSpec.getSize(heightMeasureSpec) - 2 * room), widthMeasureSpec, heightMeasureSpec)
-        else measureShape((text.measureText(words) + Tokens.dpf(context, 2 * SIDE)).toInt(), Tokens.dp(context, Tokens.TOUCH), widthMeasureSpec, heightMeasureSpec)
+        measureShape((text.measureText(words) + Tokens.dpf(context, 2 * SIDE)).toInt(), Tokens.dp(context, Tokens.TOUCH), widthMeasureSpec, heightMeasureSpec)
     }
 
     override fun drawContent(canvas: Canvas, p: Palette) {

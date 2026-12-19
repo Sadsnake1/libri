@@ -5,10 +5,10 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import libri.app.kit.GroupGap
 import libri.app.kit.Icon
 import libri.app.kit.JoinedRows
+import libri.app.kit.PageScrollView
 import libri.app.kit.Segments
 import libri.app.kit.Strings
 import libri.app.kit.Tokens
@@ -35,7 +35,7 @@ abstract class SettingsPage(private val title: String) : Screen() {
     protected lateinit var body: LinearLayout
     private lateinit var root: LinearLayout
     private lateinit var bar: TopRow
-    private lateinit var scroll: ScrollView
+    private lateinit var scroll: PageScrollView
     /** Android's strip under the page, in px; and what sets the list between the bar's line and the strip again. */
     private var strip = 0
     private var lines: () -> Unit = {}
@@ -48,13 +48,15 @@ abstract class SettingsPage(private val title: String) : Screen() {
         bar.title(title, big = true)
         // In the same column as the groups, so their edges line up on a wide screen.
         root.addView(Widest(context, bar), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        scroll = ScrollView(context).apply {
+        scroll = PageScrollView(context).apply {
             showScrollBar(this)
             overScrollMode = View.OVER_SCROLL_NEVER
         }
         body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false }
         scroll.addView(Widest(context, body), ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        // With E-ink on, a page longer than the screen turns by the page, its foot under it.
+        root.addView(scroll.foot(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         // The groups cut at the bar's line as they scroll, and above Android's strip, never under its keys.
         lines = scrollToLines(scroll, over = { bar.airUnder }, under = { -strip }, watch = listOf(bar))
         root.setBackgroundColor(app.palette.surface)
@@ -112,10 +114,10 @@ abstract class SettingsPage(private val title: String) : Screen() {
         })
     }
 
-    /** A group's small gray heading, after some air when a group came before it. */
+    /** A group's small gray heading on the outer line of the joined box under it, after some air when a group came before it. */
     protected fun heading(words: String) {
         if (body.childCount > 0) add(GroupGap(body.context))
-        add(cardTitle(body.context, words))
+        add(cardTitle(body.context, words, onEdge = true))
     }
 
     protected fun quiet(words: String) = add(quietLine(body.context, words))

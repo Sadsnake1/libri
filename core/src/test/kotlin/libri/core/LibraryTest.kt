@@ -4,6 +4,7 @@ import libri.core.library.BookInfo
 import libri.core.library.ImportReport
 import libri.core.library.Library
 import libri.core.library.NestedFolder
+import libri.core.library.OpenStep
 import libri.core.library.fileTitle
 import libri.core.library.isFinished
 import libri.core.library.junkPdfTitle
@@ -17,6 +18,7 @@ import libri.core.model.ReadingPosition
 import libri.core.model.Review
 import libri.core.platform.FolderRef
 import libri.core.platform.MemoryStorage
+import libri.core.reader.Annotations
 import libri.core.util.Hash
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -75,12 +77,12 @@ class LibraryTest {
         val a = Hash.of("c://f/a.epub")
         assertFalse(lib.book(a)!!.missing)
         files.folders.remove("tree://f")
-        val report = lib.refreshFolders(addNew = false)
+        val report = lib.refreshFolders()
         assertEquals(listOf("Books"), report.unreadable.map { it.name })
         assertFalse("not taken for missing", lib.book(a)!!.missing)
         assertEquals("still on the shelf", 1, lib.books().size)
         files.folders["tree://f"] = listOf("c://f/a.epub")
-        val again = lib.refreshFolders(addNew = false)
+        val again = lib.refreshFolders()
         assertEquals(emptyList<String>(), again.unreadable.map { it.name })
         assertEquals(1, lib.books().size)
     }
@@ -95,13 +97,47 @@ class LibraryTest {
         val a = Hash.of("c://f/a.epub")
         lib.purge(a)
         assertEquals(1, lib.books().size)
-        val report = lib.refreshFolders(addNew = false)
+        val report = lib.refreshFolders()
         assertEquals("not new", emptyList<String>(), report.fresh.map { it.ref.name })
         assertEquals(listOf("a.epub"), report.removedFiles.map { it.ref.name })
         val back = lib.addFromFolder(folder, report.removedFiles.map { it.ref })
         assertEquals(1, back.added)
         assertEquals(2, lib.books().size)
-        assertEquals("on the shelf again, not listed", emptyList<String>(), lib.refreshFolders(addNew = false).removedFiles.map { it.ref.name })
+        assertEquals("on the shelf again, not listed", emptyList<String>(), lib.refreshFolders().removedFiles.map { it.ref.name })
+    }
+
+    // The language its text bears out is checked at a book's first opening and kept: the record says so, and keeps it
+    // through a write of another field.
+    @Test fun aBooksCheckedLanguageIsKeptAndSaysItWasChecked() {
+        val files = fakeFiles(mapOf("c://f/a.epub" to epubBytes()), mapOf("tree://f" to listOf("c://f/a.epub")))
+        val lib = Library(files, MemoryStorage(), { f, _ -> info(f.name) })
+        lib.addFolder(FolderRef(Hash.of("tree://f"), "tree://f", "Books"))
+        val a = Hash.of("c://f/a.epub")
+        assertFalse("not checked before its first opening", lib.book(a)!!.languageChecked)
+        lib.setLanguage(a, "en")
+        assertEquals("en", lib.book(a)!!.language)
+        assertTrue("checked, though the language was the package's already", lib.book(a)!!.languageChecked)
+        lib.setLanguage(a, "ro")
+        lib.setFinished(a, true)
+        assertEquals(listOf("ro", "true"), lib.book(a)!!.let { listOf(it.language, "${it.languageChecked}") })
+    }
+
+    // Remove asks first when marks would go: the count is the book's own bookmarks and highlights, and purge deletes them.
+    @Test fun aBooksMarksAreCountedAndGoWithItWhenPurged() {
+        val files = fakeFiles(mapOf("c://f/a.epub" to epubBytes(), "c://f/b.epub" to epubBytes()), mapOf("tree://f" to listOf("c://f/a.epub", "c://f/b.epub")))
+        val storage = MemoryStorage()
+        val lib = Library(files, storage, { f, _ -> info(f.name) })
+        lib.addFolder(FolderRef(Hash.of("tree://f"), "tree://f", "Books"))
+        val a = Hash.of("c://f/a.epub")
+        val b = Hash.of("c://f/b.epub")
+        val marks = Annotations(storage, a)
+        marks.addBookmark("epubcfi(/6/2!/4/2)", 0.1, "One", "", 1L)
+        marks.saveHighlight("epubcfi(/6/2!/4/4)", "words", "yellow", "One", 0.2, 2L)
+        marks.saveHighlight("epubcfi(/6/2!/4/6)", "more", "yellow", "One", 0.3, 3L)
+        assertEquals(1 to 2, lib.marksOf(a))
+        assertEquals("another book's are not counted", 0 to 0, lib.marksOf(b))
+        lib.purge(a)
+        assertEquals(0 to 0, lib.marksOf(a))
     }
 
     // One stop must not skip a file for good: Android stops an app that is switched away from while it adds a folder,
@@ -116,12 +152,12 @@ class LibraryTest {
         // Written down as being read, and never cleared: the app stopped on it.
         storage.put("settings", "importTrying", mapOf(big.id to "${big.size}:${big.modified}"))
         val lib = Library(files, storage, { f, _ -> info(f.name) })
-        val report = lib.add(listOf(big, files.ref("c://f/a.epub")), null, null, true)
+        val report = lib.add(listOf(big, files.ref("c://f/a.epub")), null)
         assertEquals("a first stop on a file is a stop, not a fault of the file", 2, report.added)
         assertEquals(emptyMap<String, Any?>(), storage.get("settings", "importTrying"))
     }
 
-    @Test fun aFileTheAppStoppedOnTwiceIsTakenAsFailedSoARescanSkipsIt() {
+    @Test fun aFileTheAppStoppedOnTwiceIsTakenAsFailedSoALookDoesNotOfferIt() {
         val files = fakeFiles(
             mapOf("c://f/big.epub" to epubBytes(), "c://f/a.epub" to epubBytes(), "c://f/b.epub" to epubBytes()),
             mapOf("tree://f" to listOf("c://f/big.epub", "c://f/a.epub", "c://f/b.epub")),
@@ -130,13 +166,14 @@ class LibraryTest {
         val big = files.ref("c://f/big.epub")
         val stamp = mapOf(big.id to "${big.size}:${big.modified}")
         val lib = Library(files, storage, { f, _ -> info(f.name) })
+        val folder = FolderRef(Hash.of("tree://f"), "tree://f", "Books")
         // Stopped on it, then (its next try) stopped on it again.
         storage.put("settings", "importTrying", stamp)
-        lib.add(listOf(files.ref("c://f/a.epub")), null, null, true)
+        lib.addFromFolder(folder, listOf(files.ref("c://f/a.epub")))
         storage.put("settings", "importTrying", stamp)
-        val report = lib.add(listOf(big, files.ref("c://f/b.epub")), null, null, true)
-        assertEquals(1, report.added)
-        assertEquals(1, report.skipped)
+        lib.addFromFolder(folder, listOf(files.ref("c://f/b.epub")))
+        // A look through its folder offers it no more.
+        assertEquals(emptyList<String>(), lib.refreshFolders().fresh.map { it.ref.name })
         // Added by hand, it is tried again.
         assertEquals(1, lib.add(listOf(big), null).added)
     }
@@ -234,7 +271,7 @@ class LibraryTest {
         assertEquals(listOf(rarReason), lib.addFolder(folder).failed.map { it.reason })
         files.content["c://c/new.cbz"] = zipComic
         files.folders["tree://c"] = listOf("c://c/x.cbr", "c://c/new.cbz")
-        assertEquals(listOf("new.cbz"), lib.refreshFolders(addNew = false).fresh.map { it.ref.name })
+        assertEquals(listOf("new.cbz"), lib.refreshFolders().fresh.map { it.ref.name })
     }
 
     @Test fun opensABookWithItsSavedPositionAndRecordsProgress() {
@@ -257,7 +294,8 @@ class LibraryTest {
         again.file.close()
     }
 
-    // A book whose file the app still holds open from its last reading: its place and its opened time, no file opened.
+    // A book whose file the app still holds open from its last reading: its place, no file opened, nothing written; the
+    // opened time is set once its first page shows.
     @Test fun reopensABookStillOpenWithItsSavedPlaceWithoutOpeningItsFile() {
         val files = fakeFiles(mapOf("c://a.epub" to epubBytes()))
         var clock = 1L
@@ -268,9 +306,27 @@ class LibraryTest {
         val before = lib.book(id)!!.opened ?: 0L
         // The file cannot be opened now: reopening must not try.
         files.content.remove("c://a.epub")
-        assertEquals("epubcfi(/6/8)", lib.reopen(id)?.cfi)
+        val steps = ArrayList<OpenStep>()
+        assertEquals("epubcfi(/6/8)", lib.reopen(id) { steps += it }?.cfi)
+        assertEquals(listOf(OpenStep.RECORD, OpenStep.PLACE), steps)
+        assertEquals("nothing written on the way", before, lib.book(id)!!.opened ?: 0L)
+        lib.markOpened(id)
         assertTrue((lib.book(id)!!.opened ?: 0L) > before)
         assertThrows(java.io.IOException::class.java) { lib.reopen("not-a-book") }
+    }
+
+    // Opening reads the record once, opens the file and reads the place, telling each step, and writes nothing.
+    @Test fun opensInThreeToldStepsAndWritesNothing() {
+        val files = fakeFiles(mapOf("c://a.epub" to epubBytes()))
+        var clock = 1L
+        val lib = Library(files, MemoryStorage(), { f, _ -> info(f.name) }, { clock++ })
+        lib.add(listOf(files.ref("c://a.epub")), null)
+        val id = Hash.of("c://a.epub")
+        val before = lib.book(id)!!.opened
+        val steps = ArrayList<OpenStep>()
+        lib.open(id) { steps += it }.file.close()
+        assertEquals(listOf(OpenStep.RECORD, OpenStep.FILE, OpenStep.PLACE), steps)
+        assertEquals(before, lib.book(id)!!.opened)
     }
 
     // The place a book would open at, for Go to where you read: read and nothing set (its opened time as it was).
@@ -334,11 +390,11 @@ class LibraryTest {
 
     @Test fun showsADownloadNameInAnnasArchivesPatternAsItsTitleAlone() {
         assertEquals(
-            "Alan Moore\u2019s Writing For Comics Volume 1",
-            tidyTitle("Alan Moore\u2019s Writing For Comics Volume 1 -- Alan Moore (undifferentiated), Jacen Burrows -- 32583rd, PS, 2003 -- isbn13 9781592910120 -- 99845a4214c0a713960f534551456c7e -- Anna\u2019s Archive"),
+            "Iris Vane\u2019s Writing For Radio Volume 1",
+            tidyTitle("Iris Vane\u2019s Writing For Radio Volume 1 -- Iris Vane (undifferentiated), Tom Reed -- 2nd, PS, 2003 -- isbn13 9780000000002 -- 0123456789abcdef0123456789abcdef -- Anna\u2019s Archive"),
         )
-        assertEquals("Dune", tidyTitle("Dune -- Anna's Archive"))
-        assertEquals("the-name-of-the-wind.epub", tidyTitle("the-name-of-the-wind.epub"))
+        assertEquals("Lamp Oil", tidyTitle("Lamp Oil -- Anna's Archive"))
+        assertEquals("a-made-up-book.epub", tidyTitle("a-made-up-book.epub"))
         // An ordinary title, one dash pair included, stays as it is.
         assertEquals("War and Peace", tidyTitle("War and Peace"))
         assertEquals("Pride -- and Prejudice", tidyTitle("Pride -- and Prejudice"))
@@ -404,8 +460,10 @@ class LibraryTest {
 
         files.content["c://f/c.epub"] = epubBytes()
         files.folders["tree://f"] = listOf("c://f/a.epub", "c://f/c.epub")
+        // A look lists the new file; picked, it is added.
         val report = lib.refreshFolders()
-        assertEquals(1, report.added)
+        assertEquals(listOf("c.epub"), report.fresh.map { it.ref.name })
+        assertEquals(1, lib.addFromFolder(folder, report.fresh.map { it.ref }).added)
         assertEquals(listOf("a.epub", "c.epub"), lib.books().map { it.title }.sorted())
 
         // Removing the folder takes its books off the shelf but keeps what was saved for them;
@@ -607,10 +665,12 @@ class LibraryTest {
         val folder = FolderRef(Hash.of("tree://g"), "tree://g", "New")
         assertEquals(ImportReport(0, 0, emptyList()), lib.addFolder(folder))
         assertEquals(listOf("New"), lib.folders().map { it.folder.name })
-        // A book put in it later comes in with the next look through the folders.
+        // A book put in it later is found by the next look through the folders, and added as picked.
         files.content["c://g/a.epub"] = epubBytes()
         files.folders["tree://g"] = listOf("c://g/a.epub")
-        lib.refreshFolders()
+        val report = lib.refreshFolders()
+        assertEquals(listOf("a.epub"), report.fresh.map { it.ref.name })
+        lib.addFromFolder(folder, report.fresh.map { it.ref })
         assertEquals(listOf("a.epub"), lib.books().map { it.title })
     }
 
@@ -631,7 +691,7 @@ class LibraryTest {
         files.content.remove("c://f/a.epub")
         files.folders["tree://f"] = listOf("c://f/sub/Renamed.epub", "c://f/b.pdf")
         val report = lib.refreshFolders()
-        assertEquals(0, report.added)
+        assertEquals("not offered as new", emptyList<String>(), report.fresh.map { it.ref.name })
 
         val now = Hash.of("c://f/sub/Renamed.epub")
         val book = lib.book(now)!!
@@ -646,7 +706,7 @@ class LibraryTest {
         assertNotNull(lib.cover(now))
     }
 
-    @Test fun doesNotReadAFileThatFailedToImportAgainOnEveryRefreshUnlessItChanged() {
+    @Test fun doesNotOfferAFileThatFailedToImportAgainOnEveryRefreshUnlessItChanged() {
         val files = fakeFiles(mapOf("c://f/bad.pdf" to PDF), mapOf("tree://f" to listOf("c://f/bad.pdf")))
         var reads = 0
         val lib = Library(files, MemoryStorage(), { _, _ ->
@@ -655,10 +715,13 @@ class LibraryTest {
         })
         val folder = FolderRef(Hash.of("tree://f"), "tree://f", "Books")
         assertEquals(1, lib.addFolder(folder).failed.size)
-        lib.refreshFolders()
+        assertEquals("unchanged: not offered", emptyList<String>(), lib.refreshFolders().fresh.map { it.ref.name })
         assertEquals(1, reads)
         files.content["c://f/bad.pdf"] = "%PDF-1.7\n%a longer file now".toByteArray()
-        lib.refreshFolders()
+        val changed = lib.refreshFolders().fresh
+        assertEquals("changed since: offered again", listOf("bad.pdf"), changed.map { it.ref.name })
+        assertEquals("a look reads no book", 1, reads)
+        lib.addFromFolder(folder, changed.map { it.ref })
         assertEquals(2, reads)
     }
 

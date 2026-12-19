@@ -27,7 +27,9 @@ class EpubBook(private val zip: Zip, private val names: Interner) : TextBook {
     private var packagePath = ""
     private var navPath: String? = null
     private var ncxPath: String? = null
-    private var contentsList: List<ContentsEntry>? = null
+    /** The book's own contents, the nav document's `toc` list, else the NCX's navigation map; null for none. Made once. */
+    private val ownContents: List<ContentsEntry>? by lazy { fromNav() ?: fromNcx() }
+    private val contentsList: List<ContentsEntry> by lazy { ownContents ?: fromChapters() }
     private var uniqueId = ""
 
     override val details: BookDetails
@@ -73,14 +75,10 @@ class EpubBook(private val zip: Zip, private val names: Interner) : TextBook {
     override fun spineStep(index: Int): Cfi.Step = chapters[index].step
     override fun chapterIsHtml(index: Int): Boolean = chapters[index].html
 
-    /** The nav document's `toc` list, else the NCX's navigation map, else one entry per chapter. Made once and kept. */
-    @Synchronized
-    override fun contents(): List<ContentsEntry> {
-        contentsList?.let { return it }
-        val made = fromNav() ?: fromNcx() ?: fromChapters()
-        contentsList = made
-        return made
-    }
+    /** The book's own contents, else one entry per chapter. Made once and kept. */
+    override fun contents(): List<ContentsEntry> = contentsList
+
+    override val contentsOwn: Boolean get() = ownContents != null
 
     private fun fromNav(): List<ContentsEntry>? {
         val path = navPath ?: return null
@@ -236,7 +234,10 @@ class EpubBook(private val zip: Zip, private val names: Interner) : TextBook {
         val languageName = names.intern("dc:language")
         val identifierName = names.intern("dc:identifier")
         val packageName = names.intern("package")
+        val referenceName = names.intern("reference")
         var uniqueName: String? = null
+        // The guide's cover page (EPUB 2's <reference type="cover">), its path.
+        var guideCover: String? = null
         for (node in 1 until pkg.size) {
             if (!pkg.isElement(node)) continue
             when (pkg.tag[node]) {
@@ -260,22 +261,42 @@ class EpubBook(private val zip: Zip, private val names: Interner) : TextBook {
                     if (uniqueId.isEmpty() || (uniqueName != null && pkg.attrText(node, Name.ID) == uniqueName)) uniqueId = id
                 }
                 packageName -> uniqueName = pkg.attrText(node, names.intern("unique-identifier"))
+                referenceName -> if (guideCover == null && pkg.attrText(node, Name.TYPE).equals("cover", ignoreCase = true))
+                    pkg.attrText(node, Name.HREF)?.let { guideCover = Paths.resolve(packagePath, Paths.percentDecode(it.substringBefore('#'))) }
             }
         }
+        if (coverPath == null && coverId != null) coverPath = items[coverId]?.path
         // Every itemref counts for a CFI's package step, also one that is skipped here for want of a file.
         var spineEntry = 0
+        var anyLinear = false
         for (node in 1 until pkg.size) {
             if (!pkg.isElement(node) || pkg.tag[node] != itemrefName) continue
             val step = Cfi.Step((++spineEntry) * 2, pkg.attrText(node, Name.ID))
-            val item = items[pkg.attrText(node, Name.IDREF) ?: continue] ?: continue
+            val idref = pkg.attrText(node, Name.IDREF) ?: continue
+            val item = items[idref] ?: continue
             val entry = zip.find(item.path) ?: continue
+            // A cover page kept out of the reading order ahead of it (linear="no", as many publishers mark theirs) is read as
+            // its first page: a new book opens on its cover, and a turn back from the title page reaches it.
+            val linear = pkg.attrText(node, Name.LINEAR) != "no" ||
+                (!anyLinear && (item.path == guideCover || item.path == coverPath || namedCover(idref) || namedCover(item.path.substringAfterLast('/'))))
+            anyLinear = anyLinear || linear
             byPath[item.path] = chapters.size
             byPath.putIfAbsent(entry.name, chapters.size)
-            chapters.add(Chapter(item.path, entry.size, pkg.attrText(node, Name.LINEAR) != "no", step, item.type == "text/html", item.type.startsWith("image/") && item.type != "image/svg+xml"))
+            chapters.add(Chapter(item.path, entry.size, linear, step, item.type == "text/html", item.type.startsWith("image/") && item.type != "image/svg+xml"))
         }
         if (chapters.isEmpty()) throw BookError(BookError.Kind.Damaged, "the book has no chapters")
-        if (coverPath == null && coverId != null) coverPath = items[coverId]?.path
         return BookDetails(title, authors, language, identifier, coverPath)
+    }
+
+    /** Whether an id or a file name calls its page a cover ("cover", "Cover.xhtml", "front-cover"), not "discover" or "recover". */
+    private fun namedCover(name: String): Boolean {
+        var i = name.indexOf("cover", ignoreCase = true)
+        while (i >= 0) {
+            if (!name.startsWith("dis", i - 3, ignoreCase = true) && !name.startsWith("re", i - 2, ignoreCase = true) &&
+                !name.startsWith("un", i - 2, ignoreCase = true)) return true
+            i = name.indexOf("cover", i + 1, ignoreCase = true)
+        }
+        return false
     }
 
     private fun parse(path: String): Dom? {

@@ -6,7 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** When Libri looks through the folders by itself, and which files it offers (Plan 2, Part 10). */
+/** When Libri looks through the folders by itself, and which files it offers. */
 class LookingTest {
     private val day = 24L * 60 * 60 * 1000
 

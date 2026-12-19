@@ -3,6 +3,7 @@ package libri.core.library
 import libri.core.model.AudiobookRecord
 import libri.core.model.BookRecord
 import libri.core.util.JS_SPACE
+import libri.core.util.JS_SPACE_RUN
 import java.text.CollationKey
 import java.text.Collator
 import java.text.Normalizer
@@ -19,20 +20,18 @@ object ShelfSort {
     const val SIZE = "size"
 }
 
-/** The Read shelf's names (shelfSortLabel for either shelf). */
+/** The Read shelf's names (shelfSortLabel for either shelf), short enough for their boxes in Sort and filter. */
 val SHELF_SORT_LABELS: Map<String, String> = linkedMapOf(
-    ShelfSort.RECENT to "Last read",
-    ShelfSort.ADDED to "Date added",
-    ShelfSort.UNREAD to "Not started first",
+    ShelfSort.RECENT to "Read",
+    ShelfSort.ADDED to "Date",
     ShelfSort.TITLE to "Title",
     ShelfSort.AUTHOR to "Author",
     ShelfSort.PROGRESS to "Progress",
-    ShelfSort.STATUS to "Status",
     ShelfSort.SIZE to "File size",
 )
 
 fun shelfSortLabel(by: String, listening: Boolean): String =
-    if (listening && by == ShelfSort.RECENT) "Last played" else SHELF_SORT_LABELS[by] ?: ""
+    if (listening && by == ShelfSort.RECENT) "Played" else SHELF_SORT_LABELS[by] ?: ""
 
 /** The only orders a shelf can be on. */
 val SHELF_SORT_MENU: List<String> = listOf(ShelfSort.RECENT, ShelfSort.ADDED, ShelfSort.TITLE, ShelfSort.AUTHOR, ShelfSort.PROGRESS, ShelfSort.SIZE)
@@ -60,9 +59,12 @@ fun sortWords(by: String, reversed: Boolean, listening: Boolean): String {
 
 data class ShelfDiffers(val sort: Boolean, val filter: Boolean)
 
-/** What differs from the usual (Last read its usual way round, and All). */
+/** What differs from the usual (Read its usual way round, and All). */
 fun shelfDiffers(by: String, reversed: Boolean, filter: String, hiddenTypes: Collection<String> = emptyList()): ShelfDiffers =
     ShelfDiffers(sort = by != ShelfSort.RECENT || reversed, filter = filter != ShelfFilter.ALL || hiddenTypes.isNotEmpty())
+
+/** An audiobook's type on the Listen shelf, from its file's (or first track's) name: "m4b", "mp3"; "audio" for none. */
+fun audioType(fileName: String): String = extOf(fileName).ifEmpty { "audio" }
 
 /** The kinds the Read shelf can show or leave out, in the sheet's order. FBZ counts as FB2, AZW as MOBI. */
 val SHELF_TYPES: List<String> = listOf("epub", "pdf", "cbz", "fb2", "mobi")
@@ -156,7 +158,7 @@ private val PLAIN_LETTER: Map<String, String> = mapOf("Ł" to "L", "Ø" to "O", 
 
 private val LETTER_OR_DIGIT = Regex("[\\p{L}\\p{N}]")
 
-/** The index rail's letter: the first letter without its marks ("Ștefan" under S), # for a digit or another alphabet. */
+/** The letter a title or an author files under: the first without its marks ("Ștefan" under S), # for a digit or another alphabet. */
 fun indexLetter(text: String): String {
     val first = LETTER_OR_DIGIT.find(text)?.value ?: ""
     val plain = (PLAIN_LETTER[first] ?: PLAIN_LETTER[first.uppercase()] ?: Normalizer.normalize(first, Normalizer.Form.NFD).take(1)).uppercase()
@@ -195,8 +197,6 @@ private fun toFixed(x: Double, digits: Int): String {
     }
     return if (digits == 0) "$n" else "${n / 10}.${n % 10}"
 }
-
-private val STATUS_RANK: Map<String, Int> = mapOf(ShelfFilter.READING to 0, ShelfFilter.NOT to 1, ShelfFilter.FINISHED to 2)
 
 /**
  * Titles and authors compared in the device's language, case and marks aside, numbers by value. One per sort: a
@@ -238,7 +238,7 @@ private class Row<T>(val item: T, val s: Sortable, private val collator: ShelfCo
     private var titleKey: CollationKey? = null
     private var authorKey: CollationKey? = null
     val author: String = s.author.trim()
-    /** Filed under # on the rail (set only for the sorts that need it). */
+    /** Filed under # (set only for the sorts that need it). */
     var titleHash = false
     var authorHash = false
 
@@ -253,8 +253,7 @@ private fun signOf(d: Double): Int = if (d > 0) 1 else if (d < 0) -1 else 0
 
 /**
  * A shelf in the chosen order; an unknown sort leaves it as it is. Never-opened books come after opened ones in
- * `recent`, first in `unread`; `title` and `author` file # (a digit, another alphabet) after Z, and `author` puts books
- * without one last; `status` is reading, then not started, then finished.
+ * `recent`; `title` and `author` file # (a digit, another alphabet) after Z, and `author` puts books without one last.
  */
 fun <T> sortShelf(items: List<T>, by: String, of: (T) -> Sortable): List<T> {
     val collator = ShelfCollator()
@@ -265,14 +264,10 @@ fun <T> sortShelf(items: List<T>, by: String, of: (T) -> Sortable): List<T> {
     val order: Comparator<Row<T>> = when (by) {
         ShelfSort.RECENT -> opened
         ShelfSort.ADDED -> added
-        ShelfSort.UNREAD -> Comparator { a, b -> (a.s.opened != null).compareTo(b.s.opened != null).ifTied { opened.compare(a, b) } }
         ShelfSort.TITLE -> {
             // Found once, not at every comparison: several times faster on a large shelf.
             for (row in rows) row.titleHash = indexLetter(row.s.title) == "#"
             Comparator { a, b -> a.titleHash.compareTo(b.titleHash).ifTied { title.compare(a, b) } }
-        }
-        ShelfSort.STATUS -> Comparator { a, b ->
-            (STATUS_RANK.getValue(shelfState(a.s)) - STATUS_RANK.getValue(shelfState(b.s))).ifTied { opened.compare(a, b) }
         }
         ShelfSort.SIZE -> Comparator { a, b -> (b.s.bytes ?: -1L).compareTo(a.s.bytes ?: -1L).ifTied { title.compare(a, b) } }
         ShelfSort.AUTHOR -> {
@@ -299,14 +294,13 @@ fun parseShelfSort(value: Any?, fallback: String): String {
 }
 
 private val BETWEEN_AUTHORS = Regex("$JS_SPACE*;$JS_SPACE*|$JS_SPACE+&$JS_SPACE+|$JS_SPACE+[aA][nN][dD]$JS_SPACE+")
-private val SPACES = Regex("$JS_SPACE+")
 private val LAST_FIRST = Regex("([^,]+),$JS_SPACE*([^,]+)")
 
 /** The people in an author field: "A and B", "A & B", "A; B", and "Lamott, Anne" as Anne Lamott (a short last name). */
 fun authorNames(field: String): List<String> =
     field.split(BETWEEN_AUTHORS)
         .map { part ->
-            val name = part.trim().replace(SPACES, " ")
+            val name = part.trim().replace(JS_SPACE_RUN, " ")
             val match = LAST_FIRST.matchEntire(name)
             val last = match?.groupValues?.get(1) ?: ""
             val first = match?.groupValues?.get(2) ?: ""

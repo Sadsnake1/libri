@@ -51,8 +51,44 @@ fun parseReview(v: Any?): Review? {
 fun reviewFields(review: Review): Map<String, Any?> =
     linkedMapOf("stars" to review.stars, "finishedOn" to review.finishedOn, "line" to review.line)
 
+/**
+ * What a Rate page saves as it closes, or as Libri is left with it open: `now`, the page's stars and day, when it has
+ * stars and they or the day differ from `last`, the review saved before (the record's, or the page's own last save);
+ * null for nothing. Stars taken off are not a removal: only the menu's Remove removes.
+ */
+fun reviewToSave(last: Review?, now: Review): Review? {
+    if (now.stars <= 0) return null
+    if (last != null && last.stars == now.stars && last.finishedOn == now.finishedOn) return null
+    return now
+}
+
 /** "4.5", "4", or "" for no stars. */
 fun starsLabel(stars: Double): String {
     if (stars <= 0) return ""
     return if (stars == Math.floor(stars) && stars.isFinite()) stars.toLong().toString() else String.format(Locale.ROOT, "%.1f", stars)
+}
+
+/**
+ * What a sheet of Rate pages has saved, by page: the review last sent, which the page's next save is weighed against
+ * ([reviewToSave]), and the last one stored. A save that fails puts its page back to its last stored review, so a page
+ * whose earlier save worked still counts as rated; a later save of that page on its way keeps its place. Saves are
+ * answered in the order they were sent.
+ */
+class RateSaves {
+    private val sent = HashMap<Int, Review>()
+    private val stored = HashMap<Int, Review>()
+
+    /** Page `i`'s review to save, kept as sent; null when there is nothing to save. */
+    fun toSave(i: Int, now: Review): Review? = reviewToSave(sent[i], now)?.also { sent[i] = it }
+
+    /** Page `i`'s save of `review` answered: `worked`, or failed. */
+    fun answered(i: Int, review: Review, worked: Boolean) {
+        if (worked) { stored[i] = review; return }
+        if (sent[i] !== review) return
+        val before = stored[i]
+        if (before != null) sent[i] = before else sent.remove(i)
+    }
+
+    /** Page `i` has a review saved, or one on its way. */
+    fun rated(i: Int): Boolean = i in sent
 }

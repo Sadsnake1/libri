@@ -2,6 +2,7 @@ package libri.app.screens.reader
 
 import android.graphics.Color
 import android.os.SystemClock
+import libri.app.kit.Tokens
 import libri.app.page.PageView
 import libri.app.page.TextPages
 import libri.app.shell.App
@@ -9,8 +10,9 @@ import libri.app.shell.CrashLog
 import libri.core.model.Bookmark
 import libri.core.model.Highlight
 import libri.core.reader.Annotations
-import libri.core.reader.HIGHLIGHT_CSS
+import libri.core.reader.HighlightLine
 import libri.core.reader.bookmarkOnPage
+import libri.core.reader.highlightLine
 import libri.engine.book.Page
 import libri.engine.book.Reader
 import libri.engine.book.TextBook
@@ -44,6 +46,8 @@ class ReaderMarks(private val app: App, bookId: String, private val view: PageVi
     /** Raised when the highlights or the layout change: answers asked before are dropped. */
     private var generation = 0
     private var dark = false
+    /** E-ink, as the marks were last pushed: by day each highlight is a flat band with its line (highlightLine). */
+    private var still = false
     private var outlineColor = Color.BLACK
     private var outlineRun = 0
     /**
@@ -61,11 +65,15 @@ class ReaderMarks(private val app: App, bookId: String, private val view: PageVi
         load()
     }
 
-    /** On a dark page highlights are laid on fainter, so light words read on them; the outline takes the text color. */
+    /**
+     * On a dark page highlights are laid on fainter, so light words read on them; the outline takes the text color. With
+     * E-ink on by day each has its line.
+     */
     fun look(dark: Boolean, textColor: Int) {
         view.marksOnDark = dark
-        if (dark == this.dark && textColor == outlineColor) return
+        if (dark == this.dark && textColor == outlineColor && Tokens.still == still) return
         this.dark = dark
+        still = Tokens.still
         outlineColor = textColor
         for (o in -1..1) push(o)
     }
@@ -186,14 +194,6 @@ class ReaderMarks(private val app: App, bookId: String, private val view: PageVi
         return null
     }
 
-    /** In view px; null when not on the page shown. */
-    fun boxOf(highlight: Highlight): FloatArray? {
-        val page = kept[1] ?: return null
-        val r = known[key(page)]?.firstOrNull { it.first.id == highlight.id || it.first.cfi == highlight.cfi }?.second ?: return null
-        val tp = pages ?: return null
-        return box(r, tp.top + tp.scrolled)
-    }
-
     /** The box round rectangles `r` of a page whose text area's top stands at `y0` in the view. */
     private fun box(r: FloatArray, y0: Float): FloatArray {
         val tp = pages!!
@@ -285,18 +285,21 @@ class ReaderMarks(private val app: App, bookId: String, private val view: PageVi
         for ((_, r) in items) n += r.size / 4
         val rects = FloatArray(n * 4)
         val colors = IntArray(n)
+        val lines = if (still && !dark) Array(n) { HighlightLine.SOLID } else null
         var at = 0
         val alpha = ((if (dark) NIGHT_STRENGTH else DAY_STRENGTH) * 255).toInt()
         for ((h, r) in items) {
-            val c = parse(HIGHLIGHT_CSS[h.color] ?: "#FFE04A")
+            val c = highlightColor(h.color)
             val argb = (alpha shl 24) or (c and 0x00FFFFFF)
+            val line = highlightLine(h.color)
             val v = toView(r)
             for (i in 0 until r.size / 4) {
                 v.copyInto(rects, at * 4, i * 4, i * 4 + 4)
+                lines?.set(at, line)
                 colors[at++] = argb
             }
         }
-        view.marks(offset, rects, colors)
+        view.marks(offset, rects, colors, lines)
     }
 
     /** Page px to whole view px, so two rows that meet share their edge and none is laid on twice. */
@@ -312,8 +315,6 @@ class ReaderMarks(private val app: App, bookId: String, private val view: PageVi
         }
         return out
     }
-
-    private fun parse(hex: String): Int = try { Color.parseColor(hex) } catch (e: IllegalArgumentException) { Color.YELLOW }
 
     private fun key(p: Page): Long = (p.chapter.toLong() shl 32) or (p.index.toLong() and 0xFFFFFFFFL)
 

@@ -32,10 +32,11 @@ class PaletteTest {
         return (maxOf(la, lb) + 0.05) / (minOf(la, lb) + 0.05)
     }
 
-    /** What App.pick paints with, by day and by night, on a phone screen and on an e-ink one. */
+    /** What App.pick paints with, by day and by night, on a phone screen and on an e-ink one (Style.of with E-ink on). */
     private val shown: List<Palette> = listOf(false, true).flatMap { night ->
-        val p = Palette.styled(Palette.of(night), Style.of(night))
-        listOf(p, p.still)
+        val phone = Palette.styled(Palette.of(night), if (night) Style.night else Style.day)
+        val eink = Palette.styled(Palette.of(night), if (night) Style.night else Style.stillDay).still
+        listOf(phone, eink)
     }
 
     /** The two themes as written, and every palette made from them that the app shows. */
@@ -105,20 +106,42 @@ class PaletteTest {
         }
     }
 
-    @Test fun onAnEInkScreenTheDayIsWhiteTheQuietTextIsInkAndNothingDims() {
-        val day = Palette.styled(Palette.DAY, Style.day)
+    @Test fun onAnEInkScreenTheDayIsPureBlackOnWhiteWithTheAccentInTheInkAndNothingDims() {
+        val day = Palette.styled(Palette.DAY, Style.stillDay)
         val night = Palette.styled(Palette.NIGHT, Style.night)
         for (p in listOf(day, night, Palette.DAY, Palette.NIGHT)) {
             val still = p.still
             assertEquals(p.id + ":still", still.id)
-            assertEquals(p.ink, still.muted)
+            // Quieter text in the ink, as 16 grays lose it, and no dim, by day and by night.
+            assertEquals(still.ink, still.muted)
             assertEquals(0, still.dim)
-            assertEquals(if (p.dark) p.surface else 0xFFFFFFFF.toInt(), still.surface)
-            val unchanged = setOf("surface", "muted", "dim")
-            assertEquals(p.id, colors(p) - unchanged, colors(still) - unchanged)
+            if (p.dark) {
+                // The night keeps its colors.
+                assertEquals(p.ink, still.ink)
+                val changed = setOf("muted", "dim")
+                assertEquals(p.id, colors(p) - changed, colors(still) - changed)
+            } else {
+                assertEquals(0xFFFFFFFF.toInt(), still.surface)
+                assertEquals(0xFF000000.toInt(), still.ink)
+                // The accent in the ink: what it marks is told by its weight, a box or a line, not by a color.
+                assertEquals(still.ink, still.accent)
+                assertEquals(0xFF767676.toInt(), still.second)
+                val changed = setOf("surface", "ink", "muted", "accent", "second", "wash", "dim")
+                assertEquals(p.id, colors(p) - changed, colors(still) - changed)
+            }
         }
         // Its id differs, so turning E-ink on or off paints the app again.
         assertNotEquals(day.id, day.still.id)
+    }
+
+    @Test fun onAnEInkScreenByDayWhatIsOffKeepsInAPanelsBlackAndWhite() {
+        // A panel's fast modes draw a pixel black or white by which side of the middle it is: what is off falls on the
+        // black side, and is still lighter than the ink.
+        for (base in listOf(Palette.DAY, Palette.styled(Palette.DAY, Style.stillDay))) {
+            val still = base.still
+            for (shift in listOf(16, 8, 0)) assertTrue("${still.id} second, channel $shift", ((still.second shr shift) and 0xFF) < 0x80)
+            assertTrue(luminance(still.second) > luminance(still.ink))
+        }
     }
 
     @Test fun aStyledPaletteTakesTheLooksSurfaceAndTextAndItsAccentIsTheText() {

@@ -49,6 +49,13 @@ object PacketSlices {
         }
     }
 
+    /**
+     * Whether packets `0 until packetCount` carry a decoding through `endUs`: the file ends among them, or [tail] of them
+     * stand past it, all that a slice ending there takes ([cut]).
+     */
+    fun reach(timesUs: LongArray, packetCount: Int, endUs: Long, eof: Boolean, tail: Int = 4): Boolean =
+        eof || packetCount - firstAfter(timesUs, packetCount, endUs) >= tail
+
     /** Index of the last packet in `0 until count` with `timesUs[i] <= targetUs`, or `0` when all stand past it. */
     private fun lastAtOrBefore(timesUs: LongArray, count: Int, targetUs: Long): Int {
         var lo = 0

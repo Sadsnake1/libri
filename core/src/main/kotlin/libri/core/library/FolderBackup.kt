@@ -58,9 +58,6 @@ private val DATED_SAVING = Regex("^Libri backup \\d{4}-\\d{2}-\\d{2} \\d{4} \\(s
 /** An older version's day-only name ("Libri backup 2026-11-02.json"): read, never deleted. */
 private val DAY_ONLY = Regex("^Libri backup \\d{4}-\\d{2}-\\d{2}\\.json$")
 
-/** Backup.kt's export kind. */
-private const val LIBRARY_KIND = "libri-library"
-
 /** Null where the store cannot be read. */
 private fun stored(storage: Storage, key: String): Any? = try { storage.get(Storage.SETTINGS, key) } catch (_: Exception) { null }
 
@@ -68,7 +65,7 @@ private fun stored(storage: Storage, key: String): Any? = try { storage.get(Stor
 fun folderBackupAt(storage: Storage): Long? = (stored(storage, WRITTEN_KEY) as? Number)?.toLong()
 
 /** Until it has, a backup found in a folder is another install's. */
-fun folderBackupWritten(storage: Storage): Boolean = stored(storage, WRITTEN_KEY) is Number
+fun folderBackupWritten(storage: Storage): Boolean = folderBackupAt(storage) != null
 
 /** "Libri backup 2026-11-21 1830.json", by its day and time in `zone`. */
 fun folderBackupName(savedAt: Long, zone: TimeZone = TimeZone.getDefault()): String {
@@ -98,7 +95,7 @@ private fun readAll(files: Files, ref: FileRef): ByteArray? = try {
 
 /** Its fields, or null when it is no library file (cut short, another file). */
 private fun libraryFile(bytes: ByteArray): Map<*, *>? = try {
-    (Json.parse(String(bytes, Charsets.UTF_8).removePrefix("﻿")) as? Map<*, *>)?.takeIf { it["kind"] == LIBRARY_KIND }
+    (Json.parse(String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")) as? Map<*, *>)?.takeIf { it["kind"] == EXPORT_KIND }
 } catch (_: Exception) {
     null
 }

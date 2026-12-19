@@ -151,9 +151,9 @@ class AudiobooksTest {
         val books = Audiobooks(FakeFiles(entries), storage)
         assertEquals(emptyList<AudiobookRecord>(), books.addFolder(FolderRef("e", "tree://empty", "Empty")))
         assertEquals(listOf("Empty"), books.keptFolders().map { it.name })
-        assertEquals(0, books.refreshFolders().added)
+        assertEquals(0, books.refreshFolders().fresh.size)
         entries["tree://empty"] = listOf("c://Dune.m4b")
-        assertEquals(1, books.refreshFolders().added)
+        assertEquals(1, books.addPlanned(books.refreshFolders().fresh).size)
         assertEquals(listOf("Dune"), books.list().map { it.title })
         books.removeFolder("tree://empty")
         assertEquals(emptyList<FolderRef>(), books.keptFolders())
@@ -175,11 +175,11 @@ class AudiobooksTest {
         fun files() = books.list().map { b -> b.tracks.joinToString(" ") { it.uri } }.sorted()
         assertEquals(listOf("c://Dune/1.mp3 c://Dune/2.mp3", "c://Myths of Old.m4b"), files())
         entries["tree://shelf"] = listOf("c://Dune/1.mp3", "c://Dune/2.mp3", "c://Hobbit.m4b")
-        books.refreshFolders().let { assertEquals(1, it.added); assertEquals(1, it.removed) }
+        books.refreshFolders().let { assertEquals(1, it.removed); assertEquals(1, books.addPlanned(it.fresh).size) }
         assertEquals(listOf("c://Dune/1.mp3 c://Dune/2.mp3", "c://Hobbit.m4b"), files())
         // With the other book gone the rest is the whole folder: it stays the one audiobook it was.
         entries["tree://shelf"] = listOf("c://Dune/1.mp3", "c://Dune/2.mp3")
-        books.refreshFolders().let { assertEquals(0, it.added); assertEquals(1, it.removed) }
+        books.refreshFolders().let { assertEquals(0, it.fresh.size); assertEquals(1, it.removed) }
         assertEquals(listOf("c://Dune/1.mp3 c://Dune/2.mp3"), files())
     }
 
@@ -188,7 +188,7 @@ class AudiobooksTest {
         val books = Audiobooks(FakeFiles(entries), MemoryStorage())
         books.addFolder(FolderRef("s", "tree://shelf", "Shelf"))
         entries["tree://shelf"] = emptyList()
-        books.refreshFolders().let { assertEquals(0, it.added); assertEquals(0, it.removed) }
+        books.refreshFolders().let { assertEquals(0, it.fresh.size); assertEquals(0, it.removed) }
         assertEquals(2, books.list().size)
         entries["tree://shelf"] = listOf("c://Dune/1.mp3", "c://Dune/2.mp3")
         books.refreshFolders()
@@ -205,7 +205,7 @@ class AudiobooksTest {
         @Suppress("UNCHECKED_CAST")
         val twin = LinkedHashMap(storage.get(Storage.AUDIOBOOKS, first.id) as Map<String, Any?>).apply { put("id", "twin"); put("opened", 7) }
         storage.put(Storage.AUDIOBOOKS, "twin", twin)
-        books.refreshFolders().let { assertEquals(0, it.added); assertEquals(1, it.removed) }
+        books.refreshFolders().let { assertEquals(0, it.fresh.size); assertEquals(1, it.removed) }
         assertEquals(listOf("twin"), books.list().map { it.id })
     }
 
@@ -268,32 +268,23 @@ class AudiobooksTest {
         assertEquals(0.8f, books.speedOf(id)!!, 0f)
     }
 
-    @Test fun keepsDetailsSetByHandAndForgetsARemovedAudiobooksPlaceSoThePlayerStartsItOver() {
+    @Test fun keepsDetailsSetByHandAndStartsAnAudiobookKeptToStartOverAtItsStart() {
         val storage = MemoryStorage()
         val books = Audiobooks(FakeFiles(mutableMapOf("tree://b" to listOf("c://1.mp3", "c://2.mp3"))), storage, { 42L })
         val id = books.addFolder(FolderRef("b", "tree://b", "B")).first().id
+        fun stored() = (storage.get("audiobooks", id) as Map<*, *>).entries.associate { it.key.toString() to it.value }
         // Details set by hand in the old app.
-        storage.put(
-            "audiobooks", id,
-            (storage.get("audiobooks", id) as Map<*, *>).entries.associate { it.key.toString() to it.value } +
-                mapOf("title" to "Dune", "author" to "Frank Herbert", "narrator" to "Scott Brick", "edited" to true),
-        )
+        storage.put("audiobooks", id, stored() + mapOf("title" to "Dune", "author" to "Frank Herbert", "narrator" to "Scott Brick", "edited" to true))
         books.get(id)!!.let {
             assertEquals("Dune", it.title); assertEquals("Frank Herbert", it.author); assertEquals("Scott Brick", it.narrator); assertTrue(it.edited)
         }
         books.saveProgress(id, 1, 30000, 60000)
-        books.addBookmark(id, 1, 30000, "Two")
-        books.setReview(id, Review(5.0, 1, ""))
-        books.purge(id)
+        // A record kept to start over, its place forgotten.
+        storage.put("audiobooks", id, stored() - "resume" + mapOf("startOver" to true))
         val gone = books.get(id)!!
-        assertTrue(gone.removed)
-        assertEquals(0.0, gone.progress, 0.0)
         assertTrue(gone.startOver)
         assertEquals("Dune", gone.title)
         assertEquals(-1, gone.resumeIndex)
-        // Its review stays, for Reviews: removing a book does not remove its review.
-        assertEquals(5.0, gone.review!!.stars, 0.0)
-        assertEquals(emptyList<Any>(), books.bookmarks(id))
         // The player's own saved place is not used for it, until a new place is saved.
         val opened = ArrayList<OpenRequest>()
         val audio = FakeAudio(SavedPosition(1, 30000, 1.5f), opened)

@@ -3,6 +3,7 @@ package libri.core
 import libri.core.audio.Landing
 import libri.core.audio.PacketSlices
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.sin
@@ -91,5 +92,23 @@ class PacketSlicesTest {
         assertEquals(10, slices.last().packetTo)
         assertTrue(slices.all { it.packetFrom in 0 until it.packetTo && it.packetTo <= 10 })
         assertEquals(emptyList<Any>(), PacketSlices.cut(0, 100, 0, 0.0, 16_000, 4, timesUs, 0, eof = true))
+    }
+
+    /**
+     * A fill that stops once its tail stands past the window's end (as the decoding's does) has the whole window: a
+     * pass that took it for less moved on one sample at a time, a slice of a dozen packets decoded for each.
+     */
+    @Test fun aBatchFilledToItsTailReachesItsEnd() {
+        val timesUs = LongArray(40) { it * 64_000L }
+        val endUs = 1_000_000L
+        val firstPast = timesUs.indexOfFirst { it > endUs }
+        assertTrue(PacketSlices.reach(timesUs, firstPast + 4, endUs, eof = false))
+        assertFalse(PacketSlices.reach(timesUs, firstPast + 3, endUs, eof = false))
+        assertTrue(PacketSlices.reach(timesUs, firstPast + 3, endUs, eof = true))
+        val slice = PacketSlices.cut(
+            outFrom = 0, outTo = 16_000, baseAt = 0, baseFromS = 0.0, outRate = 16_000, workers = 1,
+            timesUs = timesUs, packetCount = firstPast + 4, eof = false,
+        ).single()
+        assertEquals("the slice ending there runs to the batch's last packet", firstPast + 4, slice.packetTo)
     }
 }

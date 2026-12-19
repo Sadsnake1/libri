@@ -173,6 +173,7 @@ internal class PairingCard private constructor(private val host: MainActivity, p
     private fun show() {
         val n = placeAt
         val p = part ?: return
+        if (Tokens.still) { showStill(n); return }
         val what = when (p) {
             SyncPart.VOICE -> Strings.Sync.DOING_VOICE
             SyncPart.SOUND -> Strings.Sync.DOING_SOUND
@@ -182,6 +183,17 @@ internal class PairingCard private constructor(private val host: MainActivity, p
         line.text = if (finishing) Strings.Sync.doing(Strings.Sync.PAIRED_FINISHING, (now - matchingSince) / 1000)
         else Strings.Sync.cardLine(maxOf(1, n), SYNC_PLACES, Strings.Sync.doing(what, (now - matchingSince) / 1000))
         bar.moveTo(along(n, now), TICK_MS)
+    }
+
+    /**
+     * With E-ink on the card changes only when a place is begun or the pairing's state changes, about seven times: the
+     * line has no seconds and the bar a fifth for each place before this one, with no creep. The tick runs all the same,
+     * for the three minutes; told the same again, the line and the bar draw nothing.
+     */
+    private fun showStill(n: Int) {
+        val next = if (finishing) Strings.Sync.PAIRED_FINISHING else Strings.Sync.cardLine(maxOf(1, n), SYNC_PLACES, Strings.Sync.DOING_STILL)
+        if (!TextUtils.equals(line.text, next)) line.text = next
+        bar.done = maxOf(0, n - 1).toFloat() / SYNC_PLACES
     }
 
     /**

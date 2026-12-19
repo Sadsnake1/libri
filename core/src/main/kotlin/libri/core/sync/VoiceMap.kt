@@ -1,5 +1,7 @@
 package libri.core.sync
 
+import kotlin.math.abs
+
 /** A fit through the voice map under this is believed (phone_search MAP_BAR: the bar trial's 2.715, less 0.07). */
 const val SYNC_MAP_BAR = 2.645
 
@@ -69,7 +71,7 @@ object VoiceMap {
         val x = b.copyOf()
         for (col in 0 until d) {
             var p = col
-            for (row in col + 1 until d) if (kotlin.math.abs(m[row * d + col]) > kotlin.math.abs(m[p * d + col])) p = row
+            for (row in col + 1 until d) if (abs(m[row * d + col]) > abs(m[p * d + col])) p = row
             if (p != col) for (k in 0 until d) {
                 val t = m[col * d + k]; m[col * d + k] = m[p * d + k]; m[p * d + k] = t
                 val u = x[col * d + k]; x[col * d + k] = x[p * d + k]; x[p * d + k] = u

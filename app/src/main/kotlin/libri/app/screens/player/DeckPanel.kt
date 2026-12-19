@@ -1,6 +1,7 @@
 package libri.app.screens.player
 
 import android.content.Context
+import android.text.TextUtils
 import android.graphics.Canvas
 import android.graphics.RectF
 import android.view.Gravity
@@ -143,9 +144,16 @@ internal class DeckPanel(context: Context) : Panel(context, Tokens.LIFT_CARD, 0f
     }
 }
 
-/** The chapter's time so far and left over the slider's two ends; a held skip's count ([hint]) in the slider's place. */
+/**
+ * The chapter's time so far and left over the slider's two ends, how far through the book between them ([middle]: faint,
+ * no frame); a held skip's count ([hint]) in the slider's place.
+ */
 internal class TimesView(context: Context) : View(context) {
     private var left = ""
+    /** "59% · 29 min left", or "Finished": between the times, faint. */
+    var middle = ""
+        set(value) { if (field != value) { field = value; contentDescription = value; invalidate() } }
+    private val faint = textPaint(context, Tokens.SMALL, 500).apply { fontFeatureSettings = "'tnum'" }
     var right = ""
         private set
     var hint: String? = null
@@ -183,6 +191,15 @@ internal class TimesView(context: Context) : View(context) {
         val base = height - slider - Tokens.dpf(context, 4f) - fm.descent
         canvas.drawText(left, 0f, base, times)
         canvas.drawText(right, width - times.measureText(right), base, times)
+        if (middle.isNotEmpty()) {
+            // On the times' middle line, in the quiet color, shrunk to the room the times leave where it must.
+            faint.color = p.muted
+            val room = width - times.measureText(left) - times.measureText(right) - 2 * Tokens.dpf(context, 12f)
+            val shown = TextUtils.ellipsize(middle, faint, room, TextUtils.TruncateAt.END).toString()
+            val mid = base + (fm.ascent + fm.descent) / 2
+            val ffm = faint.fontMetrics
+            canvas.drawText(shown, (width - faint.measureText(shown)) / 2, mid - (ffm.ascent + ffm.descent) / 2, faint)
+        }
         val h = hint ?: return
         small.color = p.ink
         val sfm = small.fontMetrics

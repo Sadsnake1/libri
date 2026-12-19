@@ -18,10 +18,11 @@ internal fun Layouter.dropCap(node: Int, st: Style): Boolean {
     for (n in node + 1..lastNodeOf(node)) {
         if (dom.isText(n)) { for (i in dom.a0[n] until dom.a1[n]) if (dom.chars[i] > ' ') letters++; continue }
         // Letters with a picture are no drop cap: rows would come out of order, and parts would count paragraphs otherwise.
-        val tag = dom.tag[n]
-        if (tag == Name.IMG || tag == Name.IMAGE || tag == Name.SVG) return false
+        if (Name.isPicture(dom.tag[n])) return false
     }
     if (letters !in 1..3 || holdsBlock(node, st)) return false
+    // The book's own cap opens this paragraph: Libri's is not made inside it, nor after it (walked past, it would be).
+    if (blockNode == capParagraph) capParagraph = -1
     return setCap(st, block, lastNodeOf(node)) { cap -> inline(node, cap, blockWidth, caps = false) }
 }
 
@@ -46,7 +47,13 @@ private inline fun Layouter.setCap(st: Style, block: Style, last: Int, content: 
     val index = paragraphIndex++
     val under = opening == OPEN_IN
     if (opening != OPEN_NONE) opening = OPEN_NONE
-    if (before(index, last)) { passedFloat(index, st.float); return true }
+    if (before(index, last)) {
+        // Passed over, it reaches as far down as when set.
+        val pm = fonts.metrics(faceOf(block))
+        val passedLine = block.lineHeight(pm.ascent, pm.descent, pm.lineGap)
+        passedFloat(index, st.float, capLines(st, block, passedLine) * passedLine)
+        return true
+    }
     if (index == startParagraph && startParagraph > 0) { y = 0f; pendingMargin = 0f; floatBefore = -1 }
     setting(last)
     val bm = fonts.metrics(faceOf(block))
@@ -56,8 +63,7 @@ private inline fun Layouter.setCap(st: Style, block: Style, last: Int, content: 
     floatOpened = false
     val baseline = (lineHeight - (bm.ascent + bm.descent) * block.size) / 2f + bm.ascent * block.size
     val cm = fonts.metrics(faceOf(st))
-    // The lines it spans, by its capital's height (not its font's whole height, which would set it too low).
-    val lines = maxOf(2, Math.round((cm.capHeight * st.size - bm.capHeight * block.size) / lineHeight) + 1)
+    val lines = capLines(st, block, lineHeight)
     // Fitted from the first line's capitals to the last line's baseline, unless far from the book's size.
     val fitted = ((lines - 1) * lineHeight + bm.capHeight * block.size) / maxOf(cm.capHeight, 0.3f)
     val cap = if (fitted in st.size * 0.6f..st.size * 1.6f) st.child().also { it.size = fitted; it.face = -1 } else st
@@ -84,19 +90,27 @@ private inline fun Layouter.setCap(st: Style, block: Style, last: Int, content: 
     return true
 }
 
+/** The lines a cap in style `st` spans in `block`, by its capital's height (not its font's whole height, which would set it too low). */
+private fun Layouter.capLines(st: Style, block: Style, lineHeight: Float): Int {
+    val bm = fonts.metrics(faceOf(block))
+    val cm = fonts.metrics(faceOf(st))
+    return maxOf(2, Math.round((cm.capHeight * st.size - bm.capHeight * block.size) / lineHeight) + 1)
+}
+
 /**
- * The paragraph Libri's drop cap opens: the first long `<p>` of a chapter with four, outside front and back matter; or
- * -1. Also -1 when a picture and then long text outside a `<p>` open the chapter: the book's own picture initial.
+ * The paragraph Libri's drop cap opens in a file the book's own contents name at its start, where no title line opens
+ * it: the file's first `<p>`, outside front and back matter, when it is running text (LONG_PARAGRAPH letters or more,
+ * opening with a letter, a figure, a quote or a parenthesis) and another such `<p>` follows it in the file (a page of
+ * one, an epigraph or a long dedication, stays plain); else -1. Also -1 when a picture and then long text outside a
+ * `<p>` open the file: the book's own picture initial.
  */
-internal fun Layouter.capParagraphIn(body: Int): Int {
-    var long = 0
-    var first = -1
+internal fun Layouter.capAtTop(body: Int): Int {
     var picture = false
     val last = lastNodeOf(body)
     var n = body + 1
-    while (n <= last && (long < 4 || first < 0)) {
-        if (first < 0 && dom.isElement(n) && dom.tag[n].let { it == Name.IMG || it == Name.IMAGE || it == Name.SVG }) picture = true
-        if (first < 0 && picture && dom.isText(n) && textLetters(n) >= LONG_PARAGRAPH) return -1
+    while (n <= last) {
+        if (dom.isElement(n) && Name.isPicture(dom.tag[n])) picture = true
+        if (picture && dom.isText(n) && textLetters(n) >= LONG_PARAGRAPH) return -1
         if (dom.isElement(n) && dom.tag[n] != Name.P && marksMatter(n)) {
             n = lastNodeOf(n) + 1
             continue
@@ -107,22 +121,56 @@ internal fun Layouter.capParagraphIn(body: Int): Int {
             var lead = ' '
             for (m in n + 1..end) if (dom.isText(m)) for (i in dom.a0[m] until dom.a1[m]) {
                 val c = dom.chars[i]
-                if (c > ' ') { if (lead == ' ') lead = c; count++ }
+                if (c > ' ') { if (lead == ' ') lead = c; if (c != NO_BREAK_SPACE) count++ }
             }
-            if (count >= LONG_PARAGRAPH) {
-                if (first < 0 && (lead.isLetterOrDigit() || Paragraph.opensWithQuote(lead) || lead == '(')) first = n
-                long++
+            if (count == 0) { n = end + 1; continue }
+            val running = count >= LONG_PARAGRAPH && (lead.isLetterOrDigit() || Paragraph.opensWithQuote(lead) || lead == '(')
+            return if (running && longParagraphIn(end + 1, last)) n else -1
+        }
+        n++
+    }
+    return -1
+}
+
+/** Whether a `<p>` of LONG_PARAGRAPH letters or more starts among nodes `from` to `last`. */
+private fun Layouter.longParagraphIn(from: Int, last: Int): Boolean {
+    var n = from
+    while (n <= last) {
+        if (dom.isElement(n) && dom.tag[n] == Name.P) {
+            val end = lastNodeOf(n)
+            var count = 0
+            for (m in n + 1..end) if (dom.isText(m)) {
+                count += textLetters(m)
+                if (count >= LONG_PARAGRAPH) return true
             }
             n = end + 1
         } else n++
     }
-    return if (long >= 4) first else -1
+    return false
 }
 
-/** The letters (not spaces) in text node `text`. */
+/**
+ * Whether the book's own contents name this file at its start ([Layouter.contentsAt]): with no fragment, or at an
+ * element no letter of the file comes before.
+ */
+internal fun Layouter.namedAtStart(body: Int): Boolean {
+    if (contentsAt.isEmpty()) return false
+    if (contentsAt.any { it == null }) return true
+    val last = lastNodeOf(body)
+    for (n in body + 1..last) {
+        if (dom.isText(n) && textLetters(n) > 0) return false
+        if (dom.isElement(n) && dom.attrText(n, Name.ID) in contentsAt) return true
+    }
+    return false
+}
+
+/** Whether the file holds running text: a `<p>` of LONG_PARAGRAPH letters or more, the measure a drop cap takes. */
+internal fun Layouter.holdsRunningText(body: Int): Boolean = longParagraphIn(body + 1, lastNodeOf(body))
+
+/** The letters (not spaces, no-break spaces among them, as [lettersIn] counts) in text node `text`. */
 private fun Layouter.textLetters(text: Int): Int {
     var count = 0
-    for (i in dom.a0[text] until dom.a1[text]) if (dom.chars[i] > ' ') count++
+    for (i in dom.a0[text] until dom.a1[text]) if (dom.chars[i] > ' ' && dom.chars[i] != NO_BREAK_SPACE) count++
     return count
 }
 
@@ -157,11 +205,7 @@ private fun Layouter.marksMatter(n: Int): Boolean {
 }
 
 private fun Layouter.pictureBefore(block: Int, node: Int): Boolean {
-    for (n in block + 1 until node) {
-        if (!dom.isElement(n)) continue
-        val tag = dom.tag[n]
-        if (tag == Name.IMG || tag == Name.IMAGE || tag == Name.SVG) return true
-    }
+    for (n in block + 1 until node) if (dom.isElement(n) && Name.isPicture(dom.tag[n])) return true
     return false
 }
 

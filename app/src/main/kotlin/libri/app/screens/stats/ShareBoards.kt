@@ -3,7 +3,6 @@ package libri.app.screens.stats
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.RectF
 import android.text.TextPaint
 import android.text.TextUtils
@@ -17,7 +16,6 @@ import libri.core.stats.FinishedKind
 import libri.core.stats.FinishedPeriod
 import libri.core.stats.PeriodRange
 import libri.core.stats.WallLayout
-import libri.core.stats.YearFactKind
 import libri.core.stats.favoriteSpan
 import libri.core.stats.starsOn
 import libri.core.stats.titleSize
@@ -175,14 +173,22 @@ object ShareBoards {
         SharePictures.pictureStar(pen.canvas, pen.look, Stars.FULL, (x + m.starX) * U, (y - m.star * 0.53f) * U, m.star * U)
     }
 
-    /** "4.5 ★" in a pill `tabH` units high inside at a cover's bottom left. Returns its inside's right, for a tag after it. */
-    private fun drawStarTab(pen: Pen, stars: Double, x: Float, y: Float, w: Float, h: Float, tabH: Float): Float {
+    /**
+     * "4.5 ★" in a pill `tabH` units high inside at a cover's bottom left; an audiobook's headphones after them in the
+     * same pill, no line between, as on the shelf, where they fit. Returns whether the headphones are in.
+     */
+    private fun drawStarTab(pen: Pen, stars: Double, x: Float, y: Float, w: Float, h: Float, tabH: Float, audio: Boolean): Boolean {
         val size = tabH * 0.66f
         val pad = tabH * 0.3f
-        val tabW = min(w, pad + measureShortStars(pen, stars, size).width + pad)
+        val starsW = measureShortStars(pen, stars, size).width
+        val phones = tabH * SharePictures.HEADPHONES_SIZE
+        val outline = SharePictures.outlineWidth(w * U) / U
+        val withPhones = audio && pad + starsW + pad + phones + pad + 2 * outline <= w
+        val tabW = min(w, pad + starsW + pad + (if (withPhones) phones + pad else 0f))
         val inside = SharePictures.cornerPill(pen.canvas, pen.look, x * U, y * U, w * U, h * U, tabW * U, tabH * U)
         drawShortStars(pen, stars, inside.left / U + pad, inside.centerY() / U, size)
-        return inside.right / U
+        if (withPhones) SharePictures.headphones(pen.app, pen.canvas, pen.look, inside.right - (pad + phones / 2) * U, inside.centerY(), phones * U)
+        return withPhones
     }
 
     /** A cover in a box (units) with its tags. An audiobook stands square at the box's foot, so its tags line up. */
@@ -193,9 +199,9 @@ object ShareBoards {
         SharePictures.pictureCover(pen.canvas, pen.look, c, x * U, y0 * U, w * U, h * U, pen.made)
         pen.input.hits.add(CoverHit(c.item.key, x * U, y0 * U, w * U, h * U))
         val tagH = min(19f, max(9f, w * 0.16f))
-        var from = x
-        if (stars && c.item.stars > 0 && starsOn(w.toDouble())) from = drawStarTab(pen, c.item.stars, x, y0, w, h, tagH)
-        if (audio) SharePictures.headphonesPill(pen.app, pen.canvas, pen.look, from * U, y0 * U, (x + w - from) * U, h * U, tagH * U, SharePictures.outlineWidth(w * U))
+        // The stars' pill holds the headphones too where they fit; with no stars shown, the headphones have a pill of their own.
+        if (stars && c.item.stars > 0 && starsOn(w.toDouble())) drawStarTab(pen, c.item.stars, x, y0, w, h, tagH, audio)
+        else if (audio) SharePictures.headphonesPill(pen.app, pen.canvas, pen.look, x * U, y0 * U, w * U, h * U, tagH * U, SharePictures.outlineWidth(w * U))
     }
 
     private fun coversByKey(pen: Pen, items: List<FinishedItem>, w: Float): Map<String, SharePictures.Loaded> =
@@ -247,56 +253,25 @@ object ShareBoards {
 
     // ---------- Year ----------
 
-    /** The Year board's star before the average, on a 24 unit box. */
-    private object StatIcons {
-        val average: Path = Path().apply {
-            val xy = floatArrayOf(12f, 2.2f, 15f, 8.7f, 22.1f, 9.5f, 16.8f, 14.3f, 18.3f, 21.3f, 12f, 17.8f, 5.7f, 21.3f, 7.2f, 14.3f, 1.9f, 9.5f, 9f, 8.7f)
-            moveTo(xy[0], xy[1])
-            var i = 2
-            while (i < xy.size) { lineTo(xy[i], xy[i + 1]); i += 2 }
-            close()
-        }
-    }
-
-    private fun starIcon(pen: Pen, x: Float, y: Float, size: Float) {
-        val c = pen.canvas
-        c.save()
-        c.translate(x * U, y * U)
-        c.scale(size * U / 24f, size * U / 24f)
-        pen.fill.color = pen.look.fg
-        pen.fill.style = Paint.Style.FILL
-        c.drawPath(StatIcons.average, pen.fill)
-        c.restore()
-    }
-
-    /** The facts on one centered line ("14 READ | 5 LISTENED | ★ 3.9 AVERAGE"), shrunk together to fit when they must. */
+    /** The facts on one centered line ("14 READ   5 LISTENED   6 AUTHORS"), shrunk together to fit when they must; no rules between. */
     private fun drawFacts(pen: Pen, items: List<FinishedItem>, y: Float) {
         val facts = yearFacts(items)
         fun number(size: Float) = pen.small(600, size)
         fun word(size: Float) = pen.small(500, size * FACT_WORD).apply { letterSpacing = FACT_SPACING }
-        fun iconRoom(kind: String, size: Float) = if (kind == YearFactKind.AVERAGE) size * 0.95f else 0f
         fun between(size: Float) = size * 1.6f
-        fun factWidth(kind: String, value: String, label: String, size: Float): Float {
+        fun factWidth(value: String, label: String, size: Float): Float {
             number(size)
             val n = pen.width(value)
             word(size)
-            return iconRoom(kind, size) + n + size * 0.3f + pen.width(label.uppercase())
+            return n + size * 0.3f + pen.width(label.uppercase())
         }
-        fun widthAt(size: Float) = facts.sumOf { factWidth(it.kind, it.value, it.label, size).toDouble() }.toFloat() + between(size) * (facts.size - 1)
+        fun widthAt(size: Float) = facts.sumOf { factWidth(it.value, it.label, size).toDouble() }.toFloat() + between(size) * (facts.size - 1)
         var size = FACTS_SIZE
         while (size > 7 && widthAt(size) > CONTENT_W) size -= 0.5f
         val base = y + size * 0.86f
         var x = CENTER - widthAt(size) / 2
         facts.forEachIndexed { k, fact ->
-            if (k > 0) {
-                val rx = x + between(size) / 2 - 0.3f
-                pen.fill.style = Paint.Style.FILL
-                pen.fill.color = SharePictures.mix(pen.look.fg, pen.look.bg, 0.28)
-                pen.canvas.drawRect(rx * U, (base - size * 0.72f) * U, (rx + 0.6f) * U, (base + size * 0.04f) * U, pen.fill)
-                x += between(size)
-            }
-            if (fact.kind == YearFactKind.AVERAGE) starIcon(pen, x, base - size * 0.78f, size * 0.82f)
-            x += iconRoom(fact.kind, size)
+            if (k > 0) x += between(size)
             number(size).color = pen.look.fg
             pen.canvas.drawText(fact.value, x * U, base * U, pen.paint)
             x += pen.width(fact.value) + size * 0.3f

@@ -164,6 +164,7 @@ internal fun HtmlParser.emit(): Dom {
     val at = dom.reserve(poolLen)
     System.arraycopy(pool, 0, dom.chars, at, poolLen)
     dom.charCount = at + poolLen
+    noted.into(dom)
     // Each node's element in the Dom and its depth: moved nodes may stand deeper, so the nesting limit is kept here too.
     val mapped = IntArray(count)
     val level = IntArray(count)

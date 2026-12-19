@@ -3,11 +3,14 @@ package libri.engine
 import libri.engine.book.BookSession
 import libri.engine.layout.ChapterLayout
 import libri.engine.layout.LayoutSpec
+import libri.engine.text.BreakFinder
 import libri.engine.text.Hyphenator
+import libri.engine.util.IntList
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.text.BreakIterator
 
 /**
  * Line breaking as a printed book is set (docs/TYPESETTING.md), beside first fit (the engine's fallback, set alone
@@ -15,15 +18,55 @@ import org.junit.Test
  * (it stretches by 2 and shrinks by 4/3 in justified text) and a hyphen 8 px.
  */
 class TypesettingTest {
-    // Text that goes to the platform's breaker (an arrow, a thin space, №) does not break after a soft hyphen, where no
-    // hyphen would be drawn.
+    /** Where BreakFinder lets a line start in `text`, each with its kind. */
+    private fun breaks(text: String): List<Pair<Int, Int>> {
+        val chars = text.toCharArray()
+        val at = IntList()
+        val kind = IntList()
+        BreakFinder().find(chars, chars.size, at, kind)
+        return (0 until at.size).map { at[it] to kind[it] }
+    }
+
+    /** Where the platform's line breaker lets a line start in `text` (no soft hyphens in it), as BreakFinder reports them. */
+    private fun platformBreaks(text: String): List<Pair<Int, Int>> {
+        val it = BreakIterator.getLineInstance()
+        it.setText(text)
+        val out = ArrayList<Pair<Int, Int>>()
+        it.first()
+        var b = it.next()
+        while (b != BreakIterator.DONE && b < text.length) {
+            out.add(b to if (text[b - 1] == '\n') BreakFinder.MUST else BreakFinder.ALLOWED)
+            b = it.next()
+        }
+        return out
+    }
+
+    // Text that goes to the platform's breaker (Chinese here) does not break after a soft hyphen, where no hyphen would
+    // be drawn.
     @Test fun thePlatformsBreakerDoesNotBreakAfterASoftHyphen() {
-        val text = "a → co­op".toCharArray()
-        val at = libri.engine.util.IntList()
-        val kind = libri.engine.util.IntList()
-        libri.engine.text.BreakFinder().find(text, text.size, at, kind)
-        val after = text.indexOf('­') + 1
-        assertTrue("no break just after the soft hyphen: ${(0 until at.size).map { at[it] }}", (0 until at.size).none { at[it] == after })
+        val text = "a \u4E2D\u6587 co\u00ADop"
+        val after = text.indexOf('\u00AD') + 1
+        assertTrue("no break just after the soft hyphen: ${breaks(text)}", breaks(text).none { it.first == after })
+    }
+
+    // One odd character used to send its whole paragraph to the platform's breaker, which breaks where the plain rules do
+    // not (not after "and/", for one). A ligature, a numero sign and an arrow now leave the breaks as they are without them.
+    @Test fun aLigatureANumeroSignAndAnArrowLeaveAParagraphsBreaksAsTheyWere() {
+        val odd = "The \uFB01rst of them, \u2116 5 is well-known and/or so — said she; x \u2192 y."
+        val same = "The xrst of them, x 5 is well-known and/or so — said she; x x y."
+        assertEquals(breaks(same), breaks(odd))
+        assertTrue("a break after \"and/\"", breaks(odd).any { odd.substring(0, it.first).endsWith("and/") })
+    }
+
+    // The scripts written without spaces between words still go to the platform's breaker: Chinese breaks between its
+    // characters, Thai by the platform's own rules (here, as Latin letters in it, not after a slash between letters).
+    @Test fun chineseAndThaiBreakByThePlatformsRules() {
+        val chinese = "我们今天去公园散步，天气很好。明天再去。"
+        val thai = "ภาษาไทยเป็นภาษาที่สวยงาม A/B ภาษาไทย ดีมาก"
+        assertEquals(platformBreaks(chinese), breaks(chinese))
+        assertTrue("Chinese breaks between two of its characters", breaks(chinese).any { it.first == 1 })
+        assertEquals(platformBreaks(thai), breaks(thai))
+        assertTrue("not after the slash, as the plain rules would", breaks(thai).none { thai[it.first - 1] == '/' })
     }
 
     private val justified = "p{margin:0;text-align:justify}"

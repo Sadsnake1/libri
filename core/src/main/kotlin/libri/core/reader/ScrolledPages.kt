@@ -177,13 +177,13 @@ class ScrolledPages(private val pages: Pages) {
                 }
             }
             if (dy > 0f && !passStart && opensChapter() && to > 0f) { to = 0f; walled = true }
-            // Back into another chapter, the gesture's pass is spent.
             if (to <= -pageHeight(0) && pages.has(1) && pages.ready(1)) {
                 val h = pageHeight(0)
                 pages.turn(1)
                 to += h
                 from = 0f
             } else if (to > 0f && pages.has(-1) && pages.ready(-1)) {
+                // Back into another chapter, the gesture's pass is spent.
                 if (opensChapter()) passStart = false
                 pages.turn(-1)
                 to -= pageHeight(0)

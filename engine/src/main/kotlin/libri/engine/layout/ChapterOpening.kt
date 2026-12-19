@@ -39,7 +39,11 @@ internal fun Layouter.lettersIn(n: Int, most: Int): Int {
     return count
 }
 
-/** Whether element `n` holds only a chapter's number: a few words, one of them a number in figures, Roman numerals or words. */
+/**
+ * Whether element `n` holds only a chapter's number: a few words, one of them a number in figures or Roman numerals in
+ * capitals, every other one starting with a capital ("CHAPTER III.", "12", "Book II"), and no question or exclamation
+ * at its end. A short first sentence ("I ran.", "Did I?") is no number line, in any language.
+ */
 private fun Layouter.numberLine(n: Int): Boolean {
     val text = StringBuilder()
     for (m in n + 1..lastNodeOf(n)) {
@@ -48,14 +52,14 @@ private fun Layouter.numberLine(n: Int): Boolean {
     }
     val line = text.trim()
     if (line.isEmpty() || line.length > NUMBER_LINE) return false
+    if (line.last() == '?' || line.last() == '!') return false
     val words = line.split(' ', ' ', '.', ':', '-', '–', '—').filter { it.isNotBlank() }
     if (words.isEmpty() || words.size > NUMBER_WORDS) return false
-    return words.any { w -> w.all { it.isDigit() } || (w.length <= 7 && w.all { it in "IVXLCDMivxlcdm" }) || w.lowercase() in NUMBERS }
+    val number = words.indexOfFirst { w -> w.all { it.isDigit() } || (w.length <= 7 && w.all { it in "IVXLCDM" }) }
+    if (number < 0) return false
+    return words.indices.all { it == number || words[it][0].isUpperCase() }
 }
 
 /** A number line is no longer than this, in chars, and of no more words than [NUMBER_WORDS]. */
 private const val NUMBER_LINE = 30
 private const val NUMBER_WORDS = 3
-private val NUMBERS = setOf("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
-    "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty", "forty", "fifty",
-    "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth")

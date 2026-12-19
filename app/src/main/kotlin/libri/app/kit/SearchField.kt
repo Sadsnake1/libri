@@ -8,17 +8,26 @@ import android.text.InputType
 import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
 
-/** The search box: a pressed pill with the search icon and the words, an X once there are words. */
+/**
+ * The search box: a pressed pill with the search icon and the words, an X once there are words. Its words go to
+ * [onChange] at every letter; with E-ink on only when asked (the keyboard's search or done key, or Enter) and when the
+ * field is emptied, so what the search shows paints once and not at each letter. The field shows each letter either way.
+ */
 class SearchField(context: Context, hint: String) : FrameLayout(context) {
     val input: EditText
     private val clear: IconTap
     private var mark: Drawable? = null
     private var change: ((String) -> Unit)? = null
+
+    /** The words last handed to [onChange]: with E-ink on, those last asked for, not what the field holds since. */
+    var asked: String = ""
+        private set
     private val density = resources.displayMetrics.density
     private val lip = (2 * density).toInt()
 
@@ -66,26 +75,35 @@ class SearchField(context: Context, hint: String) : FrameLayout(context) {
                 // Room for the clear key only while it shows, or an empty field in a crowded bar would cut its own hint.
                 val end = lip + Tokens.dp(context, if (words.isEmpty()) EMPTY_END else 36f)
                 (input.layoutParams as LayoutParams).let { lp -> if (lp.rightMargin != end) { lp.rightMargin = end; input.requestLayout() } }
-                change?.invoke(words)
+                if (!Tokens.still || words.isEmpty()) hand(words)
             }
         })
+        // Android's own handling goes on after it (done puts the keyboard away), as when there was no listener.
+        input.setOnEditorActionListener { _, action, event ->
+            if (Tokens.still && askedFor(action, event)) hand(text)
+            false
+        }
     }
+
+    private fun hand(words: String) {
+        asked = words
+        change?.invoke(words)
+    }
+
+    /**
+     * The keyboard's search or done key, or a hardware Enter going down; not the Enter Android sends after a key it has
+     * already given as its action, or a search would run twice.
+     */
+    private fun askedFor(action: Int, event: KeyEvent?): Boolean =
+        action == EditorInfo.IME_ACTION_SEARCH || action == EditorInfo.IME_ACTION_DONE ||
+            (action == EditorInfo.IME_NULL && event != null && event.keyCode == KeyEvent.KEYCODE_ENTER &&
+                event.action == KeyEvent.ACTION_DOWN && (event.flags and KeyEvent.FLAG_EDITOR_ACTION) == 0)
 
     fun onChange(action: (String) -> Unit) { change = action }
 
     /** The field is a cell of a boxed bar (TopRow): it draws no shape of its own, only its mark and its words. */
     var inBox: Boolean = false
         set(value) { if (field != value) { field = value; invalidate() } }
-
-    /** Off, its mark and words stand gray and a tap does nothing. */
-    fun enabled(on: Boolean) {
-        if (isEnabled == on) return
-        isEnabled = on
-        input.isEnabled = on
-        clear.isEnabled = on
-        if (!on) leave()
-        paint()
-    }
 
     /** Closes the keyboard and lets go of the focus (Back on an empty search). */
     fun leave() {
@@ -102,7 +120,7 @@ class SearchField(context: Context, hint: String) : FrameLayout(context) {
         val l = lip.toFloat()
         val h = height - 2 * l
         if (!inBox) Surface.shared.draw(canvas, l, l, width - 2 * l, h, h / 2, Tokens.LIFT_KEY_WIDE * density, -1f, p, density)
-        val quiet = if (isEnabled) p.muted else p.second
+        val quiet = p.muted
         val d = mark ?: Icon.Search.drawable(context, quiet, 20f).also { mark = it }
         d.setTint(quiet)
         canvas.save()
@@ -113,8 +131,8 @@ class SearchField(context: Context, hint: String) : FrameLayout(context) {
 
     fun paint() {
         val p = context.libri.palette
-        input.setTextColor(if (isEnabled) p.ink else p.second)
-        input.setHintTextColor(if (isEnabled) p.muted else p.second)
+        input.setTextColor(p.ink)
+        input.setHintTextColor(p.muted)
         clear.invalidate()
         invalidate()
     }

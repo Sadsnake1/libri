@@ -1,6 +1,7 @@
 package libri.app.kit
 
 import libri.core.reader.Script
+import libri.core.util.StepTime
 import java.util.Locale
 
 /**
@@ -39,7 +40,8 @@ object Strings {
         const val ADD_A_BOOK = "Add a book"
         const val ADD_BOOKS = "Add books"
         const val ADD_FOLDER = "Add a folder"
-        const val NO_MATCH = "No books match your search."
+        /** The search's page with nothing found. */
+        const val NOTHING_FOUND = "No books or audiobooks match your search."
         const val NO_BOOKS = "No books."
         fun books(n: Int): String = if (n == 1) "1 book" else "$n books"
         fun added(n: Int): String = if (n == 1) "1 book added" else "$n books added"
@@ -74,10 +76,15 @@ object Strings {
         fun folderGone(name: String): String = "Libri can no longer read the folder “$name”: its access went, or its card is out. Its books stay on the shelf."
         const val GIVE_ACCESS = "Give access again"
         const val ACCESS_BACK = "Access given again"
-        /** The Add sheet's way back to the files left out of lists. */
-        fun leftOut(n: Int): String = "Left out or removed: $n"
+        /** The Add sheet's way back to the files left out of lists, a key half a row wide: "Left out: 2"; said whole to TalkBack (leftOutSaid). */
+        fun leftOut(n: Int): String = "Left out: $n"
+        fun leftOutSaid(n: Int): String = "Left out or removed: $n"
         const val FOUND_TITLE = "New in your folders"
         const val NOT_NOW = "Not now"
+        /** E-ink offered on an e-reader's first shelf (StillScreenOffer); the other key is NOT_NOW. */
+        const val EINK_OFFER = "This looks like an e-ink screen"
+        const val EINK_OFFER_WORDS = "E-ink turns motion off and makes every list turn by the page. You can change it in Settings › Screen."
+        const val TURN_EINK_ON = "Turn E-ink on"
         const val ADDING = "Adding…"
         fun foundLine(books: Int, audiobooks: Int): String {
             val b = if (books == 1) "1 book" else "$books books"
@@ -123,6 +130,11 @@ object Strings {
         const val REMOVED = "Book removed"
         /** The Undo card's words when books are taken off the shelf. */
         fun removed(n: Int): String = if (n == 1) REMOVED else "$n books removed"
+        /** Asked before books with marks leave: those go with them, and no Undo brings them back. */
+        fun marksGo(n: Int, bookmarks: Int, highlights: Int): String {
+            val marks = listOfNotNull(Common.count(bookmarks, "bookmark"), Common.count(highlights, "highlight")).joinToString(" and ")
+            return if (n == 1) "Remove this book? Its $marks will be deleted." else "Remove these $n books? Their $marks will be deleted."
+        }
         const val CLEAR_SEARCH = "Clear the search"
     }
 
@@ -137,6 +149,17 @@ object Strings {
         /** In a book's facts: "Added today". */
         fun added(day: String): String = "Added $day"
         const val BACK = "Back"
+        const val REMOVE = "Remove"
+        const val CANCEL = "Cancel"
+        /** "1 bookmark", "3 bookmarks"; null for none. */
+        fun count(n: Int, one: String): String? = when (n) { 0 -> null; 1 -> "1 $one"; else -> "$n ${one}s" }
+        /** A paged list's place in its foot, with E-ink on: "2/7". */
+        fun nOf(n: Int, of: Int): String = "$n/$of"
+        /** The same, to TalkBack. */
+        fun pageNOf(n: Int, of: Int): String = "Page $n of $of"
+        /** A paged list's keys, to TalkBack. */
+        const val PAGE_BACK = "Previous page"
+        const val PAGE_ON = "Next page"
     }
 
     object Reader {
@@ -151,13 +174,10 @@ object Strings {
         const val MORE = "More"
         const val CONTENTS = "Contents"
         const val TEXT = "Text"
-        const val LIGHT = "Light"
-        const val COLOR = "Color"
         /** The reading sheet's groups under Text. */
         const val SPACING = "Spacing"
         const val PAGE_GROUP = "Page"
         const val PAPER_AND_INK = "Ink & Paper"
-        const val MORE_FONTS = "More fonts"
         const val LINE = "Line"
         const val WORD = "Word"
         const val LETTER = "Letter"
@@ -171,19 +191,17 @@ object Strings {
         const val STATUS_LEFT = "Left"
         const val STATUS_MIDDLE = "Middle"
         const val STATUS_RIGHT = "Right"
-        const val UNDER_PAGE = "Under the text"
-        const val OVER_PAGE = "Over the text"
+        const val UNDER_PAGE = "Bottom text"
+        const val OVER_PAGE = "Top text"
         const val FONT_APP = "Libri's"
-        const val STATUS_PROGRESS = "Progress bar under it"
-        const val PHONE_STATUS_BAR = "Phone's status bar while reading"
+        /** The status page's two switches, side by side; said whole to TalkBack (STATUS_PROGRESS_SAID, PHONE_STATUS_BAR_SAID). */
+        const val STATUS_PROGRESS = "Progress bar"
+        const val PHONE_STATUS_BAR = "Phone bar"
+        const val STATUS_PROGRESS_SAID = "Progress bar under the status bar"
+        const val PHONE_STATUS_BAR_SAID = "Phone's status bar while reading"
         const val TOP = "Top"
         const val BOTTOM = "Bottom"
         const val WEIGHT = "Weight"
-        const val LETTER_SPACING = "Letter spacing"
-        const val WORD_SPACING = "Word spacing"
-        const val PARAGRAPH_SPACING = "Space between paragraphs"
-        const val MARGIN_TOP = "Top margin"
-        const val MARGIN_BOTTOM = "Bottom margin"
         const val HYPHENS = "Hyphens"
         const val PAGE_COLOR = "Page"
         const val TEXT_COLOR = "Text"
@@ -253,8 +271,6 @@ object Strings {
         fun readPercent(percent: Int): String = "$percent% read"
         /** A chapter the book gives no heading, by its place in the reading order. */
         fun chapter(n: Int): String = "Chapter $n"
-        /** Under a chapter's last line in Scroll, pulled past it: the chapter letting go opens. */
-        fun nextChapter(title: String): String = "Next: $title"
         /** The contents' first row: the cover, or where the book starts when it has none. */
         const val COVER = "Cover"
         const val BOOK_START = "Start"
@@ -278,7 +294,7 @@ object Strings {
     object Sync {
         const val PAIR_WITH_AUDIOBOOK = "Pair with an audiobook"
         const val PAIR_WITH_BOOK = "Pair with a book"
-        const val UNPAIR = "Unpair"
+        const val UNPAIR = "Unpair audiobook"
         /** "From here" takes your place to the other side and opens it; "Go to where you…" brings the other's place here. */
         const val LISTEN_FROM_HERE = "Listen from here"
         const val TO_LISTENED = "Go to where you listened"
@@ -316,6 +332,8 @@ object Strings {
         const val DOING_SOUND = "Listening to the audiobook"
         const val DOING_LAYING = "Comparing the two"
         fun doing(what: String, seconds: Long): String = "%s · %d:%02d".format(Locale.US, what, seconds / 60, seconds % 60)
+        /** With E-ink on, the pairing card's line after the place, in place of what is being done and its seconds. */
+        const val DOING_STILL = "Matching"
         const val PAIRED = "Paired"
         /** The pairing card's line from the third place found, while Libri looks for the last places. */
         const val PAIRED_FINISHING = "Paired. Finding the last places…"
@@ -348,6 +366,12 @@ object Strings {
         const val NOT_FOUND_HEARD = "Couldn't find this place. Let it play a little longer, then try again."
         const val NOT_FOUND_LISTENED = "Couldn't find where you listened. Play a little further, then try again."
         const val NOT_FOUND_READ = "Couldn't find where you read. Turn a page or two in the book, then try again."
+        // A jump that found the place a little before or after the one asked (no sentence of its own outlined): how far,
+        // in seconds of the audiobook (negative: before), when it is more than a few.
+        fun aboutHere(awayS: Double): String {
+            val s = Math.round(Math.abs(awayS))
+            return if (s < 5) "About here" else "About here, $s s ${if (awayS < 0) "earlier" else "later"}"
+        }
     }
 
     /** The Sync log's lines for each pairing and jump: counts, seconds and fits, never the book's text. */
@@ -364,6 +388,13 @@ object Strings {
         fun syncToAudioNote(agree: Int, far: Boolean, mirrored: Boolean = false): String = "other windows agreeing: $agree" +
             (if (far) "; found far from its guess" else "") + (if (mirrored) "; its own window did not fit, read from a window beside it" else "")
         fun syncToBookNote(agree: Int, minutes: Int): String = "other windows agreeing: $agree; voice minutes read: $minutes"
+        /** A jump to the audiobook landed on a sentence near the one asked; `minutes`: the stretches of the voice it took. */
+        fun syncBesideAudio(sentences: Int, minutes: Int): String =
+            "landed beside: ${Math.abs(sentences)} sentence${if (Math.abs(sentences) == 1) "" else "s"} ${if (sentences < 0) "before" else "after"} the one asked; stretches of the voice: $minutes"
+        /** A jump from where one before it landed beside: landed there again, with no search. */
+        fun syncRemembered(awayS: Double): String = "landed where a jump from here landed before, %.0f s %s, with no search".format(Locale.US, Math.abs(awayS), if (awayS < 0) "earlier" else "later")
+        /** A jump to the book landed on the sentence spoken `seconds` from the second asked. */
+        fun syncBesideBook(seconds: Double): String = "landed beside: the sentence spoken %.0f s %s".format(Locale.US, Math.abs(seconds), if (seconds < 0) "before" else "after")
         /** A second of the audiobook as h:mm:ss. */
         fun syncClock(seconds: Double): String {
             val t = maxOf(0L, Math.round(seconds))
@@ -480,6 +511,8 @@ object Strings {
     object Paged {
         /** The bar's tool in place of Aa and Day or Night, and its sheet's title. */
         const val VIEW = "View"
+        /** View › Fit page to: the page's print fitted to the screen, its white margins left off. */
+        const val FIT_CONTENT = "Content"
         const val PDF_PAGES = "PDF pages"
         const val LIGHT_PAGES = "Light"
         const val DARK_PAGES = "Dark"
@@ -494,6 +527,8 @@ object Strings {
         fun pageIn(title: String, n: Int): String = "$title · page $n"
         /** The page counter in a corner: "12/240". */
         fun counter(n: Int, of: Int): String = "$n/$of"
+        /** The same with E-ink on a zoomed page, the part shown first: "Part 2 of 4 · 12/240". */
+        fun part(n: Int, of: Int, page: Int, pages: Int): String = "Part $n of $of · $page/$pages"
     }
 
     /** The selection popup, highlights and bookmarks. */
@@ -566,6 +601,8 @@ object Strings {
         const val HINT = "Search in this book…"
         const val SEARCHING = "Searching…"
         const val NONE = "No results"
+        /** A PDF whose fonts give no letters back (read by Libri itself on Android 13 and 14): nothing could be searched. */
+        const val UNREAD = "This PDF's text could not be read on this phone, so it cannot be searched."
         fun found(n: Int): String = if (n == 1) "1 result" else "$n results"
         fun capped(limit: Int): String = "$limit or more results. Add a word to narrow it."
         fun searching(n: Int): String = "Searching… ${found(n)}"
@@ -597,7 +634,6 @@ object Strings {
         const val RESCAN = "Rescan folders"
         const val LOOKING_IN_FOLDERS = "Looking through your folders…"
         const val READING_FOLDER = "Reading the folder…"
-        const val NO_MATCH = "No audiobooks match your search."
         const val NONE = "No audiobooks."
         const val PICK_AUDIO = "Pick audio files (M4B, MP3, M4A, AAC, OGG, Opus, FLAC or WAV)"
         const val SPLIT = "Audiobooks in one folder are now listed one by one"
@@ -608,6 +644,11 @@ object Strings {
         const val REMOVE = "Remove from library"
         const val REMOVED = "Removed from your library. Its files stay."
         fun removed(n: Int): String = if (n == 1) REMOVED else "$n audiobooks removed. Their files stay."
+        /** Asked before audiobooks with bookmarks leave: those go with them, and no Undo brings them back. */
+        fun bookmarksGo(n: Int, bookmarks: Int): String {
+            val marks = Common.count(bookmarks, "bookmark")
+            return if (n == 1) "Remove this audiobook? Its $marks will be deleted." else "Remove these $n audiobooks? Their $marks will be deleted."
+        }
         const val MARK_FINISHED = "Mark as finished"
         const val MARK_UNFINISHED = "Mark as not finished"
         fun added(n: Int): String = if (n == 1) "1 audiobook added" else "$n audiobooks added"
@@ -639,7 +680,7 @@ object Strings {
         /** In place of how far through, once the audiobook was heard to its end. */
         const val FINISHED = "Finished"
         const val POSITION = "Position in chapter"
-        /** Under the chapter in the player's box: "12.5% · 13h 29 left" (the share set bold). */
+        /** Under the chapter in the player's box: "12% · 13h 29 left" (the share set bold). */
         fun throughBook(share: String, left: String): String = "$share · $left left"
         /** The chapter line, to TalkBack. */
         fun chapterLineSaid(chapter: String, through: String): String =
@@ -691,7 +732,7 @@ object Strings {
         fun fileGone(name: String): String = "$name is no longer on the phone. It may have been deleted or moved."
         const val PLAY_NEXT_FILE = "Play the next file"
         // The three dots
-        const val BOOK_DETAILS = "Book details"
+        const val AUDIOBOOK_DETAILS = "Audiobook details"
         const val SHARE = "Share the audiobook"
         const val NOT_SHARED = "It could not be shared. Try again, or share it from your files."
         const val MARKED_FINISHED = "Marked as finished"
@@ -723,6 +764,10 @@ object Strings {
             "Libri $version · Android $android · $model\n$width × $height, %.0f Hz · $cores cores · %.1f GB".format(Locale.US, hz, gigabytes)
         fun reportPhoneMore(code: Long, maker: String, api: Int, dpi: Int, appMegabytes: Int, shader: String): String =
             "version $code, $maker, API $api, $dpi dpi, $appMegabytes MB for an app, $shader"
+        /** Which of their ways this phone's PDFs and audiobooks take (PdfDoc.way, AudioDecode.ownWay). */
+        fun reportPaths(sExtension: Int, pdfWay: Int, soundOwn: Boolean): String =
+            "PDF module update $sExtension, PDF " + when (pdfWay) { 0 -> "by the phone"; 1 -> "by the updated module"; else -> "pictures by the phone, text by Libri" } +
+                ", sound " + if (soundOwn) "decoded by pieces" else "decoded in one pass, frames packed where they sound the same"
         const val REPORT_SHADER_ON = "shader on"
         fun reportShaderOff(why: String?): String = "shader off (${why ?: "unknown"})"
         const val REPORT_SETTINGS = "Reading settings"
@@ -734,6 +779,36 @@ object Strings {
             "Turn $turn${if (scrolled) ", scrolled" else ""}; phone's status bar while reading $statusBar"
         const val REPORT_STEPS = "Last steps (oldest first)"
         const val REPORT_NONE = "(none)"
+        /** Report a problem: how long the openings and the start took, and the frames drawn late (Timings). */
+        const val REPORT_TIMES = "Timings"
+        const val REPORT_FRAMES = "Frames past their time"
+        const val COLD_START = "Cold start"
+        const val STEP_APP = "app started"
+        const val STEP_ACTIVITY = "window made"
+        const val STEP_FIRST_FRAME = "first frame"
+        const val STEP_SCREEN = "screen made"
+        const val STEP_RECORD = "record read"
+        const val STEP_FILE = "file opened"
+        const val STEP_PLACE = "place read"
+        const val STEP_PACKAGE = "package read"
+        const val STEP_HANDED = "first page handed over"
+        const val STEP_INKED = "inked"
+        const val STEP_UNCOVERED = "uncovered"
+        /** Which opening a timeline is: from the book's file or from what was kept open, the first since Libri started or not. */
+        fun opening(fromFile: Boolean, first: Boolean): String =
+            "Opening (${if (fromFile) "from its file" else "from what was kept"}, ${if (first) "first since start" else "again"})"
+        /**
+         * One timeline on a line, with the system's animation speed (a scale of 10 makes a 100 ms fade a second):
+         * "Opening (…): file opened 12 ms (+12), package read 52 ms (+40); animations ×1".
+         */
+        fun timeline(what: String, steps: List<StepTime>, animations: Float): String {
+            val scale = if (animations % 1f == 0f) Common.whole(animations.toInt()) else "%.1f".format(Locale.US, animations)
+            return "$what: " + steps.joinToString(", ") { "${it.name} ${it.sinceZero} ms (+${it.sincePrevious})" } + "; animations ×$scale"
+        }
+        /** An opening's hyphenation, after its timeline: the words asked for, those not known yet and their time. */
+        fun hyphenated(asked: Long, fresh: Long, ms: Long): String = "; hyphenation: $asked words asked, $fresh new in $ms ms"
+        /** One screen's frames: "ReaderScreen: 3 of 812 late". */
+        fun framesLate(screen: String, late: Int, all: Int): String = "$screen: $late of $all late"
         const val REPORT_CRASH = "Last crash"
         const val REPORT_SYNC = "Sync log (newest first)"
         /** How Libri last closed, when Android's record shows a bad end the crash log cannot see. */
@@ -811,6 +886,8 @@ object Strings {
         const val SHOW_ON_SHELF = "Show on the shelf"
         const val SHELF_BOOKS = "Books"
         const val SHELF_AUDIOBOOKS = "Audiobooks"
+        const val YOUR_FOLDERS = "Your folders"
+        const val LOOKING_FOR_FILES = "Looking for new files"
         const val REMOVE_FOLDER = "Remove this folder?"
         const val FOLDER_REMOVED = "Folder removed"
         const val FOLDER_NOT_REMOVED = "The folder could not be let go of"
@@ -824,7 +901,7 @@ object Strings {
         const val CHOOSE_FOLDER = "Choose a folder"
         const val CHANGE = "Change"
         const val CHOOSE_AGAIN = "Choose it again"
-        const val FONTS_LOST = "Libri can no longer read this folder. Choose it again to use its fonts."
+        const val FONTS_LOST = "Libri can no longer read this folder."
         const val WITH_LIBRI = "With Libri"
         const val NO_FONTS_FOUND = "No fonts found in this folder"
         // Why a folder font's name is not in its own face, in place of its styles.
@@ -969,6 +1046,10 @@ object Strings {
         const val SEE_MORE = "See more"
         const val SEE_DATA = "See data"
         const val THIS_WEEK = "this week"
+        const val THIS_MONTH = "this month"
+        const val THIS_YEAR = "this year"
+        /** The Insights card's note with all time picked. */
+        const val ALL_TIME_NOTE = "all time"
         const val EMPTY_LINE = "Nothing read yet."
         const val NO_BOOK = "A book no longer here"
         /** The Insights card's line under the time: "3 of 7 days". */
@@ -980,7 +1061,8 @@ object Strings {
         const val WEEK = "Week"
         const val MONTH = "Month"
         const val YEAR = "Year"
-        const val ALL_TIME = "All time"
+        /** The period picker's fourth button (the period itself is called "All time" where there is room). */
+        const val ALL_PERIOD = "All"
         const val LAST_WEEK = "Last week"
         const val DAYS_ACTIVE = "Days active"
         const val STREAK = "Streak"
@@ -997,10 +1079,6 @@ object Strings {
         const val BOOKS_FINISHED = "Books finished"
         const val RHYTHM = "Your rhythm"
         const val HABITS = "Habits"
-        const val READING = "reading"
-        const val LISTENING = "listening"
-        /** After a period's whole time: "48 min in all". */
-        const val IN_ALL = "in all"
         const val MORNING = "Morning"
         const val AFTERNOON = "Afternoon"
         const val EVENING = "Evening"
@@ -1010,8 +1088,9 @@ object Strings {
         const val NOTHING_THAT_DAY = "Nothing read or heard that day."
         val HOUR_LABELS = listOf("midnight", "6 am", "noon", "6 pm", "")
         fun withReading(days: Int): String = "$days ${if (days == 1) "day" else "days"} with reading"
-        fun nothingIn(previous: String): String = "Nothing in $previous"
-        fun onPrevious(more: Boolean, time: String, previous: String): String = "${if (more) "+" else "−"}$time on $previous"
+        /** Insights' headline against the period before, in words: "3h 32 less than last week". */
+        fun onPrevious(more: Boolean, time: String, previous: String): String = "$time ${if (more) "more" else "less"} than $previous"
+        fun sameAsPrevious(previous: String): String = "As much as $previous"
         /** A week, a month or a year on average, by core's Span name ("week", "month", "year"). */
         fun onAverage(unit: String): String = when (unit) {
             "week" -> "A week on average"
@@ -1020,18 +1099,13 @@ object Strings {
         }
         fun since(day: String): String = "since $day"
         fun best(unit: String): String = if (unit == "month") "Best month" else "Best year"
-        /** The best one under the average: "Best: November 2026, 30h 12". */
-        fun bestLine(at: String, time: String): String = "Best: $at, $time"
         /** The rhythm's answer: the weekday with the most, and the time of day (PART_WORDS' place): "Mondays, in the morning". */
         fun bestWhen(weekday: Int, part: Int): String = "${Dates.WEEKDAYS_PLURAL[weekday]}, ${PART_WORDS[part]}"
         /** Your rhythm's note: the time of day with the most (PART_WORDS' place), "Evenings most". */
         fun mostIn(part: Int): String = listOf("Mornings most", "Afternoons most", "Evenings most", "Nights most")[part]
-        /** "Longest sitting · 7 Dec". */
-        fun longestOn(day: String): String = "$LONGEST ${note(day)}"
         fun pages(n: Int): String = if (n == 1) "1 page" else "$n pages"
         fun listened(time: String): String = "$time listened"
         fun longestSitting(time: String): String = "longest sitting $time"
-        fun note(words: String): String = "· $words"
 
         // Library
         const val ON_SHELF = "On your shelves"
@@ -1053,8 +1127,6 @@ object Strings {
         const val ALL = "All"
         const val NOT_STARTED = "not started"
         const val RATE_FINISHED = "Rate what you finished"
-        const val SKIP = "Skip"
-        const val DONE = "Done"
         const val TODAY = "Today"
         const val BEFORE = "Before"
         const val AFTER = "After"
@@ -1077,12 +1149,11 @@ object Strings {
         fun readingTab(n: Int): String = "Reading $n"
         fun notYetTab(n: Int): String = "Not yet $n"
         fun finishedDay(day: String): String = "finished $day"
-        fun ofCount(i: Int, n: Int): String = "$i of $n"
+        fun ofCount(i: Int, n: Int): String = "$i/$n"
         fun rated(what: String): String = "$what rated"
         fun authorSaid(place: Int, name: String, n: Int): String = "$place. $name: $n finished"
-        fun insightsSaid(time: String, days: String): String = "Insights, the last 7 days: $time. $days"
+        fun insightsSaid(period: String, time: String, days: String): String = "Insights, $period: $time. $days"
         fun librarySaid(counts: String): String = "Library, $counts"
-        /** The Reviews card's three words, under their numbers. */
         /** The Reviews card, to TalkBack: "Reviews, this year: 12 finished, 4.6 average, 3 this month". */
         fun reviewsSaid(finished: Int, average: String?, month: Int): String =
             "Reviews, this year: $finished finished, ${if (average == null) "no average" else "$average average"}, $month this month"
@@ -1090,7 +1161,6 @@ object Strings {
         fun rateIt(title: String): String = "$title: rate it"
 
         // Rate
-        const val SAVE = "Save"
         const val MORE = "More"
         const val UNFINISH = "Mark as unfinished"
         const val SHARE_BOOK = "Share this book"
@@ -1138,14 +1208,13 @@ object Strings {
         fun headLine(books: Int, audiobooks: Int): String =
             listOfNotNull(if (books > 0) Library.books(books) else null, if (audiobooks > 0) Listen.audiobooks(audiobooks) else null).joinToString(" · ")
         const val SHOW_ALL = "Show all"
-        const val SORT_BY_DATE = "Sort by date finished"
+        const val SORT_BY_STARS = "Sort by stars"
         const val DELETE_ONE = "Delete this review?"
         const val DELETED_ONE = "Review deleted"
         const val DELETE_MANY_WHAT = "They leave Reviews, with their stars and finished day. Those in your library stay there, no longer marked finished."
         fun cannotUndo(what: String): String = "$what This can't be undone."
         fun rateWithout(n: Int): String = if (n == 1) "Rate 1 without stars" else "Rate $n without stars"
         fun nothingFinished(phrase: String): String = "Nothing finished $phrase yet."
-        fun monthCount(n: Int): String = if (n == 1) "1 book" else "$n books"
         fun picked(n: Int): String = "$n picked"
         fun selected(n: Int): String = "$n selected"
         fun deleteMany(n: Int): String = if (n == 1) "Delete 1 review?" else "Delete $n reviews?"
@@ -1198,13 +1267,19 @@ object Strings {
     /** About › What's new: each release's changes, the latest first. */
     object WhatsNew {
         val RELEASES: List<Pair<String, List<String>>> = listOf(
+            "Version 101" to listOf(
+                "E-ink mode: whole-page turns, screens that fit.",
+                "A faster book engine and first page.",
+                "Audiobook pairing: quicker jumps, surer places.",
+                "Runs on Android 13 and up.",
+                "Polish and fixes all round.",
+            ),
             "First public release" to listOf(
-                "Reads EPUB, FB2, MOBI, PDF and comics; books are typeset by Libri itself, in ink on paper.",
-                "Plays audiobooks, with chapters, bookmarks, speed and a sleep timer.",
-                "Read and listen: pair a book with its audiobook and go from one to the other at the same place.",
-                "Highlights, bookmarks, search, a dictionary and translation.",
-                "Your library: folders kept up to date, sort and filter, reading statistics.",
-                "No account, no ads, no tracking: your books stay on your phone.",
+                "EPUB, FB2, MOBI, PDF and comics.",
+                "Typeset like a printed book, in ink on paper.",
+                "Audiobooks with chapters, speed and a sleep timer.",
+                "Read and listen: switch at the same place.",
+                "No account, no ads, no tracking.",
             ),
         )
     }
@@ -1267,8 +1342,6 @@ object Strings {
         fun weekdays(bars: List<String>, best: String): String = "${bars.joinToString("; ")}. Most on $best"
         /** A period's total over the comparison: "3 hours 5 minutes. +42 min on last week". */
         fun total(time: String, words: String): String = if (words.isEmpty()) time else "$time. $words"
-        /** Reading and listening's times: "1 hour reading and 20 minutes listening". */
-        fun split(read: String, listen: String): String = "$read reading and $listen listening"
         /** The best week, month or year: "Best week, the week of 9 Nov 2026: 5 hours". */
         fun best(name: String, at: String, time: String): String = "$name, $at: $time"
         /** The Stars card's average: "Average score: 4.2 stars, from 10 books". */

@@ -23,8 +23,8 @@ object Looking {
      * time); one gone or changed is forgotten.
      */
     fun kept(skipped: Set<String>, present: List<Triple<String, Long, Long>>): Set<String> {
-        val now = HashSet<String>()
-        for ((id, size, modified) in present) { now += leftOutKey(id, size, modified); now += "id:$id" }
-        return skipped.filterTo(LinkedHashSet()) { k -> if ('@' in k) k in now else "id:$k" in now }
+        val found = HashSet<String>()
+        for ((id, size, modified) in present) { found += leftOutKey(id, size, modified); found += "id:$id" }
+        return skipped.filterTo(LinkedHashSet()) { k -> if ('@' in k) k in found else "id:$k" in found }
     }
 }

@@ -63,13 +63,22 @@ class StatusBarTest {
         assertTrue(StatusItem.BATTERY in STATUS_ITEMS)
     }
 
-    @Test fun takesTheSizeInTenthsOverTheRangeItHad() {
+    @Test fun takesTheSizeInWholeNumbersOverTheRangeItHad() {
         val r = RANGES.getValue(RangeKey.STATUS_SIZE)
         assertEquals(listOf(9.0, 16.0), listOf(r.min, r.max))
-        assertEquals(12.1, snap(RangeKey.STATUS_SIZE, 12.1), 0.0)
-        assertEquals(12.1, snap(RangeKey.STATUS_SIZE, 12.14), 0.0)
+        assertEquals(12.0, snap(RangeKey.STATUS_SIZE, 12.1), 0.0)
+        assertEquals(11.0, snap(RangeKey.STATUS_SIZE, 10.5), 0.0)
         assertEquals(16.0, snap(RangeKey.STATUS_SIZE, 99.0), 0.0)
-        assertEquals(12.3, parseSettings(mapOf("statusSize" to 12.3, "settingsVersion" to 6)).statusSize, 0.0)
+        // A size stored in tenths by an earlier version reads as the nearest whole one.
+        assertEquals(12.0, parseSettings(mapOf("statusSize" to 12.3, "settingsVersion" to 6)).statusSize, 0.0)
+    }
+
+    @Test fun hasAWeightOfItsOwnRegularAtFirst() {
+        assertEquals(400.0, DEFAULT_SETTINGS.statusWeight, 0.0)
+        assertEquals(400.0, parseSettings(emptyMap<String, Any?>()).statusWeight, 0.0)
+        assertEquals(650.0, parseSettings(mapOf("statusWeight" to 648)).statusWeight, 0.0)
+        assertEquals(800.0, parseSettings(mapOf("statusWeight" to 2000)).statusWeight, 0.0)
+        assertEquals(650.0, parseSettings(DEFAULT_SETTINGS.copy(statusWeight = 650.0).toJson()).statusWeight, 0.0)
     }
 
     @Test fun hasNoProgressLineAStoredOneIsLetGo() {

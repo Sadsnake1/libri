@@ -171,7 +171,6 @@ object Json {
 class Record(private val map: Map<*, *>) {
     fun string(key: String, otherwise: String = ""): String = map[key] as? String ?: otherwise
     fun number(key: String, otherwise: Double = 0.0): Double = (map[key] as? Number)?.toDouble() ?: otherwise
-    fun int(key: String, otherwise: Int = 0): Int = (map[key] as? Number)?.toInt() ?: otherwise
     fun long(key: String, otherwise: Long = 0): Long = (map[key] as? Number)?.toLong() ?: otherwise
     fun flag(key: String, otherwise: Boolean = false): Boolean = map[key] as? Boolean ?: otherwise
     fun record(key: String): Record? = (map[key] as? Map<*, *>)?.let { Record(it) }

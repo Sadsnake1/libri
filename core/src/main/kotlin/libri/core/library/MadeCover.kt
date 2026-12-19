@@ -1,7 +1,7 @@
 package libri.core.library
 
 import libri.core.util.Hash
-import libri.core.util.JS_SPACE
+import libri.core.util.JS_SPACE_RUN
 
 /*
  * A cover for a book that has none, from its title and author alone, so it is the same everywhere. Only what to draw,
@@ -87,14 +87,13 @@ private val TITLE_ROOM: Map<String, Double> = mapOf(
     MadeDesign.FRAME to 0.4, MadeDesign.BAND to 0.4, MadeDesign.SUN to 0.36, MadeDesign.CORNER to 0.4, MadeDesign.LETTER to 0.36, MadeDesign.STRIPES to 0.3,
 )
 
-private val SPACES = Regex("$JS_SPACE+")
 private val LETTER_OR_DIGIT = Regex("[\\p{L}\\p{N}]")
 
 /** Lines of about `perLine` letters, broken between words; past five lines it ends in an ellipsis. */
 fun wrapTitle(title: String, perLine: Int): List<String> {
     val lines = ArrayList<String>()
     var line = ""
-    for (word in title.trim().split(SPACES)) {
+    for (word in title.trim().split(JS_SPACE_RUN)) {
         if (line.isNotEmpty() && line.length + 1 + word.length > perLine) {
             lines.add(line)
             line = word

@@ -79,6 +79,23 @@ internal class PictureView(context: Context, private val screen: ShareScreen, pr
         invalidate()
     }
 
+    /**
+     * In a column (upright): the room the screen keeps under the picture for its controls, for the view's width, in px; the
+     * view is then as tall as the picture at its width, no taller than the room left. Null: the view fills what it is given.
+     */
+    var roomBelow: ((Int) -> Int)? = null
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val below = roomBelow
+        if (below == null || MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.AT_MOST) {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            return
+        }
+        val w = MeasureSpec.getSize(widthMeasureSpec)
+        val tall = (w.toLong() * ShareBoards.PICTURE_H / SharePictures.W).toInt()
+        setMeasuredDimension(w, maxOf(0, minOf(tall, MeasureSpec.getSize(heightMeasureSpec) - below(w))))
+    }
+
     /** One book's title is its book's, never typed. */
     private val titled: Boolean get() = screen.kind != BoardKind.ONE
 
@@ -129,11 +146,11 @@ internal class PictureView(context: Context, private val screen: ShareScreen, pr
         canvas.clipOutRect(dst)
         canvas.drawRect(box, veil)
         canvas.restore()
-        // The ×: a small raised round key on the cover's top right corner.
+        // The ×: a small raised round key on the cover's top right corner. Raised only part of the way: at a card's
+        // depth its shadow stood near half as big as the key.
         val x = xBox(dst)
-        val keyLift = Tokens.dpf(context, Tokens.LIFT_WELL)
-        val km = StatsCovers.reach(keyLift).toFloat()
-        canvas.drawBitmap(StatsCovers.shape(context, x.width().toInt(), x.height().toInt(), x.width() / 2, keyLift, sunk = false), x.left - km, x.top - km, null)
+        Surface.shared.draw(canvas, x.left, x.top, x.width(), x.height(), x.width() / 2, Tokens.dpf(context, Tokens.LIFT_WELL), X_DEPTH, p,
+            resources.displayMetrics.density)
         val s = Tokens.dp(context, 12f)
         val d = close ?: Icon.Close.drawable(context, p.ink, 12f).also { close = it }
         d.setTint(p.ink)
@@ -252,6 +269,8 @@ internal class PictureView(context: Context, private val screen: ShareScreen, pr
         /** A press held this long shows the picture full screen. */
         const val HOLD_MS = 550L
         const val SWIPE_DP = 48f
+        /** How far the × on a cover stands raised, of a raised part's whole depth: its shadow in scale with its size. */
+        const val X_DEPTH = 0.6f
     }
 }
 

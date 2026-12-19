@@ -4,7 +4,7 @@ import libri.core.util.Json
 import java.util.TreeMap
 
 /**
- * Storage in memory (tests and the desk tool). Records are kept as JSON text, as the database keeps them, so a read
+ * Storage in memory, for tests. Records are kept as JSON text, as the database keeps them, so a read
  * gives a fresh copy in the database's shapes (numbers as Double). Calls may come from several threads.
  */
 class MemoryStorage : Storage {

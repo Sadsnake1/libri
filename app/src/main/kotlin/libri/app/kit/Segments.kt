@@ -16,7 +16,8 @@ import kotlin.math.ceil
 
 /**
  * Choices in one raised track, the chosen one a pill pressed in inside it that slides to the one tapped. Each option is
- * a radio button to TalkBack, said by its words, or by [spoken] where the words are a sign (an arrow).
+ * a radio button to TalkBack, said by its words, or by [spoken] where the words are a sign (an arrow). [selected] -1 is
+ * none chosen (the sleep timer off): no pill, and the first pick shows in place.
  */
 class Segments(context: Context, private val labels: List<String>, spoken: List<String>? = null) : LinearLayout(context) {
     var selected: Int = 0
@@ -119,7 +120,7 @@ class Segments(context: Context, private val labels: List<String>, spoken: List<
 
     private fun slideTo(i: Int) {
         slide?.cancel()
-        if (!isLaidOut || Tokens.calm) { at = i.toFloat(); invalidate(); for (k in 0 until childCount) getChildAt(k).invalidate(); return }
+        if (!isLaidOut || Tokens.calm || i < 0 || at < 0f) { at = i.toFloat(); invalidate(); for (k in 0 until childCount) getChildAt(k).invalidate(); return }
         val from = at
         slide = ValueAnimator.ofFloat(at, i.toFloat()).apply {
             duration = Tokens.MOVE.toLong()
@@ -142,7 +143,7 @@ class Segments(context: Context, private val labels: List<String>, spoken: List<
         val h = height - room * 2f
         // The track is the chosen pill's frame.
         Surface.shared.draw(canvas, left, top, w, h, h / 2, Tokens.LIFT_KEY_WIDE * density, 1f, p, density)
-        if (childCount == 0) return
+        if (childCount == 0 || at < 0f) return
         // The chosen one pressed in inside the track (level while disabled).
         val ow = (w - inset * 2) / childCount
         val oh = h - inset * 2

@@ -40,6 +40,8 @@ class BookRecord(
     val edited: Boolean = false,
     /** "ltr" or "rtl"; null for the book's own. */
     val readingDirection: String? = null,
+    /** Whether [language] is the one its text bears out, found at its first opening: later ones take it as it is. */
+    val languageChecked: Boolean = false,
 ) {
     /** Id, size and time: what is made from the file is kept under it, so a file written over is not taken for the old. */
     val fileKey: String get() = "$id-${file.size}-${file.modified}"

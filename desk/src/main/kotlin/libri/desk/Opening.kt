@@ -4,6 +4,7 @@ import libri.engine.book.BookSession
 import libri.engine.book.Page
 import libri.engine.book.Reader
 import libri.engine.book.ReaderListener
+import libri.engine.book.TextBook
 import libri.engine.book.TextBooks
 import libri.engine.book.Work
 import libri.engine.cache.MadeStore
@@ -25,7 +26,9 @@ import java.io.File
  * over, and to the last (the page again with its chapter laid out).
  *
  *   open <book> <chapter> [at] [runs]   at a saved place `at` of the way into the chapter (0.5: its middle page)
- *   jump <book> <chapter> [runs]        from the book's first page, its page index saved, to the chapter's start
+ *   jump <book> <chapter> [runs] [at]   from the book's first page, its page index saved, to the chapter's start; with
+ *                                       `at`, to the page `at` of the way into it, by its share of the book (the
+ *                                       scrubber) and by its saved place (a bookmark)
  */
 object Opening {
     private object Here : Work {
@@ -75,9 +78,8 @@ object Opening {
         val session = BookSession(book, names, text, text, "serif", hyphens)
         val l = ChapterLayout()
         session.layout(chapter, spec, l)
-        val page = (at * l.pageCount).toInt().coerceIn(0, maxOf(0, l.pageCount - 1))
-        val cfi = Cfi.fromPlace(HitTest.firstPlace(l, chapter, page), book, l.dom!!)
-        val fraction = Progress(book).fraction(chapter, if (l.pageCount > 0) page.toDouble() / l.pageCount else 0.0)
+        val page = pageAt(l, at)
+        val (cfi, fraction) = savedAt(book, l, chapter, page)
         println("saved place: page $page of ${l.pageCount} in chapter $chapter, $cfi")
         val starts = ArrayList<Double>()
         val ends = ArrayList<Double>()
@@ -120,10 +122,34 @@ object Opening {
         println("  of the first page: the chapter's tree read %.1f ms, the part from the place's paragraph %.1f ms (medians); the whole chapter walked, nothing set, %.1f ms".format(median(reads), median(parts), median(walks)))
     }
 
-    fun jump(file: File, font: File, spec: LayoutSpec, chapter: Int, runs: Int, hyphens: Hyphenator) {
+    /** The page `at` of the way through laid-out chapter `l` (0.5: its middle page). */
+    private fun pageAt(l: ChapterLayout, at: Double): Int = (at * l.pageCount).toInt().coerceIn(0, maxOf(0, l.pageCount - 1))
+
+    /** Page `page` of chapter `chapter`, laid out in `l`, as the reader saves it: its first word's CFI and its share of the book. */
+    private fun savedAt(book: TextBook, l: ChapterLayout, chapter: Int, page: Int): Pair<String, Double> =
+        Cfi.fromPlace(HitTest.firstPlace(l, chapter, page), book, l.dom!!) to
+            Progress(book).fraction(chapter, if (l.pageCount > 0) page.toDouble() / l.pageCount else 0.0)
+
+    fun jump(file: File, font: File, spec: LayoutSpec, chapter: Int, runs: Int, hyphens: Hyphenator, at: Double) {
         // The page index made once and saved, so opening lays out the first chapter only and the jump finds its words new.
         val store = Store(true)
         reader(file, font, store, Seen(), hyphens).apply { open(spec, null, 0.0); close() }
+        if (at < 0.0) { timeJump("jump to chapter $chapter, first visit", file, font, store, spec, runs, hyphens) { it.goToChapter(chapter, null) }; return }
+        // The page `at` of the way in, as a reader that laid the chapter out would show it.
+        val names = Name.interner()
+        val text = AwtText(font)
+        val book = TextBooks.open(ChannelSource.of(file), names)
+        val l = ChapterLayout()
+        BookSession(book, names, text, text, "serif", hyphens).layout(chapter, spec, l)
+        val page = pageAt(l, at)
+        val (cfi, fraction) = savedAt(book, l, chapter, page)
+        println("the place: page $page of ${l.pageCount} in chapter $chapter, $cfi")
+        timeJump("jump by share, ${Math.round(at * 100)}% into chapter $chapter", file, font, store, spec, runs, hyphens) { it.goToFraction(fraction) }
+        timeJump("jump to a saved place, ${Math.round(at * 100)}% into chapter $chapter", file, font, store, spec, runs, hyphens) { it.goToCfi(cfi) }
+    }
+
+    /** Times `jump` from the book's first page in a new reader each run, nothing shaped; the first run, in a new process, alone. */
+    private fun timeJump(what: String, file: File, font: File, store: MadeStore, spec: LayoutSpec, runs: Int, hyphens: Hyphenator, jump: (Reader) -> Unit) {
         val starts = ArrayList<Double>()
         val ends = ArrayList<Double>()
         var first: Page? = null
@@ -134,7 +160,7 @@ object Opening {
             r.open(spec, null, 0.0)
             seen.clear()
             val t = System.nanoTime()
-            r.goToChapter(chapter, null)
+            jump(r)
             r.close()
             if (seen.pages.isEmpty()) { println("no page was handed over"); return }
             val start = (seen.times.first() - t) / 1e6
@@ -143,6 +169,6 @@ object Opening {
             starts += start; ends += end
             first = seen.pages.first(); last = seen.pages.last()
         }
-        report("jump to chapter $chapter, first visit", starts, ends, first!!, last!!)
+        report(what, starts, ends, first!!, last!!)
     }
 }

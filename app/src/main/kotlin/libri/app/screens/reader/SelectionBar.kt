@@ -3,7 +3,6 @@ package libri.app.screens.reader
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Typeface
@@ -35,11 +34,14 @@ import libri.app.kit.WideKey
 import libri.app.kit.blend
 import libri.app.kit.libri
 import libri.app.kit.lineHeightEm
+import libri.app.page.MarkerLines
 import libri.app.shared.Lookup
+import libri.app.shell.MainActivity
 import libri.core.dict.cleanSelection
 import libri.core.reader.HIGHLIGHT_COLORS
-import libri.core.reader.HIGHLIGHT_CSS
+import libri.core.reader.HighlightLine
 import libri.core.reader.HighlightPick
+import libri.core.reader.highlightLine
 import libri.core.reader.openPick
 import libri.core.reader.popupPlace
 import libri.core.reader.tapColor
@@ -71,8 +73,6 @@ class SelectionBar(context: Context, text: String, current: String?, private val
         val onClose: (dismissed: Boolean) -> Unit,
         /** The room kept clear at the top and the foot, in px. */
         val safe: () -> IntArray,
-        /** False for a PDF's words: its bar has no highlighter. */
-        val canHighlight: Boolean = true,
         /** Draws the page's paper under a view's area (Style.pageBoxes); null for none. */
         val paper: ((Canvas, View) -> Unit)? = null,
         /** The paired audiobook from the sentence pressed; null where a book cannot be heard. */
@@ -102,6 +102,8 @@ class SelectionBar(context: Context, text: String, current: String?, private val
     private val waitThenLook = Runnable { lookUpNow() }
     private var copied = false
     private val unCopy = Runnable { copied = false; row.invalidate() }
+    /** Copies made, so that with E-ink on the touch after one copy takes away its mark and not a later one's. */
+    private var copies = 0
     /** How tall the meaning may be, so the card covers neither the words nor a handle; none until it must be cut. */
     private var meaningMost = Int.MAX_VALUE
     private var meaning: ScrollBox? = null
@@ -490,7 +492,7 @@ class SelectionBar(context: Context, text: String, current: String?, private val
         private val check = Icon.Check.drawable(context, 0, 22f)
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         private var pressed = -1
-        private val swatches = HIGHLIGHT_COLORS.map { parse(HIGHLIGHT_CSS[it] ?: "#FFE04A") }
+        private val swatches = HIGHLIGHT_COLORS.map { highlightColor(it) }
 
         init {
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -516,10 +518,9 @@ class SelectionBar(context: Context, text: String, current: String?, private val
         override fun dispatchHoverEvent(event: MotionEvent): Boolean = targets.hover(event) || super.dispatchHoverEvent(event)
 
         private fun cells(): List<Int> = when {
-            !o.canHighlight -> listOf(0, 1, 2, 3)
-            pick.colors -> listOf(0, 1, 2, 4)
-            o.onListen != null -> listOf(0, 1, 2, 3, 4, 5)
-            else -> listOf(0, 1, 2, 3, 4)
+            pick.colors -> COLOR_CELLS
+            o.onListen != null -> LISTEN_CELLS
+            else -> PLAIN_CELLS
         }
 
         private fun cellAt(x: Float): Int {
@@ -543,18 +544,20 @@ class SelectionBar(context: Context, text: String, current: String?, private val
                 val on = (cell == 4 && pick.colors) || (cell == 2 && translating)
                 val down = pressed == cell || on
                 if (!colorCell) {
-                    // Flat cells: framed while on, washed while pressed.
+                    // Flat cells: framed while on; a press colors nothing, its icon nudges as a key's does.
                     if (st.flatKeys) {
                         if (on) Chosen.box(canvas, l, 0f, cw, height.toFloat(), 0f, p, density)
-                        if (pressed == cell) Surface.shared.wash(canvas, l, 0f, l + cw, height.toFloat(), 0f, p.ink, 1f, p)
                     } else Surface.shared.draw(canvas, kx, ky, k, k, k / 2, Tokens.LIFT_KEY * density, if (down) -1f else 1f, p, density)
                 }
-                val left = (l + (cw - s) / 2).toInt()
-                val top = (height - s) / 2
+                val nudge = if (pressed == cell && st.flatKeys) density.toInt() else 0
+                val left = (l + (cw - s) / 2).toInt() + nudge
+                val top = (height - s) / 2 + nudge
                 if (colorCell) {
                     val color = swatchColor(swatches[cell], p)
-                    if (st.flatKeys) drawSwatchCell(canvas, l, cw, color, pick.current == HIGHLIGHT_COLORS[cell])
-                    else drawSwatch(canvas, l + cw / 2, height / 2f, cw, color, pick.current == HIGHLIGHT_COLORS[cell])
+                    // E-ink by day: the line that tells the color on the page tells it here too.
+                    val line = if (Tokens.still && !p.dark) highlightLine(HIGHLIGHT_COLORS[cell]) else null
+                    if (st.flatKeys) drawSwatchCell(canvas, l, cw, color, pick.current == HIGHLIGHT_COLORS[cell], line)
+                    else drawSwatch(canvas, l + cw / 2, height / 2f, cw, color, pick.current == HIGHLIGHT_COLORS[cell], line)
                     return@forEachIndexed
                 }
                 val d = if (cell == 0 && copied) check else icons[cell]
@@ -569,10 +572,10 @@ class SelectionBar(context: Context, text: String, current: String?, private val
         private fun swatchColor(color: Int, p: Palette): Int = if (p.dark) blend(p.surface, color, NIGHT_SWATCH) else color
 
         /**
-         * A highlight color filling its flat cell, the highlight's own framed inside. At the popup's edge it stops short of
-         * the outline, so the box keeps its line all round.
+         * A highlight color filling its flat cell, the highlight's own framed inside, and its `line` across the middle
+         * when given. At the popup's edge it stops short of the outline, so the box keeps its line all round.
          */
-        private fun drawSwatchCell(canvas: Canvas, l: Float, cw: Float, color: Int, own: Boolean) {
+        private fun drawSwatchCell(canvas: Canvas, l: Float, cw: Float, color: Int, own: Boolean, line: HighlightLine?) {
             val st = Style.of(context.libri.palette.dark)
             val e = st.outline * density
             val right = l + cw
@@ -582,6 +585,10 @@ class SelectionBar(context: Context, text: String, current: String?, private val
                 if (right > width - 1f) right - e else right,
                 height - e, fill,
             )
+            if (line != null) {
+                val half = minOf(cw / 2 - Tokens.dpf(context, 12f), Tokens.dpf(context, SWATCH_W) / 2)
+                swatchLines.under(canvas, line, l + cw / 2 - half, l + cw / 2 + half, height / 2f + density, context.libri.palette.ink)
+            }
             if (own) {
                 val p = context.libri.palette
                 val i = Tokens.dpf(context, 4f)
@@ -592,9 +599,10 @@ class SelectionBar(context: Context, text: String, current: String?, private val
             }
         }
         private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        private val swatchLines by lazy { MarkerLines(density) }
 
-        /** A highlight color as a pill in the middle of its cell, the highlight's own ringed in the accent. */
-        private fun drawSwatch(canvas: Canvas, cx: Float, cy: Float, cellW: Float, color: Int, own: Boolean) {
+        /** A highlight color as a pill in the middle of its cell, the highlight's own ringed in the accent, its `line` under it. */
+        private fun drawSwatch(canvas: Canvas, cx: Float, cy: Float, cellW: Float, color: Int, own: Boolean, line: HighlightLine?) {
             val p = context.libri.palette
             val w = minOf(cellW - Tokens.dpf(context, 14f), Tokens.dpf(context, SWATCH_W))
             val h = Tokens.dpf(context, SWATCH_H)
@@ -609,6 +617,7 @@ class SelectionBar(context: Context, text: String, current: String?, private val
             }
             fill.color = color
             canvas.drawRoundRect(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2, r, r, fill)
+            if (line != null) swatchLines.under(canvas, line, cx - w / 2, cx + w / 2, cy + h / 2 + Tokens.dpf(context, 6f), p.ink)
         }
 
         @SuppressLint("ClickableViewAccessibility")
@@ -634,7 +643,12 @@ class SelectionBar(context: Context, text: String, current: String?, private val
                     copied = true
                     invalidate()
                     removeCallbacks(unCopy)
-                    postDelayed(unCopy, COPIED_MS)
+                    // With E-ink on the mark leaves with the next touch, not by its clock; a later copy's mark is its own.
+                    val host = context as? MainActivity
+                    if (Tokens.still && host != null) {
+                        val mark = ++copies
+                        host.goWithNextTouch { if (copies == mark && copied) unCopy.run() }
+                    } else postDelayed(unCopy, COPIED_MS)
                 }
                 1 -> { o.onSearch(text); close(false) }
                 2 -> startTranslating()
@@ -668,13 +682,18 @@ class SelectionBar(context: Context, text: String, current: String?, private val
     fun params(): FrameLayout.LayoutParams =
         FrameLayout.LayoutParams(Tokens.dp(context, CELL) * SLOTS + 2 * room, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START)
 
-    private fun parse(hex: String): Int = try { Color.parseColor(hex) } catch (e: IllegalArgumentException) { Color.YELLOW }
-
     companion object {
         /** A word or a few: what the dictionary can look up. */
         fun canDefine(text: String): Boolean = text.isNotEmpty() && text.length <= 60 && text.split(' ').size <= 3
 
-        fun oneLine(text: String): String = text.replace(Regex("\\s+"), " ").trim()
+        fun oneLine(text: String): String = text.replace(SPACES, " ").trim()
+
+        private val SPACES = Regex("\\s+")
+
+        /** The row's keys by their place in Row's icons: the colors up (three colors, the highlighter), with Listen, plain. */
+        private val COLOR_CELLS = listOf(0, 1, 2, 4)
+        private val LISTEN_CELLS = listOf(0, 1, 2, 3, 4, 5)
+        private val PLAIN_CELLS = listOf(0, 1, 2, 3, 4)
 
         /** A key's cell in the bar, across, and the bar's height, in dp. */
         private const val CELL = 52f

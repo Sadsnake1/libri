@@ -7,7 +7,7 @@ import android.util.LruCache
  * The shelf's covers, decoded at the width they are drawn and kept while they fit. `decode` reads one off the main
  * thread and answers on it (Pictures.cover); asking again for one on its way does nothing.
  */
-class CoverCache(private val decode: (id: String, width: Int, done: (Bitmap?) -> Unit) -> Unit, private val tintOf: (String) -> Int? = { null }) {
+class CoverCache(private val decode: (id: String, width: Int, done: (Bitmap?) -> Unit) -> Unit, private val tintOf: (String) -> Int?) {
     /** A cover's foot color, once its picture came (Pictures.coverTint); null before. */
     fun tint(id: String): Int? = tintOf(id)
 

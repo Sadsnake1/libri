@@ -63,8 +63,6 @@ fun parseWiktionary(json: Any?, language: String = "en"): List<WiktionaryEntry> 
     return entries
 }
 
-private fun escapeHtml(s: String): String = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
 /** One HTML block for the entries: part of speech, numbered senses, a few examples. */
 fun wiktionaryMarkup(entries: List<WiktionaryEntry>): String {
     // One section per part of speech: Wiktionary lists some ("Symbol" for "a") many times over.
@@ -87,15 +85,12 @@ fun lookupOrder(word: String): List<String> {
     return LinkedHashSet(if (acronym) listOf(word, lower) else listOf(lower, word)).filter { it.isNotEmpty() }
 }
 
-/** The short definitions under the names given; null with none, throws when unreachable or slow. Blocks. */
-fun lookupWiktionary(
-    word: String,
-    fetch: FetchLike,
-    timeoutMs: Long = 8000,
-    language: String = "en",
-    names: List<String> = lookupOrder(word),
-): List<WiktionaryEntry>? {
-    for (name in names) {
+/**
+ * The short definitions under the word's names to try (lookupOrder); null with none, throws when unreachable or slow.
+ * Blocks.
+ */
+fun lookupWiktionary(word: String, fetch: FetchLike, timeoutMs: Long = 8000, language: String = "en"): List<WiktionaryEntry>? {
+    for (name in lookupOrder(word)) {
         val response = fetch.get(restUrl(WIKTIONARY_ORIGIN, "definition", name), mapOf("accept" to "application/json"), timeoutMs)
         val entries = when {
             response.status == 404 -> emptyList()

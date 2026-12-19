@@ -1,6 +1,7 @@
 package libri.engine
 
 import libri.engine.io.ArraySource
+import libri.engine.io.BookError
 import libri.engine.io.Zip
 import libri.engine.pages.Comic
 import org.junit.Assert.assertArrayEquals
@@ -50,15 +51,15 @@ class ComicTest {
         for (field in intArrayOf(20, 24)) byteArrayOf(-16, -1, -1, 0x7F).copyInto(file, at + field)
         val source = ArraySource(file)
         val comic = Comic(source, Zip(source))
-        val e = try { comic.bytes(0); null } catch (x: libri.engine.io.BookError) { x }
-        assertEquals(libri.engine.io.BookError.Kind.TooLarge, e?.kind)
+        val e = try { comic.bytes(0); null } catch (x: BookError) { x }
+        assertEquals(BookError.Kind.TooLarge, e?.kind)
     }
 
     @Test fun aComicWithNoPicturesIsEmptyNotDamaged() {
         // This case has an error kind of its own, so the app need not tell it by the error's words.
         val source = ArraySource(Books.zip(mapOf("readme.txt" to "nothing".toByteArray())))
-        val e = try { Comic(source, Zip(source)); null } catch (x: libri.engine.io.BookError) { x }
-        assertEquals(libri.engine.io.BookError.Kind.Empty, e?.kind)
+        val e = try { Comic(source, Zip(source)); null } catch (x: BookError) { x }
+        assertEquals(BookError.Kind.Empty, e?.kind)
     }
 
     @Test fun withoutComicInfoItReadsLeftToRight() {

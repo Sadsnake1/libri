@@ -1,6 +1,6 @@
 package libri.core.audio
 
-import libri.core.util.JS_SPACE
+import libri.core.util.JS_SPACE_RUN
 
 /*
  * Chapter titles from an audiobook folder's file names. The patterns spell out their classes ([0-9], an explicit space
@@ -8,7 +8,6 @@ import libri.core.util.JS_SPACE
  */
 
 private val EXTENSION = Regex("\\.(?=[a-zA-Z0-9]*[a-zA-Z])[a-zA-Z0-9]{1,5}\\z")
-private val SPACES = Regex("$JS_SPACE+")
 // Tried on text whose spaces are already single and plain.
 private val NUMBERED = Regex("[0-9]+ *(?:[-–—:)]+|\\.(?![0-9])) *([\\s\\S]+)")
 private val NUMBERED_BY_SPACE = Regex("[0-9]+ ([\\s\\S]+)")
@@ -21,7 +20,7 @@ private val DIGITS = Regex("[0-9]+")
 fun chapterTitleFromFileName(fileName: String): String {
     val base = fileName.substring(maxOf(fileName.lastIndexOf('/'), fileName.lastIndexOf('\\')) + 1)
     val stem = base.replaceFirst(EXTENSION, "")
-    val spaced = stem.replace('_', ' ').replace(SPACES, " ").trim()
+    val spaced = stem.replace('_', ' ').replace(JS_SPACE_RUN, " ").trim()
     if (spaced.isEmpty()) return base.trim()
 
     val numbered = NUMBERED.matchEntire(spaced) ?: NUMBERED_BY_SPACE.matchEntire(spaced)
@@ -38,5 +37,5 @@ fun chapterTitleFromFileName(fileName: String): String {
 fun isFileNameLeftover(title: String, fileName: String): Boolean {
     val base = fileName.substring(maxOf(fileName.lastIndexOf('/'), fileName.lastIndexOf('\\')) + 1)
     val stem = base.replaceFirst(EXTENSION, "")
-    return !SPACES.containsMatchIn(stem) && DIGITS.containsMatchIn(title) && title == chapterTitleFromFileName(fileName)
+    return !JS_SPACE_RUN.containsMatchIn(stem) && DIGITS.containsMatchIn(title) && title == chapterTitleFromFileName(fileName)
 }

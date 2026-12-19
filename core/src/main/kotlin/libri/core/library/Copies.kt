@@ -1,6 +1,7 @@
 package libri.core.library
 
 import libri.core.util.JS_SPACE
+import libri.core.util.JS_SPACE_RUN
 import java.text.Normalizer
 
 /*
@@ -16,7 +17,6 @@ private val LEADING_ARTICLE = Regex("^$JS_SPACE*(the|a|an)$JS_SPACE+")
 private val NOT_LETTERS = Regex("[^a-z0-9]+")
 private val EXTENSIONS = Regex("(\\.([kK][eE][pP][uU][bB]|[fF][bB]2))?\\.[a-zA-Z0-9]{2,5}\\z")
 private val SEPARATORS = Regex("[_.-]+")
-private val SPACES = Regex("$JS_SPACE+")
 private val SUBTITLE = Regex("[:;(\\[]|$JS_SPACE[-–—]$JS_SPACE")
 
 /** Letters and digits only, lower case, accents off, a leading "the", "a" or "an" dropped. */
@@ -29,7 +29,7 @@ fun plainWords(text: String): String =
 /** A file's name in plain words, without its extension(s) (".kepub.epub", ".fb2.zip"). */
 private fun plainFileName(name: String): String = plainWords(name.replaceFirst(EXTENSIONS, "").replace(SEPARATORS, " "))
 
-private fun plainSurname(author: String): String = plainWords(author.trim().split(SPACES).last())
+private fun plainSurname(author: String): String = plainWords(author.trim().split(JS_SPACE_RUN).last())
 
 /** Title before its subtitle and the author's last name, so two files of one book match despite a subtitle or middle name. */
 fun bookKey(title: String, author: String): String {

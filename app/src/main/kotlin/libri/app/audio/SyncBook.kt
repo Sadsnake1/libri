@@ -60,7 +60,7 @@ class SyncBook private constructor(private val source: ChannelSource, private va
         return SyncFront.chars(sections.filter { it.chars > 0 }.map { SyncFront.File(it.chars, it.types, byChapter[it.index] ?: emptySet()) })
     }
 
-    /** The CFI of a place in section `c`, as the reader saves places. */
+    /** The CFI of `place`, as the reader saves places. */
     fun cfi(place: Place): String = Cfi.fromPlace(place, book, book.chapterTree(place.chapter, names))
 
     /** The place a CFI (a saved place, as the reader saves them) names in this book; null when it names no section of it. */

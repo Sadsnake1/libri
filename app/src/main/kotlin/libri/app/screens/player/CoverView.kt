@@ -16,22 +16,16 @@ import libri.app.screens.library.MadeCoverPainter
 
 /**
  * The player's cover: the picture cropped to the square in the shelf's line frame, the made cover until a picture comes,
- * with the shelf's progress pill in the middle of its foot ([pill]) and link seal ([linked]). Its shadow is the deck's, round it and
- * the chapter line as one frame.
+ * with the shelf's link seal ([linked]). Its shadow is the deck's, round it and the chapter line as one frame.
  */
 internal class CoverView(context: Context, private val made: MadeCoverPainter) : View(context) {
     var bitmap: Bitmap? = null
         set(value) { field = value; invalidate() }
     var title = ""
     var author = ""
-    /** How far through and the time left ("24% · 11h 43 left"), or "Finished"; empty for no pill. */
-    var pill = ""
-        set(value) { if (field != value) { field = value; invalidate() } }
     var linked = false
         set(value) { if (field != value) { field = value; invalidate() } }
     private val marks = CoverFrame(context)
-    /** The pill's height at this cover's size, in px; 0 with no pill. */
-    val pillTall: Int get() = if (pill.isEmpty() || width == 0) 0 else Math.round(marks.pillHeight(width.toFloat(), context.libri.palette))
 
     private val picture = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val box = RectF()
@@ -61,6 +55,5 @@ internal class CoverView(context: Context, private val made: MadeCoverPainter) :
         canvas.restore()
         CoverFrame.outline(canvas, box, r, p, resources.displayMetrics.density, frame)
         marks.drawSeal(canvas, box, linked = linked)
-        marks.drawWords(canvas, box, pill, p)
     }
 }

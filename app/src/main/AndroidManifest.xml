@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- INTERNET is for two things the reader asks for: a word looked up in Dexonline or Wiktionary, and
-     translation, whose languages ML Kit fetches from Google (ML Kit also reaches Google on its own while it is
-     used: see below). Nothing else of Libri's uses the network.
+<!-- INTERNET is for three things the reader asks for: a word looked up in Dexonline or Wiktionary, translation,
+     whose languages ML Kit fetches from Google (ML Kit also reaches Google on its own while it is used: see below),
+     and Check for updates, which asks GitHub for Libri's newest release. Nothing else of Libri's uses the network.
      FOREGROUND_SERVICE is for the audiobook player only. Its notification is the media session's, which Android
      shows without the notification permission, and Libri posts no other: POST_NOTIFICATIONS is not asked for. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
@@ -11,7 +11,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
-    <!-- The phone's translator app, for "Open in translator" (NB6): from Android 11 an app sees only what it names here.
+    <!-- The phone's translator app, for "Open in translator": from Android 11 an app sees only what it names here.
          The phone's text-to-speech engines, for reading and listening at one place: Google's engine is seen without this,
          but a phone's own maker's engine may not be. Seeing an engine sends nothing anywhere; only offline voices are used. -->
     <queries>
@@ -38,7 +38,7 @@
              frame's offset, size, time and flags in memory; for a 25-hour book some 125 MB, beside what matching holds,
              more than a 192 MB heap takes. -->
         <!-- Not mirrored for right-to-left phones until the kit mirrors itself: claimed, it put the selection keys and the
-             footnote card far from their words and the drawer on the wrong side (B35). Books in right-to-left scripts are
+             footnote card far from their words and the drawer on the wrong side. Books in right-to-left scripts are
              set by the engine as they are. -->
 
         <!-- The system WebView sends its own reports unless told not to: told not to, should anything ever make one (the
@@ -80,7 +80,7 @@
                 <data android:mimeType="application/vnd.amazon.ebook" />
                 <data android:mimeType="application/x-cbz" />
             </intent-filter>
-            <!-- "Open with Libri" for a book the sending app names only as a file or a zip (EI8: many file managers on
+            <!-- "Open with Libri" for a book the sending app names only as a file or a zip (many file managers on
                  e-readers do), told by its name's ending; any other such file is not claimed. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -123,7 +123,7 @@
             </intent-filter>
         </receiver>
 
-        <!-- Hands a share picture or a backup to another app. Our own; replaces AndroidX FileProvider. -->
+        <!-- Hands a share picture or a backup to another app: Libri's own, in place of AndroidX's FileProvider. -->
         <provider
             android:name="libri.app.platform.ShareProvider"
             android:authorities="${applicationId}.share"

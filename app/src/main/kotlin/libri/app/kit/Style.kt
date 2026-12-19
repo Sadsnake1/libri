@@ -1,6 +1,9 @@
 package libri.app.kit
 
-/** The look's numbers, read by everything Surface paints and by the palettes: one look, with a [day] and a [night] half. */
+/**
+ * The look's numbers, read by everything Surface paints and by the palettes: one look, with a [day] and a [night] half,
+ * and the day's with E-ink on, [stillDay].
+ */
 data class Style(
     /** How soft the shadows are: their blur, times the part's lift. */
     val blur: Float = 0.8f,
@@ -67,7 +70,13 @@ data class Style(
         val day: Style = EINK_DAY.copy(boxOn = true)
         // No grain by night: on black it would light pixels an OLED keeps off.
         val night: Style = EINK_DAY.copy(distance = 0f, shade = 0f, outlineStrength = 0.45f, grain = 0f, boxOn = true)
+        /**
+         * The day with E-ink on (Tokens.still): no shadow, as by night. The hard ink shadows are the largest black areas of
+         * the interface, and a sheet that opens or closes would draw them again and leave their ghost. A part keeps its
+         * room, a part that is on its box, and a key under the finger its press.
+         */
+        val stillDay: Style = day.copy(distance = 0f, shade = 0f)
 
-        fun of(dark: Boolean): Style = if (dark) night else day
+        fun of(dark: Boolean): Style = if (dark) night else if (Tokens.still) stillDay else day
     }
 }

@@ -2,11 +2,14 @@ package libri.core.reader
 
 /**
  * A paper's height worked out from its tile, the height lit from the top left. The tile repeats, so the height is solved
- * over it at once in frequencies; where the light says nothing (a ridge along it) `smooth` holds it from wandering.
+ * over it at once in frequencies; where the light says nothing (a ridge along it) [SMOOTH] holds it from wandering.
  */
 object Heights {
+    /** How firmly the height is held where the light says nothing. */
+    private const val SMOOTH = 2e-3
+
     /** The standardized height of a tile (side a power of 2) lit as `lit × (h − h(x − dx, y − dy)) + flat × h`. */
-    fun fromLit(tile: FloatArray, side: Int, dx: Double, dy: Double, lit: Double, flat: Double, smooth: Double = 2e-3): FloatArray {
+    fun fromLit(tile: FloatArray, side: Int, dx: Double, dy: Double, lit: Double, flat: Double): FloatArray {
         require(side > 0 && side and (side - 1) == 0) { "the side must be a power of 2" }
         val re = DoubleArray(side * side)
         val im = DoubleArray(side * side)
@@ -25,8 +28,8 @@ object Heights {
                 val phase = wx * dx + wy * dy
                 val gr = lit * (1 - Math.cos(phase)) + flat
                 val gi = lit * Math.sin(phase)
-                // H = conj(G) M / (|G|² + smooth × |w|²): the light's answer, held smooth where it gives none.
-                val den = gr * gr + gi * gi + smooth * (wx * wx + wy * wy)
+                // H = conj(G) M / (|G|² + SMOOTH × |w|²): the light's answer, held smooth where it gives none.
+                val den = gr * gr + gi * gi + SMOOTH * (wx * wx + wy * wy)
                 val mr = re[i]
                 val mi = im[i]
                 re[i] = (gr * mr + gi * mi) / den

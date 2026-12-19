@@ -208,6 +208,8 @@ class Pager(context: Context, private val count: Int, private val loop: Boolean 
                         parent?.requestDisallowInterceptTouchEvent(true)
                     } else return true
                 }
+                // With E-ink on the pages do not move under the finger: the swipe turns one page when it lifts.
+                if (Tokens.still) return true
                 // Within a page of the one it started on either way, round past the ends.
                 offset = PagerMath.held(offset - (event.x - lastX), width.toFloat(), current, count, loop)
                 lastX = event.x
@@ -225,7 +227,9 @@ class Pager(context: Context, private val count: Int, private val loop: Boolean 
                 tracker = null
                 if (dragging) {
                     dragging = false
-                    settleAt(PagerMath.settle(offset / width, v, count, loop), true)
+                    if (!Tokens.still) settleAt(PagerMath.settle(offset / width, v, count, loop), true)
+                    // With E-ink on a swipe taken back to where it began turns nothing.
+                    else if (event.actionMasked == MotionEvent.ACTION_UP && abs(event.x - downX) > slop) show(current + (if (event.x < downX) 1 else -1), animate = false)
                 }
             }
         }

@@ -1,6 +1,6 @@
 # Architecture
 
-One Android app in Kotlin, for Android 15 and up. No web view.
+One Android app in Kotlin, for Android 13 and up. No web view.
 
 ## Modules
 

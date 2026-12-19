@@ -136,7 +136,7 @@ class TopRow(context: Context, private val heightDp: Float = Tokens.TOP_ROW, pri
     }
 
     /** The title, and a quieter line under it, between the keys; set again to change them. `big` sets a screen's name (18). */
-    fun title(text: String, under: String = "", big: Boolean = false, centered: Boolean = false) {
+    fun title(text: String, under: String = "", big: Boolean = false) {
         val t = titleView
         if (t != null) {
             // Set only when it changed: a new text asks the whole window for a layout, at every page turn.
@@ -150,11 +150,6 @@ class TopRow(context: Context, private val heightDp: Float = Tokens.TOP_ROW, pri
         val block = LinearLayout(context).apply { orientation = VERTICAL }
         val title = Label(context, if (big) Tokens.TITLE else Tokens.BODY, 600).oneLine().apply { this.text = text }
         val small = Label(context, underSize, muted = true).oneLine().apply { this.text = under; visibility = if (under.isEmpty()) GONE else VISIBLE }
-        if (centered) {
-            block.gravity = Gravity.CENTER_HORIZONTAL
-            title.gravity = Gravity.CENTER
-            small.gravity = Gravity.CENTER
-        }
         block.addView(title, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         block.addView(small, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = Tokens.dp(context, 2f) })
         titleView = title
@@ -283,8 +278,8 @@ class TopRow(context: Context, private val heightDp: Float = Tokens.TOP_ROW, pri
         val tall = tallBox()
         val h = (if (boxDp > 0f) boxDp else if (beside) Tokens.KEY else if (tall) Tokens.BOX_ROW else BAR) * d
         out.set(shownLeft(run.first()) - pad, cy - h / 2, shownRight(run.last()) + pad, cy + h / 2)
-        // A screen's bar runs the whole row, in line with what is under it, not out past it by its room.
-        if (!beside && !tall) {
+        // A screen's bar runs the whole row, in line with what is under it, not out past it by its room: the reader's too.
+        if (!beside) {
             val shown = (0 until childCount).map { getChildAt(it) }.filter { it.visibility != GONE }
             if (run.first() === shown.firstOrNull()) out.left = paddingLeft.toFloat()
             if (run.last() === shown.lastOrNull()) out.right = (width - paddingRight).toFloat()
@@ -349,8 +344,8 @@ class TopRow(context: Context, private val heightDp: Float = Tokens.TOP_ROW, pri
         private const val START = "start"
         /** The boxed row's room round its keys, in dp: a row set in line with another box pads its keys by it. */
         const val BOX_PAD = 6f
-        /** A screen's boxed bar's height, in dp. */
-        const val BAR = 46f
+        /** A screen's boxed bar's height, in dp: the reader's, with its chapter under the title, for every bar. */
+        const val BAR = Tokens.BOX_ROW
     }
 }
 
@@ -431,6 +426,7 @@ class FootPill(context: Context) : ViewGroup(context) {
         this.keys.clear()
         this.keys += keys
         this.well = well
+        wide = null
         for (k in keys) {
             addView(k)
             k.inBox = true
@@ -439,17 +435,57 @@ class FootPill(context: Context) : ViewGroup(context) {
         requestLayout()
     }
 
+    /** A wide cell among the keys, after the first `at` of them, taking the room they leave (the share screen's Books). */
+    private var wide: Part? = null
+    private var wideAt = 0
+    /** Where the cells meet, in px, while there is a wide one: the lines between them stand there. */
+    private val edges = ArrayList<Float>()
+
+    /** Keys with a wide cell among them: each key a cell [KEY_CELL] times the pill's height wide, the wide one the rest. */
+    fun tools(keys: List<Key>, wide: Part, at: Int) {
+        tools(keys)
+        this.wide = wide
+        wideAt = at.coerceIn(0, keys.size)
+        addView(wide)
+        wide.inBox = true
+        requestLayout()
+    }
+
+    private fun keyCell(): Float = pillH * KEY_CELL
+
     private val pillLeft get() = Tokens.PILL_SIDE * density
     private val pillRight get() = width - Tokens.PILL_SIDE * density
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         for (i in 0 until childCount) getChildAt(i).measure(MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        wide?.let { cell ->
+            // As wide as the room the keys leave, as tall as the pill, its shadow's room round it.
+            val across = MeasureSpec.getSize(widthMeasureSpec) - 2 * Tokens.PILL_SIDE * density - keys.size * keyCell()
+            cell.measure(MeasureSpec.makeMeasureSpec(across.roundToInt() + 2 * cell.room, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(pillH.roundToInt() + 2 * cell.room, MeasureSpec.EXACTLY))
+        }
         setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), room + covers)
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         val pad = Tokens.PILL_PAD * density
         val cy = room + pillH / 2
+        val cell = wide
+        if (cell != null) {
+            // Left to right: the keys before the wide cell, it, the keys after; each key in the middle of its cell.
+            edges.clear()
+            var x = pillLeft
+            val order = keys.take(wideAt) + listOf<View>(cell) + keys.drop(wideAt)
+            order.forEachIndexed { i, v ->
+                if (i > 0) edges += x
+                val cw = if (v === cell) cell.measuredWidth - 2f * cell.room else keyCell()
+                val left = (x + cw / 2f - v.measuredWidth / 2f).roundToInt()
+                val top = (cy - v.measuredHeight / 2f).roundToInt()
+                v.layout(left, top, left + v.measuredWidth, top + v.measuredHeight)
+                x += cw
+            }
+            return
+        }
         val w = well
         if (plain || Style.of(context.libri.palette.dark).separators) {
             // Cells all as wide, each part in the middle of its own (plain: the same places, no lines).
@@ -538,8 +574,10 @@ class FootPill(context: Context) : ViewGroup(context) {
         }
         // An end by a rounded-square key, or by the page count, is squarer, the pill's edge running round it evenly.
         fun bySquare(k: Key?): Float? = k?.cornerDp?.takeIf { it >= 0f }?.let { (it + Tokens.PILL_PAD) * density }
-        val leftEnd = bySquare(keys.firstOrNull()) ?: pillH / 2
-        val rightEnd = if (well != null) Tokens.PILL_END_BY_WELL * density else bySquare(keys.lastOrNull()) ?: pillH / 2
+        // A wide cell at an end has no key's corner to follow: that end is the pill's own.
+        val leftEnd = (if (wide != null && wideAt == 0) null else bySquare(keys.firstOrNull())) ?: pillH / 2
+        val rightEnd = if (well != null) Tokens.PILL_END_BY_WELL * density
+            else (if (wide != null && wideAt == keys.size) null else bySquare(keys.lastOrNull())) ?: pillH / 2
         if (plain) return
         Surface.shared.draw(canvas, pillLeft, room.toFloat(), pillRight - pillLeft, pillH, leftEnd, rightEnd, lift, 1f, p, density)
         val st = Style.of(p.dark)
@@ -551,7 +589,9 @@ class FootPill(context: Context) : ViewGroup(context) {
             canvas.restore()
         }
         // Lines between the cells, halfway between their middles as the cells are all as wide.
-        if (st.separators) {
+        if (st.separators && wide != null) {
+            for (x in edges) Surface.shared.separator(canvas, x, room.toFloat(), room + pillH, p, density)
+        } else if (st.separators) {
             val cells = (keys + listOfNotNull(well)).filter { it.visibility == VISIBLE }.sortedBy { it.left }
             for (i in 1 until cells.size) {
                 val a = cells[i - 1]
@@ -566,6 +606,11 @@ class FootPill(context: Context) : ViewGroup(context) {
         requestLayout()
         invalidate()
         for (i in 0 until childCount) getChildAt(i).invalidate()
+    }
+
+    companion object {
+        /** A key's cell beside a wide one, against the pill's height. */
+        const val KEY_CELL = 1.4f
     }
 }
 
@@ -587,6 +632,9 @@ class ShelfTabs(context: Context) : View(context) {
     private var pick: ((Int) -> Unit)? = null
     var selected: Int = 0
         set(value) { val was = field; field = value; position = value.toFloat(); invalidate(); if (was != value) targets?.changed() }
+    /** Off while the shelf's search shows its own page: no tab is marked then, and a tap on any opens it. */
+    var marked: Boolean = true
+        set(value) { if (field != value) { field = value; invalidate(); targets?.changed() } }
     private var position = 0f
     private val words = textPaint(context, Tokens.KEY_TEXT, 500).apply { letterSpacing = 0.14f }
     private var downX = 0f
@@ -615,7 +663,7 @@ class ShelfTabs(context: Context) : View(context) {
                 out.set(l.toInt(), 0, r.toInt(), height)
             }
             override fun role(i: Int) = "android.widget.TextView"
-            override fun checked(i: Int) = i == selected
+            override fun checked(i: Int) = marked && i == selected
             override fun pick(i: Int): Boolean { selected = i; pick?.invoke(i); return true }
             override fun hostRole() = "android.widget.TabWidget"
         })
@@ -655,7 +703,7 @@ class ShelfTabs(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN -> downX = event.x
             MotionEvent.ACTION_UP -> if (abs(event.x - downX) < ViewConfiguration.get(context).scaledTouchSlop && names.isNotEmpty()) {
                 val tab = ((event.x - frameLeft) / placeW).toInt()
-                if (event.x >= frameLeft && tab in names.indices && tab != selected) {
+                if (event.x >= frameLeft && tab in names.indices && (tab != selected || !marked)) {
                     performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                     // The words go with the pages' glide (slide); the tab is the selected one when it ends.
                     pick?.invoke(tab)
@@ -678,11 +726,13 @@ class ShelfTabs(context: Context) : View(context) {
         val ow = (right - left - 2 * inset) / names.size
         val oh = h - 2 * inset
         // Past the last tab on the way round to the first: the box leaves at the right as it comes in at the left.
-        canvas.save()
-        canvas.clipRect(left + inset, top, right - inset, top + h)
-        Chosen.inset(canvas, left + inset + ow * position, top + inset, ow, oh, oh / 2, p, density)
-        if (position > names.size - 1) Chosen.inset(canvas, left + inset + ow * (position - names.size), top + inset, ow, oh, oh / 2, p, density)
-        canvas.restore()
+        if (marked) {
+            canvas.save()
+            canvas.clipRect(left + inset, top, right - inset, top + h)
+            Chosen.inset(canvas, left + inset + ow * position, top + inset, ow, oh, oh / 2, p, density)
+            if (position > names.size - 1) Chosen.inset(canvas, left + inset + ow * (position - names.size), top + inset, ow, oh, oh / 2, p, density)
+            canvas.restore()
+        }
         val cy = top + h / 2
         // The words no wider than a place and no taller than the frame, all at the size the widest needs.
         words.textSize = Tokens.sp(context, Tokens.KEY_TEXT)
@@ -698,7 +748,7 @@ class ShelfTabs(context: Context) : View(context) {
         for (i in names.indices) {
             // How near the pages stand to this tab's: 1 open, 0 a page or more away.
             val apart = abs(i - position).let { minOf(it, names.size - it) }
-            val near = 1f - apart.coerceIn(0f, 1f)
+            val near = if (marked) 1f - apart.coerceIn(0f, 1f) else 0f
             val l = left + inset + i * ow
             val r = l + ow
             words.typeface = context.libri.type.ui(if (near > 0.5f) Chosen.WEIGHT else 500)
@@ -715,7 +765,7 @@ class ShelfTabs(context: Context) : View(context) {
 
     companion object {
         /** The frame's height, the air over it, and the room under it for its shadow, in dp. */
-        const val FRAME = 44f
+        const val FRAME = Tokens.BOX_ROW
         private const val GAP_ABOVE = 8f
         /** The open tab's box inside the frame, in dp. */
         private const val CHOSEN_INSET = 4f

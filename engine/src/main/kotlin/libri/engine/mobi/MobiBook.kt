@@ -30,7 +30,9 @@ class MobiBook(private val source: ByteSource, private val names: Interner) : Te
     private val starts: IntArray
     private val fileposText: Array<String>
     private val fileposAt: IntArray
-    private var contentsList: List<ContentsEntry>? = null
+    /** The guide's table of contents (`<reference type="toc">`), its depths by how far the page indents each link; null for none. */
+    private val ownContents: List<ContentsEntry>? by lazy { fromGuide() }
+    private val contentsList: List<ContentsEntry> by lazy { ownContents ?: fromChapters() }
     private var tocFilepos: String? = null
 
     override val details: BookDetails
@@ -125,14 +127,10 @@ class MobiBook(private val source: ByteSource, private val names: Interner) : Te
         return try { record(r) } catch (e: BookError) { null }
     }
 
-    /** The guide's table of contents (`<reference type="toc">`), its depths by how far the page indents each link; else each chapter by its first heading. */
-    @Synchronized
-    override fun contents(): List<ContentsEntry> {
-        contentsList?.let { return it }
-        val made = fromGuide() ?: fromChapters()
-        contentsList = made
-        return made
-    }
+    /** The book's own contents, else each chapter by its first heading. Made once and kept. */
+    override fun contents(): List<ContentsEntry> = contentsList
+
+    override val contentsOwn: Boolean get() = ownContents != null
 
     // ---- what MobiMarkup reads ----
 

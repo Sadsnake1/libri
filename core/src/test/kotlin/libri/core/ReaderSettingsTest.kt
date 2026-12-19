@@ -13,6 +13,8 @@ import libri.core.reader.TapAction
 import libri.core.reader.TapZones
 import libri.core.reader.formatSetting
 import libri.core.reader.groupFontFiles
+import libri.core.reader.halfTheme
+import libri.core.reader.withHalfReset
 import libri.core.reader.isDark
 import libri.core.reader.parseColor
 import libri.core.reader.parseFontName
@@ -52,7 +54,7 @@ class ReaderSettingsTest {
     }
 
     @Test fun chapterOpeningsAreNoLongerAChoice() {
-        // Libri's openings for every book, with no switch (decided 11 December 2026): a choice saved before reads as nothing.
+        // Libri's openings for every book, with no switch: a choice saved before reads as nothing.
         for (saved in listOf("book", "libri")) assertEquals(DEFAULT_SETTINGS, parseSettings(mapOf("chapterOpenings" to saved)))
         assertEquals(DEFAULT_SETTINGS, parseSettings(mapOf("libriOpenings" to false)))
         assertFalse(DEFAULT_SETTINGS.toJson().containsKey("chapterOpenings"))
@@ -63,6 +65,17 @@ class ReaderSettingsTest {
         assertFalse(DEFAULT_SETTINGS.volumeUpForward)
         assertTrue(parseSettings(DEFAULT_SETTINGS.copy(volumeUpForward = true).toJson()).volumeUpForward)
         assertFalse(parseSettings(mapOf("volumeUpForward" to 1)).volumeUpForward)
+    }
+
+    @Test fun eInkIsNotOfferedAgainOnceAskedAndSettingsFromBeforeReadAsNotAsked() {
+        assertFalse(DEFAULT_SETTINGS.stillScreenAsked)
+        // Stored by a version before the offer: no such field, so not asked, and the rest read as stored.
+        val before = DEFAULT_SETTINGS.copy(theme = "cream", stillScreen = false).toJson() - "stillScreenAsked"
+        assertFalse(parseSettings(before).stillScreenAsked)
+        assertEquals("cream", parseSettings(before).theme)
+        assertFalse(parseSettings(mapOf("stillScreenAsked" to "yes")).stillScreenAsked)
+        // Asked, it stays asked.
+        assertTrue(parseSettings(DEFAULT_SETTINGS.copy(stillScreenAsked = true).toJson()).stillScreenAsked)
     }
 
     @Test fun scansAreAlwaysDrawnAsTheyAre() {
@@ -172,10 +185,24 @@ class ReaderSettingsTest {
         assertEquals("literata", parseSettings(mapOf("font" to "custom:")).font)
     }
 
+    @Test fun startsWithNoInkNoPaperAndNoEdgesByDayAndByNight() {
+        // A fresh install, and Ink & Paper's Reset, give plain pages, day and night.
+        for (night in listOf(false, true)) {
+            for (s in listOf(DEFAULT_SETTINGS, withHalfReset(DEFAULT_SETTINGS, night))) {
+                val t = halfTheme(s, night)
+                assertEquals("none", t.ink)
+                assertEquals("none", t.paper)
+                assertEquals(0, t.vignette)
+            }
+        }
+    }
+
     @Test fun setsTheShippedFontsInTheirOwnFacesOnlyTheOneInUse() {
-        for (font in listOf("baskerville", "merriweather", "libron", "readerly")) assertEquals(font, parseSettings(mapOf("font" to font)).font)
-        // Gelasio, TeX Gyre Pagella, Heros and Tinos were dropped: a stored one reads as the default.
-        for (font in listOf("gelasio", "pagella", "heros", "tinos")) assertEquals("literata", parseSettings(mapOf("font" to font)).font)
+        for (font in listOf("baskerville", "merriweather", "readerly")) assertEquals(font, parseSettings(mapOf("font" to font)).font)
+        // Gelasio, TeX Gyre Pagella, Heros, Tinos and Libron are not bundled: a stored one reads as the default.
+        for (font in listOf("gelasio", "pagella", "heros", "tinos", "libron")) assertEquals("literata", parseSettings(mapOf("font" to font)).font)
+        // Off the wheel too, the rest kept.
+        assertEquals(listOf("literata", "readerly"), parseSettings(mapOf("wheelFonts" to listOf("literata", "libron", "readerly"))).wheelFonts)
     }
 
     @Test fun readsTheFourFontsGoneOn20261125AsTheDefaultInBooksTheStatusBarAndTheReadingList() {
@@ -207,12 +234,11 @@ class ReaderSettingsTest {
         assertEquals(libri.core.reader.Script.GREEK, libri.core.reader.scriptOf("el"))
         assertNull(libri.core.reader.scriptOf("ro"))
         assertNull(libri.core.reader.scriptOf(""))
-        val cyr = libri.core.reader.Script.CYRILLIC
-        assertTrue(libri.core.reader.fontHas("literata", cyr))
-        assertTrue(libri.core.reader.fontHas("phone", cyr))
-        assertTrue("a fonts-folder one is not looked into", libri.core.reader.fontHas("custom:Lora", cyr))
-        assertFalse(libri.core.reader.fontHas("merriweather", cyr))
-        assertFalse(libri.core.reader.fontHas("sans", cyr))
+        assertTrue(libri.core.reader.fontHas("literata"))
+        assertTrue(libri.core.reader.fontHas("phone"))
+        assertTrue("a fonts-folder one is not looked into", libri.core.reader.fontHas("custom:Lora"))
+        assertFalse(libri.core.reader.fontHas("merriweather"))
+        assertFalse(libri.core.reader.fontHas("sans"))
     }
 
     // describe('status bar, old settings and links')
@@ -248,7 +274,6 @@ class ReaderSettingsTest {
 
     @Test fun givesBooksBlueLinks() {
         // The links' colors are ReaderCss's; the sliders' words:
-        assertEquals("60%", formatSetting(RangeKey.BLUE_LIGHT, 60.0))
         // The texture's size reads 0 to 100 %, ten at a time, the scale under it 50 to 200: from half the paper's own size
         // to twice it (at eight times most papers were far too coarse; the old 10 %, 1.25 times, now stands at 50 %).
         assertEquals(listOf("0%", "10%", "50%", "100%"), listOf("50", "65", "125", "200").map { formatSetting(RangeKey.PAPER_SCALE, it.toDouble()) })

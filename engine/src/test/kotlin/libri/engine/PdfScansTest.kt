@@ -1,6 +1,8 @@
 package libri.engine
 
 import libri.engine.io.ArraySource
+import libri.engine.io.ByteSource
+import libri.engine.pages.PdfOutline
 import libri.engine.pages.PdfScans
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -8,6 +10,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 
 /** The scanned-page shortcut: a page that qualifies, and one case for each reason a page must not. PDFs built here. */
 class PdfScansTest {
@@ -53,17 +56,17 @@ class PdfScansTest {
     @Test fun aFileThatStopsBeingReadableIsNoPictureNotAnError() {
         val file = pdf("q 600 0 0 800 0 0 cm /Im0 Do Q", "/ColorSpace /DeviceRGB", jpeg(30, 40, 3))
         // Readable for its last bytes (where the cross-reference table is), gone for the rest.
-        val gone = object : libri.engine.io.ByteSource {
+        val gone = object : ByteSource {
             override val size: Long get() = file.size.toLong()
             override fun read(position: Long, into: ByteArray, offset: Int, length: Int): Int {
-                if (position < file.size - 64) throw java.io.IOException("the card was taken out")
+                if (position < file.size - 64) throw IOException("the card was taken out")
                 val n = minOf(length, (file.size - position).toInt())
                 System.arraycopy(file, position.toInt(), into, offset, n)
                 return n
             }
         }
         assertEquals(null, PdfScans(gone).picture(0))
-        assertEquals(emptyList<Any>(), libri.engine.pages.PdfOutline.read(gone))
+        assertEquals(emptyList<Any>(), PdfOutline.read(gone))
     }
 
     @Test fun aQualifyingPageGivesItsJpegInPlace() {
@@ -79,7 +82,7 @@ class PdfScansTest {
     }
 
     /**
-     * The first page is never held back by Libri's own reading of the file (the review's P1): until [PdfScans.prepare] has
+     * The first page is never held back by Libri's own reading of the file: until [PdfScans.prepare] has
      * run, on a thread of its own, no page is a scan and the page goes to the renderer at once.
      */
     @Test fun noPageWaitsForTheFileToBeRead() {
@@ -90,7 +93,7 @@ class PdfScansTest {
     }
 
     /**
-     * A book whose sample of pages has no scan tests no page again (P3); an answer kept from an earlier open is taken as
+     * A book whose sample of pages has no scan tests no page again; an answer kept from an earlier open is taken as
      * it is: none reads nothing of the file, some skips the sample.
      */
     @Test fun aBookWithNoScanInItsSampleIsNotTestedAgain() {
@@ -102,7 +105,7 @@ class PdfScansTest {
 
         val bytes = pdf(good, rgb, jpeg(30, 40, 3))
         var reads = 0
-        val counted = object : libri.engine.io.ByteSource {
+        val counted = object : ByteSource {
             override val size: Long get() = bytes.size.toLong()
             override fun read(position: Long, into: ByteArray, offset: Int, length: Int): Int {
                 reads++
@@ -127,7 +130,7 @@ class PdfScansTest {
      */
     @Test fun runningOutOfMemoryIsNoPictureNotACrash() {
         val bytes = pdf("q 600 0 0 800 0 0 cm /Im0 Do Q", "/ColorSpace /DeviceRGB", jpeg(30, 40, 3))
-        val starved = object : libri.engine.io.ByteSource {
+        val starved = object : ByteSource {
             override val size: Long get() = bytes.size.toLong()
             override fun read(position: Long, into: ByteArray, offset: Int, length: Int): Int = throw OutOfMemoryError("no room")
         }
@@ -141,11 +144,11 @@ class PdfScansTest {
     @Test fun aSampleReadWithAnErrorIsNotKept() {
         val bytes = pdf("BT /F1 12 Tf 10 10 Td (hello) Tj ET", "/ColorSpace /DeviceRGB", jpeg(30, 40, 3))
         var fail = false
-        val flaky = object : libri.engine.io.ByteSource {
+        val flaky = object : ByteSource {
             override val size: Long get() = bytes.size.toLong()
             override fun read(position: Long, into: ByteArray, offset: Int, length: Int): Int {
                 // The cross-reference at the end reads; the page's objects do not, once the file is open.
-                if (fail && position < bytes.size - 400) throw java.io.IOException("the provider hiccuped")
+                if (fail && position < bytes.size - 400) throw IOException("the provider hiccuped")
                 val n = minOf(length, (bytes.size - position).toInt())
                 System.arraycopy(bytes, position.toInt(), into, offset, n)
                 return n

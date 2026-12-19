@@ -1,5 +1,6 @@
 package libri.app.audio
 
+import android.os.SystemClock
 import libri.app.kit.Strings
 import libri.app.shell.App
 import libri.app.shell.CrashLog
@@ -7,6 +8,7 @@ import libri.core.model.AudiobookRecord
 import libri.core.model.BookRecord
 import libri.core.sync.NextTry
 import libri.core.sync.Pairings
+import libri.core.sync.Search
 import libri.core.sync.SyncParallel
 import libri.core.util.Hash
 import java.io.File
@@ -18,6 +20,35 @@ import java.util.concurrent.Future
  * Reading and listening at one place, for the whole app: the pairs as kept (core's Pairings; its calls block, so on the
  * database thread), the cores the search's looks share, and the Sync log.
  */
+/**
+ * Where jumps of a pair landed beside the place asked (a stretch the voice could not be heard in: music, an effect),
+ * by pair (its book's and audiobook's ids and the voice), for as long as Libri runs: a jump from the same place goes
+ * straight there, with no search (the review of 19 December, item 21). At most [MOST] a pair, the oldest let go first.
+ */
+class BesideLandings {
+    /** A jump that landed beside: from `from` (a character of the book, or a second of the audiobook) to its place. */
+    class Landing(val toBook: Boolean, val from: Double, val index: Int, val ms: Long, val cfi: String?, val awayS: Double)
+
+    private val all = HashMap<String, ArrayDeque<Landing>>()
+
+    /** The landing kept for pair `key` from within `reach` of `from`, the same way, the latest; null when there is none. */
+    fun near(key: String, toBook: Boolean, from: Double, reach: Double): Landing? =
+        all[key]?.lastOrNull { it.toBook == toBook && Math.abs(it.from - from) <= reach }
+
+    /** A jump of pair `key` landed beside: kept for the next jump from the same place. */
+    fun keep(key: String, b: Landing) {
+        val mine = all.getOrPut(key) { ArrayDeque() }
+        mine.removeAll { it.toBook == b.toBook && it.from == b.from }
+        mine.addLast(b)
+        while (mine.size > MOST) mine.removeFirst()
+    }
+
+    companion object {
+        /** The landings kept for each pair. */
+        const val MOST = 64
+    }
+}
+
 class Pairs(private val app: App) {
     val store = Pairings(app.platform.storage)
 
@@ -40,6 +71,26 @@ class Pairs(private val app: App) {
         }
     }
 
+    /**
+     * The last jump's reading and decoding (core's Search.Work), for the next jump of the same pair: a jump back and forth
+     * within a few pages reads and decodes nothing again. One pair's at a time, for [JUMP_WORK_MS] after its jump; let
+     * go when the phone is short of memory. Sync thread.
+     */
+    private var jumpWork: Triple<String, Long, Search.Work>? = null
+    private var watching = false
+
+    /** The work kept for pair `key` (its book's and audiobook's ids), if its last jump was lately. */
+    fun jumpWork(key: String): Search.Work? = jumpWork?.takeIf { it.first == key && SystemClock.elapsedRealtime() - it.second < JUMP_WORK_MS }?.third
+
+    /** A jump of pair `key` done: what it read and decoded kept, the last pair's let go. */
+    fun keepJumpWork(key: String, work: Search.Work) {
+        if (!watching) { watching = true; app.whenShortOfMemory { app.threads.sync { jumpWork = null } } }
+        jumpWork = Triple(key, SystemClock.elapsedRealtime(), work)
+    }
+
+    /** Where jumps landed beside the place asked, for the next jump from the same place (BesideLandings). Sync thread. */
+    val beside = BesideLandings()
+
     /** The audiobooks paired with a book, by id: the shelf's link on their covers. Database thread. */
     fun pairedAudio(): Set<String> = store.list().mapTo(HashSet()) { it.audioId }
 
@@ -50,6 +101,9 @@ class Pairs(private val app: App) {
     fun relinked(from: String, to: String) = app.threads.store { store.relinked(from, to) }
 
     companion object {
+        /** How long a jump's work stays for the next jump of the same pair. */
+        private const val JUMP_WORK_MS = 10 * 60 * 1000L
+
         /** The book's file as matched: its id, size and time. */
         fun bookKey(b: BookRecord): String = b.fileKey
 
@@ -67,9 +121,11 @@ class SyncLog(private val file: File? = null, private val background: (Runnable)
     class Entry(
         val way: String,
         val found: Boolean,
-        /** The fit of the place believed (NaN when none); how wide it searched; voice minutes read. */
+        /** The fit of the place believed (NaN when none). */
         val fit: Double,
+        /** How wide it searched. */
         val wide: String,
+        /** Minutes of voice read. */
         val voiceMinutes: Double,
         val voiceS: Double,
         val decodingS: Double,

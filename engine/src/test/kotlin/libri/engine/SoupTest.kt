@@ -146,7 +146,7 @@ class SoupTest {
         val epub = Books.epub(chapters, css, extra)
         val spec = LayoutSpec(listOf(80f, 200f, 335f, 20f)[r.nextInt(4)], listOf(100f, 300f, 748f, 30f)[r.nextInt(4)], listOf(16f, 8f, 40f)[r.nextInt(3)], "serif",
             if (r.nextBoolean()) "p{text-align:justify !important;hyphens:auto}" else "", if (r.nextInt(6) == 0) "ar" else "en",
-            // A third of the books in Libri's way of setting them (Plan 2's Part 14).
+            // A third of the books in Libri's way of setting them.
             libriSetting = r.nextInt(3) == 0)
         val hyphens = if (r.nextBoolean()) EveryPoint else Hyphenator.None
         // Every chapter laid out whole.

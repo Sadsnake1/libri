@@ -133,32 +133,14 @@ private fun withSample(average: Double, samples: Int, value: Double): Double {
     return average * (1 - weight) + value * weight
 }
 
-/** The pace as kept between books and sessions; `newBook` when it is taken into another book. */
-data class SavedPace(val msPerPage: Double, val fractionPerPage: Double, val samples: Int, val newBook: Boolean = false) {
-    /** What is stored (newBook is not). */
-    fun toJson(): Map<String, Any?> = linkedMapOf("msPerPage" to msPerPage, "fractionPerPage" to fractionPerPage, "samples" to samples)
-}
-
-/** Running averages of time per page, kept across books, and the book's share per page, learned per book. */
-class ReadingPace(saved: SavedPace? = null) {
+/** Running averages of the time a page takes and of the book's share a page holds, learned as the reader turns. */
+class ReadingPace {
     private var msPerPage = 0.0
     private var fractionPerPage = 0.0
     private var samples = 0
-    private var bookSamples = 0
     private var lastTime = 0L
     private var lastFraction = 0.0
     private var turnedBefore = false
-
-    init {
-        if (saved != null && saved.msPerPage > 0 && saved.samples > 0) {
-            msPerPage = saved.msPerPage
-            samples = saved.samples
-            if (!saved.newBook) {
-                fractionPerPage = saved.fractionPerPage
-                bookSamples = saved.samples
-            }
-        }
-    }
 
     /** A new page is showing. Only forward turns at a reading pace count. */
     fun turned(now: Long, fraction: Double) {
@@ -171,9 +153,8 @@ class ReadingPace(saved: SavedPace? = null) {
         if (!had) return
         if (step <= 0 || step > MAX_PAGE_FRACTION || ms < MIN_PAGE_MS || ms > MAX_PAGE_MS) return
         msPerPage = withSample(msPerPage, samples, ms.toDouble())
+        fractionPerPage = withSample(fractionPerPage, samples, step)
         samples++
-        fractionPerPage = withSample(fractionPerPage, bookSamples, step)
-        bookSamples++
     }
 
     val known: Boolean get() = samples >= SAMPLES_NEEDED
@@ -183,7 +164,7 @@ class ReadingPace(saved: SavedPace? = null) {
 
     /** The rest of the book from `fraction` in ms, or null while unknown. */
     fun bookTime(fraction: Double): Long? {
-        if (!known || bookSamples < SAMPLES_NEEDED || fractionPerPage <= 0) return null
+        if (!known || fractionPerPage <= 0) return null
         return Math.round(((1 - fraction) / fractionPerPage) * msPerPage)
     }
 }

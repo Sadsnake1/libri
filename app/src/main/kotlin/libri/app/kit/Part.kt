@@ -1,6 +1,5 @@
 package libri.app.kit
 
-import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
@@ -53,6 +52,12 @@ class Room(val px: Int) {
 interface ClipFrame
 
 /**
+ * A holder that keeps room for its part's shadow past its own bounds and must not cut it (a card sheet's scroll): the
+ * shadow is let draw there, and freeShadows stops at it without clipping it.
+ */
+interface ShadowHolder
+
+/**
  * Lets a part's shadow draw past the holders it sits in: every holder up to the first frame that scrolls or pages stops
  * clipping; that frame keeps its clip, so rows never draw over a sheet's title or a screen's bars.
  */
@@ -60,6 +65,7 @@ fun freeShadows(view: View) {
     var p = view.parent
     var steps = 0
     while (p is ViewGroup && steps < 8) {
+        if (p is ShadowHolder) break
         if (isScrollFrame(p)) { clipToOwnBounds(p); break }
         if (p.id == android.R.id.content) break
         if (p.clipChildren) p.clipChildren = false
@@ -111,7 +117,7 @@ abstract class Part(context: Context, liftDp: Float, private val raisable: Boole
     /** The depth it rests at when not [sunk]: raised, or level for a row inside a panel (it shows only when pressed). */
     protected open val restUp: Float get() = 1f
 
-    /** In a bar or a box with Style.flatKeys: a flat cell washed while pressed or on, no shape of its own. Set by its holder. */
+    /** In a bar or a box with Style.flatKeys: a flat cell washed while on, no shape of its own. Set by its holder. */
     var inBox: Boolean = false
         set(value) { if (field != value) { field = value; invalidate() } }
 
@@ -294,8 +300,8 @@ abstract class Part(context: Context, liftDp: Float, private val raisable: Boole
         if (scale != 1f) canvas.scale(scale, scale, shape.centerX(), shape.centerY())
         if (paintsShape) {
             if (inBox && Style.of(p.dark).flatKeys) {
-                val on = if (sunk && washWhenSunk) 1f else 0f
-                Surface.shared.wash(canvas, shape.left, shape.top, shape.right, shape.bottom, corner, p.ink, maxOf(push.coerceIn(0f, 1f), on), p)
+                // Washed while on only: a press colors nothing, it shrinks and nudges as everywhere.
+                if (sunk && washWhenSunk) Surface.shared.wash(canvas, shape.left, shape.top, shape.right, shape.bottom, corner, p.ink, 1f, p)
             } else drawShape(canvas, p)
         }
         val shift = density * push.coerceAtLeast(0f)
@@ -344,6 +350,7 @@ abstract class Part(context: Context, liftDp: Float, private val raisable: Boole
         const val ROLE_CHECKBOX = "android.widget.CheckBox"
         const val ROLE_SWITCH = "android.widget.Switch"
         const val ROLE_RADIO = "android.widget.RadioButton"
+        const val ROLE_TEXT = "android.widget.TextView"
         private val EASE = DecelerateInterpolator(1.5f)
         private val SPRING = OvershootInterpolator(Tokens.SPRING)
     }

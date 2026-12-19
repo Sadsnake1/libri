@@ -3,6 +3,7 @@ package libri.app.page
 import android.graphics.Bitmap
 import android.graphics.RenderNode
 import libri.app.ink.neverDarkened
+import libri.core.reader.HighlightLine
 
 /** One of a PageView's kept pages (-1, 0, +1): its layer, inked picture and clean-to-ink fade. Main thread, except [wanted]. */
 internal class KeptPage(name: String) {
@@ -11,6 +12,8 @@ internal class KeptPage(name: String) {
     /** The page's marks in view px: four numbers and an ARGB color each. */
     var rects = FloatArray(0)
     var colors = IntArray(0)
+    /** E-ink by day: each rectangle's line (MarkerLines), its band flat; null, a highlighter's stroke. */
+    var lines: Array<HighlightLine>? = null
     /** Bumped whenever the page's content changes, so its inked picture is made again. */
     var content = 0
     var inked: Bitmap? = null

@@ -5,6 +5,10 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import libri.core.reader.HighlightLine
+
+/** One highlight on a page of pictures: its boxes as page fractions, its ARGB color, and its line (E-ink by day) or null. */
+class PageLight(@JvmField val boxes: FloatArray, @JvmField val color: Int, @JvmField val line: HighlightLine?)
 
 /**
  * What is drawn over a page picture: a search's find, and a PDF's highlights and selection. `dst` is the rectangle of the
@@ -48,22 +52,30 @@ internal class PictureMarks(private val pages: PicturePages, private val dst: Re
 
     // ---- highlights (a PDF's) ----
 
-    /** Per page: each highlight's boxes as page fractions and its color, drawn as MarkerStroke (multiplied by day). */
-    private var lights: Map<Int, List<Pair<FloatArray, Int>>> = emptyMap()
+    /**
+     * Per page: each highlight's boxes as page fractions and its color, drawn as MarkerStroke (multiplied by day); with a
+     * line (E-ink by day), a flat band and that line in [lineInk] (MarkerLines).
+     */
+    private var lights: Map<Int, List<PageLight>> = emptyMap()
+    private var lineInk = 0
     private val lightPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val lightBand = Path()
     private val lightPools = Path()
     private val lightRects = FloatArray(64)
+    private val lightLines by lazy { MarkerLines(density) }
 
-    fun highlights(byPage: Map<Int, List<Pair<FloatArray, Int>>>) {
+    fun highlights(byPage: Map<Int, List<PageLight>>, ink: Int) {
         lights = byPage
+        lineInk = ink
         pages.listener?.onReady(0)
     }
 
     fun drawHighlights(canvas: Canvas, page: Int) {
         val list = lights[page] ?: return
         lightPaint.blendMode = if (pages.night) null else BlendMode.MULTIPLY
-        for ((boxes, color) in list) {
+        for (light in list) {
+            val boxes = light.boxes
+            val color = light.color
             val n = boxes.size / 4
             val rects = if (n * 4 <= lightRects.size) lightRects else FloatArray(n * 4)
             for (k in 0 until n) {
@@ -73,6 +85,12 @@ internal class PictureMarks(private val pages: PicturePages, private val dst: Re
                 rects[k * 4 + 3] = dst.top + boxes[k * 4 + 3] * dst.height()
             }
             val lines = MarkerStroke.lines(rects, 0, n, density)
+            val kind = light.line
+            if (kind != null) {
+                lightPaint.color = color
+                for (k in 0 until lines.size / 4) lightLines.line(canvas, lines[k * 4], lines[k * 4 + 1], lines[k * 4 + 2], lines[k * 4 + 3], lightPaint, kind, lineInk)
+                continue
+            }
             for (k in 0 until lines.size / 4) {
                 lightBand.reset()
                 lightPools.reset()
@@ -90,7 +108,8 @@ internal class PictureMarks(private val pages: PicturePages, private val dst: Re
         val (page, fx, fy) = pages.pointOnPage(x, y) ?: return null
         val list = lights[page] ?: return null
         val reach = 0.006f
-        list.forEachIndexed { i, (boxes, _) ->
+        list.forEachIndexed { i, light ->
+            val boxes = light.boxes
             for (k in 0 until boxes.size / 4) {
                 if (fx >= boxes[k * 4] - reach && fx <= boxes[k * 4 + 2] + reach && fy >= boxes[k * 4 + 1] - reach && fy <= boxes[k * 4 + 3] + reach) return i to page
             }

@@ -92,7 +92,7 @@ class OrderAndIndexTest {
     // (before / total) * total can come out just under before in doubles; the fraction of a chapter's first page must
     // still open that chapter, not the one before it (1 and 48 bytes: 1/49 * 49 < 1).
     @Test fun theFractionOfAChaptersStartIsInThatChapter() {
-        val progress = libri.engine.place.Progress(doubleArrayOf(1.0, 48.0))
+        val progress = Progress(doubleArrayOf(1.0, 48.0))
         assertEquals(1, progress.chapterAt(progress.fraction(1, 0.0)))
         assertEquals(0.0, progress.within(progress.fraction(1, 0.0), 1), 0.0)
     }

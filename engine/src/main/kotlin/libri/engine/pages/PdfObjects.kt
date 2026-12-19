@@ -7,12 +7,26 @@ import java.util.zip.DataFormatException
 import java.util.zip.Inflater
 
 /*
- * The smallest reader of a PDF's objects that PdfScans, PdfOutline and PdfLinks need: the cross-reference (table,
- * streams and the two mixed), object streams, the object syntax, streams with Flate and the PNG predictors, and the page
- * tree with what pages inherit. Written from ISO 32000-1, 7.3 to 7.8. Anything it cannot follow throws PdfBroken.
+ * The smallest reader of a PDF's objects that PdfScans, PdfOutline, PdfLinks and PdfText need: the cross-reference
+ * (table, streams and the two mixed), object streams, the object syntax, streams with ASCIIHex, ASCII85, Flate and the PNG
+ * predictors, and the page tree with what pages inherit. Written from ISO 32000-1, 7.3 to 7.8. Anything it cannot follow
+ * throws PdfBroken.
  */
 
 internal class PdfBroken(why: String) : Exception(why, null, false, false)
+
+/** Two transforms (a b c d e f) one after the other: `m`, then `n` (the specification's order, row vectors). */
+internal fun multiply(m: DoubleArray, n: DoubleArray): DoubleArray = DoubleArray(6).also { multiplyInto(m, n, it) }
+
+/** [multiply] into `into`, which is neither `m` nor `n`. */
+internal fun multiplyInto(m: DoubleArray, n: DoubleArray, into: DoubleArray) {
+    into[0] = m[0] * n[0] + m[1] * n[2]
+    into[1] = m[0] * n[1] + m[1] * n[3]
+    into[2] = m[2] * n[0] + m[3] * n[2]
+    into[3] = m[2] * n[1] + m[3] * n[3]
+    into[4] = m[4] * n[0] + m[5] * n[2] + n[4]
+    into[5] = m[4] * n[1] + m[5] * n[3] + n[5]
+}
 
 internal class PdfName(@JvmField val name: String) {
     override fun equals(other: Any?): Boolean = other is PdfName && other.name == name
@@ -350,7 +364,10 @@ internal class PdfFile(source: ByteSource) {
         return bytes.range(s.start, s.length.toInt())
     }
 
-    /** A stream decoded: no filter, ASCIIHex, ASCII85, and/or Flate (with or without a PNG predictor). */
+    /**
+     * A stream decoded through its filters in turn: ASCIIHex, ASCII85 and Flate (with or without a PNG predictor). Any
+     * other filter is not followed.
+     */
     fun decoded(s: PdfStream, most: Int): ByteArray {
         val filters = filterNames(s.dict["Filter"])
         var data = raw(s, most)
@@ -389,7 +406,25 @@ internal class PdfFile(source: ByteSource) {
     // ---- the page tree ----
 
     /** Page `index` (from 0) and what it inherits: its own dictionary and the inherited Resources, MediaBox, CropBox, Rotate. */
-    class Page(val dict: PdfDict, val resources: PdfDict?, val mediaBox: List<Any?>?, val cropBox: List<Any?>?, val rotate: Int)
+    class Page(val dict: PdfDict, val resources: PdfDict?, val mediaBox: List<Any?>?, val cropBox: List<Any?>?, val rotate: Int) {
+        /** How far the page is shown turned clockwise: 0, 90, 180 or 270 degrees (a turn between them taken down). */
+        val turn: Int get() = ((rotate % 360) + 360) % 360 / 90 * 90
+    }
+
+    /** The page's box as the PDF code shows it: the crop box within the media box (left, bottom, right, top). */
+    fun shownBox(page: Page): DoubleArray? {
+        val media = rect(page.mediaBox) ?: return null
+        val crop = rect(page.cropBox) ?: return media
+        val out = doubleArrayOf(maxOf(media[0], crop[0]), maxOf(media[1], crop[1]), minOf(media[2], crop[2]), minOf(media[3], crop[3]))
+        return if (out[2] > out[0] && out[3] > out[1]) out else null
+    }
+
+    /** A rectangle's four numbers in order (left, bottom, right, top); null unless there are four. */
+    private fun rect(a: List<Any?>?): DoubleArray? {
+        if (a == null || a.size != 4) return null
+        val v = DoubleArray(4) { number(a[it]) ?: return null }
+        return doubleArrayOf(minOf(v[0], v[2]), minOf(v[1], v[3]), maxOf(v[0], v[2]), maxOf(v[1], v[3]))
+    }
 
     fun page(index: Int): Page {
         val root = dict(trailer["Root"]) ?: throw PdfBroken("no catalog")
@@ -619,7 +654,7 @@ internal class PdfFile(source: ByteSource) {
         const val MOST_OBJECTS = 4096
         const val MOST_STREAMS = 4
 
-        fun inflate(data: ByteArray, most: Int): ByteArray {
+        private fun inflate(data: ByteArray, most: Int): ByteArray {
             val inflater = Inflater()
             try {
                 inflater.setInput(data)
@@ -643,7 +678,7 @@ internal class PdfFile(source: ByteSource) {
         }
 
         /** The PNG predictors (10 to 15): each row starts with its own filter byte. */
-        fun unpredict(data: ByteArray, colors: Int, bits: Int, columns: Int): ByteArray {
+        private fun unpredict(data: ByteArray, colors: Int, bits: Int, columns: Int): ByteArray {
             val bpp = maxOf(1, (colors * bits + 7) / 8)
             // A row is no wider than the data it comes in; counted in Long, so a huge product cannot wrap round.
             val wide = (colors.toLong() * bits * columns + 7) / 8
@@ -683,7 +718,8 @@ internal class PdfFile(source: ByteSource) {
             return out
         }
 
-        fun asciiHex(data: ByteArray, most: Int): ByteArray {
+        /** ASCIIHexDecode: two hex digits a byte, anything else passed over, to '>' or the end; a last digit alone gets a 0. */
+        private fun asciiHex(data: ByteArray, most: Int): ByteArray {
             val out = ByteArrayOutputStream(minOf(most, data.size / 2 + 1))
             var high = -1
             for (b in data) {
@@ -704,7 +740,8 @@ internal class PdfFile(source: ByteSource) {
             return out.toByteArray()
         }
 
-        fun ascii85(data: ByteArray, most: Int): ByteArray {
+        /** ASCII85Decode: five chars from '!' to 'u' for four bytes, 'z' for four zeros, to '~' or the end; spaces passed over. */
+        private fun ascii85(data: ByteArray, most: Int): ByteArray {
             val out = ByteArrayOutputStream(minOf(most, data.size))
             val tuple = IntArray(5)
             var count = 0

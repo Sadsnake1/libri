@@ -3,7 +3,6 @@ package libri.app.screens.player
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.text.TextPaint
 import android.text.TextUtils
 import android.view.View
 import libri.app.kit.Tokens
@@ -11,7 +10,7 @@ import libri.app.kit.libri
 import libri.app.kit.textPaint
 
 /**
- * The middle of the player's chapter line: the chapter's name over how far through and the time left ("12.5% · 13h 29
+ * The middle of the player's chapter line: the chapter's name over how far through and the time left ("12% · 13h 29
  * left", the share bold), each shrunk to fit across (a long name a little, then cut with dots), and both to fit the
  * height. Drawn, not laid out, so the time changing asks for no layout.
  */
@@ -47,7 +46,7 @@ internal class ChapterCell(context: Context) : View(context) {
         invalidate()
     }
 
-    /** The line under the chapter, and the part of it set bold ("12.5%"). */
+    /** The line under the chapter, and the part of it set bold ("12%"). */
     fun through(line: String, strong: String) {
         val at = if (strong.isEmpty()) -1 else line.indexOf(strong)
         val bold = if (at < 0) "" else strong
@@ -68,7 +67,7 @@ internal class ChapterCell(context: Context) : View(context) {
         val chapterW = big.measureText(chapter)
         if (chapterW > room) {
             big.textSize = bigSize * maxOf(LEAST, room / chapterW)
-            shown = TextUtils.ellipsize(chapter, TextPaint(big), room, TextUtils.TruncateAt.END).toString()
+            shown = TextUtils.ellipsize(chapter, big, room, TextUtils.TruncateAt.END).toString()
         }
         bold.textSize = smallSize
         words.textSize = smallSize

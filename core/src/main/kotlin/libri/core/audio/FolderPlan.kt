@@ -59,12 +59,13 @@ private fun commonPrefixLength(names: List<String>): Int {
     return length
 }
 
-private val EXTENSION = Regex("\\.[^.]+\\z")
+/** A file name's last extension, its dot included. */
+internal val LAST_EXTENSION = Regex("\\.[^.]+\\z")
 
 /** Whether files read as numbered chapters of one book ("01 - Intro.mp3", "Chapter 3.mp3", "MyBook - 02.mp3"). */
 private fun looksLikeTracks(files: List<FileRef>): Boolean {
     if (files.size < 2) return false
-    val names = files.map { it.name.replaceFirst(EXTENSION, "") }
+    val names = files.map { it.name.replaceFirst(LAST_EXTENSION, "") }
     val numbered = names.count { TRACK_NAME.containsMatchIn(it) }
     return numbered * 2 >= names.size || commonPrefixLength(names) >= 6
 }

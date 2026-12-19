@@ -7,6 +7,8 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import kotlin.math.max
+import libri.app.kit.FlowRow
+import libri.app.kit.TickChip
 import libri.app.kit.EmptyPlace
 import libri.app.kit.Icon
 import libri.app.kit.Label
@@ -22,6 +24,7 @@ import libri.app.shell.CrashLog
 import libri.app.shell.Sheet
 import libri.app.shell.Token
 import libri.app.shell.said
+import libri.core.audio.audioCoverName
 import libri.core.audio.isAudioName
 import libri.core.library.AUDIO_FILTER_LABELS
 import libri.core.library.Grants
@@ -30,6 +33,7 @@ import libri.core.library.ShelfFilter
 import libri.core.library.ShelfSort
 import libri.core.library.ShelfView
 import libri.core.library.SortChoice
+import libri.core.library.audioType
 import libri.core.library.shelfDiffers
 import libri.core.library.shelfSortLabel
 import libri.core.library.shelfState
@@ -47,8 +51,7 @@ class AudioShelfPage(context: Context, private val screen: LibraryScreen) : Fram
 
     private val app = context.libri
     private val grid = ShelfGrid(context)
-    // Kept as covers/audio%3A<id>.jpg (core's coverFile of "audio:<id>").
-    private val covers = CoverCache({ id, width, done -> app.pictures.cover("audio%3A$id", width, done) }) { id -> app.pictures.coverTint("audio%3A$id") }
+    private val covers = CoverCache({ id, width, done -> app.pictures.cover(audioCoverName(id), width, done) }) { id -> app.pictures.coverTint(audioCoverName(id)) }
     private val painter = MadeCoverPainter(context)
     private val sortRow = SortRow(context, Strings.Listen::audiobooks)
     private val welcome: View
@@ -62,7 +65,6 @@ class AudioShelfPage(context: Context, private val screen: LibraryScreen) : Fram
     /** The audiobooks paired with a book, read with the shelf. */
     private var paired: Set<String> = emptySet()
     private var shown: List<AudiobookRecord> = emptyList()
-    private var words = ""
     private var loaded = false
 
     var sort = ShelfSort.RECENT
@@ -108,6 +110,7 @@ class AudioShelfPage(context: Context, private val screen: LibraryScreen) : Fram
             if (!loaded) {
                 val s = app.settings
                 sort = s.audioSort
+                hiddenTypes = s.audioHiddenTypes.toSet()
                 reversed = s.audioSortReverse
                 view = s.audioView
                 grid.requestLayout()
@@ -151,11 +154,8 @@ class AudioShelfPage(context: Context, private val screen: LibraryScreen) : Fram
     }
 
     private fun arrange() {
-        val q = words.trim().lowercase()
         val filtered = all.filter { b ->
-            b.id !in leaving &&
-                (filter == ShelfFilter.ALL || shelfState(sortable(b)) == filter) &&
-                (q.isEmpty() || "${b.title} ${b.author}".lowercase().contains(q))
+            b.id !in leaving && (filter == ShelfFilter.ALL || shelfState(sortable(b)) == filter) && (hiddenTypes.isEmpty() || typeOf(b) !in hiddenTypes)
         }
         shown = sortShelf(filtered, sort, ::sortable).let { if (reversed) it.reversed() else it }
         // What is picked and no longer shown is let go, as on the book shelf.
@@ -164,12 +164,13 @@ class AudioShelfPage(context: Context, private val screen: LibraryScreen) : Fram
         sortRow.set(if (differs.sort || differs.filter) sortWords(sort, reversed, true) else null, shown.size)
         welcome.visibility = if (loaded && all.isEmpty()) VISIBLE else GONE
         none.visibility = if (all.isNotEmpty() && shown.isEmpty()) VISIBLE else GONE
-        none.text = if (q.isNotEmpty()) Strings.Listen.NO_MATCH else Strings.Listen.NONE
+        none.text = Strings.Listen.NONE
         grid.gapY = if (view == ShelfView.LIST) 0 else Tokens.dp(context, BookCell.ROW_GAP)
         grid.show(shown.size, ::makeCell) { v, i ->
             (v as AudioCell).also { it.list = view == ShelfView.LIST; it.picking = selecting; it.picked = shown[i].id in picked }
                 .bind(shown[i], sort, shown[i].id in paired)
         }
+        screen.shelvesChanged()
     }
 
     /** The audiobooks picked, by id, in the order picked, as on the book shelf. */
@@ -221,20 +222,28 @@ class AudioShelfPage(context: Context, private val screen: LibraryScreen) : Fram
 
     fun pickedBooks(): List<AudiobookRecord> = all.filter { it.id in picked }
 
-    fun search(words: String) {
-        this.words = words
-        if (loaded) arrange()
+    /** The audiobooks whose title or author hold these words, in the shelf's order (the search's page). Main thread. */
+    fun matching(words: String): List<AudiobookRecord> {
+        val q = words.trim().lowercase()
+        val hits = all.filter { b -> b.id !in leaving && "${b.title} ${b.author}".lowercase().contains(q) }
+        return sortShelf(hits, sort, ::sortable).let { if (reversed) it.reversed() else it }
     }
 
-    fun choose(sort: String = this.sort, reversed: Boolean = this.reversed, view: String = this.view, filter: String = this.filter) {
+    /** A cell drawn with this shelf's covers, for the search's page. */
+    fun bareCell(): AudioCell = AudioCell(context, covers, painter)
+
+    fun isPaired(id: String): Boolean = id in paired
+
+    fun choose(sort: String = this.sort, reversed: Boolean = this.reversed, view: String = this.view, filter: String = this.filter, hidden: Set<String> = this.hiddenTypes) {
         val newView = view != this.view
         this.sort = sort
         this.reversed = reversed
         this.view = view
         this.filter = filter
+        this.hiddenTypes = hidden
         val s = app.settings
-        if (s.audioSort != sort || s.audioSortReverse != reversed || s.audioView != view) {
-            app.saveSettings(s.copy(audioSort = sort, audioSortReverse = reversed, audioView = view))
+        if (s.audioSort != sort || s.audioSortReverse != reversed || s.audioView != view || s.audioHiddenTypes.toSet() != hidden) {
+            app.saveSettings(s.copy(audioSort = sort, audioSortReverse = reversed, audioView = view, audioHiddenTypes = hidden.toList()))
         }
         if (newView) {
             grid.requestLayout()
@@ -242,6 +251,15 @@ class AudioShelfPage(context: Context, private val screen: LibraryScreen) : Fram
         }
         arrange()
     }
+
+    /** The file types left out of the shelf (audioType), as the Read shelf's. */
+    var hiddenTypes: Set<String> = emptySet()
+
+    /** An audiobook's type: its file's, or its first track's for a folder. */
+    fun typeOf(b: AudiobookRecord): String =
+        audioType(if (b.source.kind == "file") b.source.file?.name ?: b.tracks.firstOrNull()?.name ?: "" else b.tracks.firstOrNull()?.name ?: "")
+
+    fun typeCounts(): Map<String, Int> = all.groupingBy(::typeOf).eachCount()
 
     fun counts(): Map<String, Int> = ShelfFilter.VALUES.associateWith { f -> if (f == ShelfFilter.ALL) all.size else all.count { shelfState(sortable(it)) == f } }
 
@@ -324,7 +342,7 @@ class AudioSortSheet(private val shelf: AudioShelfPage) : Sheet() {
         panel.viewSwitch(context, shelf.view) { shelf.choose(view = it) }
         val reset = WideKey(context, Strings.Sort.RESET, icon = Icon.Undo, chevron = false)
         fun showReset() {
-            val d = shelfDiffers(shelf.sort, shelf.reversed, shelf.filter)
+            val d = shelfDiffers(shelf.sort, shelf.reversed, shelf.filter, shelf.hiddenTypes)
             reset.visibility = if (d.sort || d.filter) View.VISIBLE else View.GONE
         }
         val sorts = panel.sortBoxes(context, 3, SHELF_SORT_MENU, { shelfSortLabel(it, true) }, { SortChoice(shelf.sort, shelf.reversed) },
@@ -332,11 +350,36 @@ class AudioSortSheet(private val shelf: AudioShelfPage) : Sheet() {
         val counts = shelf.counts()
         val filters = panel.showTrack(context, ShelfFilter.VALUES.map { AUDIO_FILTER_LABELS.getValue(it) }, ShelfFilter.VALUES.map { counts[it] ?: 0 },
             ShelfFilter.VALUES.indexOf(shelf.filter)) { shelf.choose(filter = ShelfFilter.VALUES[it]); showReset() }
+        // The file types shown, as on the Read shelf: a tap leaves one out or brings it back, never the last one
+        // shown; the types on the shelf and any left out, the most first; one type alone needs none.
+        var showTicks: () -> Unit = {}
+        val typeCounts = shelf.typeCounts()
+        val kinds = (typeCounts.keys + shelf.hiddenTypes).distinct().sortedWith(compareByDescending<String> { typeCounts[it] ?: 0 }.thenBy { it })
+        if (kinds.size > 1) {
+            panel.heading(Strings.Sort.TYPES)
+            val types = FlowRow(context)
+            val chips = kinds.map { kind -> TickChip(context, "${kind.uppercase()} ${typeCounts[kind] ?: 0}") }
+            showTicks = { chips.forEachIndexed { i, c -> c.on = kinds[i] !in shelf.hiddenTypes } }
+            showTicks()
+            chips.forEachIndexed { i, chip ->
+                chip.onTap {
+                    val hidden = shelf.hiddenTypes.toMutableSet()
+                    if (kinds[i] in hidden) hidden.remove(kinds[i]) else hidden.add(kinds[i])
+                    if (kinds.all { it in hidden }) return@onTap
+                    shelf.choose(hidden = hidden.toSet())
+                    showTicks()
+                    showReset()
+                }
+                types.addView(chip)
+            }
+            panel.body.addView(types)
+        }
         reset.onTap {
-            shelf.choose(sort = ShelfSort.RECENT, reversed = false, filter = ShelfFilter.ALL)
+            shelf.choose(sort = ShelfSort.RECENT, reversed = false, filter = ShelfFilter.ALL, hidden = emptySet())
             sorts.selected = SHELF_SORT_MENU.indexOf(ShelfSort.RECENT)
             sorts.arrowUp = false
             filters.selected = ShelfFilter.VALUES.indexOf(ShelfFilter.ALL)
+            showTicks()
             showReset()
         }
         showReset()
@@ -349,17 +392,11 @@ class AudioSortSheet(private val shelf: AudioShelfPage) : Sheet() {
 /** Plus while Listen shows: audiobooks one by one, a folder of them, or Rescan folders. */
 class AudioAddSheet(private val screen: LibraryScreen) : Sheet() {
     override fun create(context: Context): View = SheetPanel(context, null, host.bottomInset()).apply {
-        action(Strings.Listen.ADD, Icon.FileAdd) {
-            host.sheets.close()
-            screen.audio.addFiles()
+        fun key(words: String, icon: Icon, act: () -> Unit) = WideKey(context, words, icon = icon, chevron = false).apply {
+            onTap { host.sheets.close(); act() }
         }
-        action(Strings.Listen.ADD_FOLDER, Icon.FolderAdd) {
-            host.sheets.close()
-            screen.audio.addFolder()
-        }
-        action(Strings.Listen.RESCAN, Icon.Refresh) {
-            host.sheets.close()
-            screen.rescanAll()
-        }
+        keys(key(Strings.Listen.ADD, Icon.FileAdd) { screen.audio.addFiles() },
+            key(Strings.Listen.ADD_FOLDER, Icon.FolderAdd) { screen.audio.addFolder() })
+        keys(key(Strings.Listen.RESCAN, Icon.Refresh) { screen.rescanAll() })
     }
 }

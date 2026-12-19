@@ -239,8 +239,9 @@ class TranslatePanel(private val app: App, private val translation: () -> Transl
         val parts = ArrayList<CardPart>()
         parts += line(c, why).part()
         if (reason.isNotBlank()) parts += Label(c, Tokens.SMALL, muted = true).apply { this.text = reason.trim().take(160) }.spaced(c, 4f)
-        val t = translation()
-        if (t.hasTranslatorApp()) parts += TextAction(c, Strings.Translate.OPEN_TRANSLATOR, atStart = true).apply { onTap { t.openTranslatorApp(text) } }.left()
+        // None when ML Kit does not start (the reason said above): the line is said without the key.
+        val t = try { translation() } catch (e: Exception) { null }
+        if (t != null && t.hasTranslatorApp()) parts += TextAction(c, Strings.Translate.OPEN_TRANSLATOR, atStart = true).apply { onTap { t.openTranslatorApp(text) } }.left()
         where.set(*parts.toTypedArray())
     }
 

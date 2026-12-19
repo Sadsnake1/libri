@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import kotlin.math.max
 import kotlin.math.round
@@ -100,8 +99,10 @@ class PressRow(context: Context) : LinearLayout(context) {
 }
 
 /** A scrolling box no taller than `most()` pixels (a long meaning, a long note, a list of languages). */
-class ScrollBox(context: Context, private val most: () -> Int) : ScrollView(context) {
+class ScrollBox(context: Context, private val most: () -> Int) : PageScrollView(context) {
     init {
+        // With E-ink on a box turns by the page, its place in its corner: no keys in a box so small.
+        cornerMark = true
         showScrollBar(this)
         overScrollMode = OVER_SCROLL_NEVER
     }

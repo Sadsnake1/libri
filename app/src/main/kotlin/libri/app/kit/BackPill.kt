@@ -29,7 +29,6 @@ class BackPill(context: Context, private val closeWords: String, private val bac
     private val room = ceil(Surface.margin(Tokens.LIFT_KEY_WIDE * density)).toInt()
     private val words = textPaint(context, Tokens.KEY_TEXT, 600)
     private val metrics = Paint.FontMetrics()
-    private val shade = Paint(Paint.ANTI_ALIAS_FLAG)
     private var undo: Drawable? = null
     private var cross: Drawable? = null
     /** The half under the finger: 0 none, 1 back, 2 close. */
@@ -63,29 +62,26 @@ class BackPill(context: Context, private val closeWords: String, private val bac
         val h = height - 2f * room
         Surface.shared.draw(canvas, l, t, w, h, h / 2, Tokens.LIFT_KEY_WIDE * density, 1f, p, density)
         val split = l + w - closeW()
-        if (pressed != 0) {
-            shade.color = pressFill(p)
-            canvas.save()
-            if (pressed == 1) canvas.clipRect(l, t, split, t + h) else canvas.clipRect(split, t, l + w, t + h)
-            canvas.drawRoundRect(l, t, l + w, t + h, h / 2, h / 2, shade)
-            canvas.restore()
-        }
         Surface.shared.separator(canvas, split, t, t + h, p, density)
+        // A press colors nothing: what is under the finger nudges, as a key's content does.
+        val nudge = density
         val s = dp(ICON).toInt()
         val u = undo ?: Icon.Undo.drawable(context, p.ink, ICON).also { undo = it }
         u.setTint(p.ink)
-        val ix = (l + dp(PAD)).toInt()
-        val iy = (t + (h - s) / 2).toInt()
+        val undoNudge = if (pressed == 1) nudge else 0f
+        val ix = (l + dp(PAD) + undoNudge).toInt()
+        val iy = (t + (h - s) / 2 + undoNudge).toInt()
         u.setBounds(ix, iy, ix + s, iy + s)
         u.draw(canvas)
         words.color = p.ink
         words.getFontMetrics(metrics)
-        canvas.drawText(shown, l + dp(PAD) + s + dp(GAP), t + h / 2 - (metrics.ascent + metrics.descent) / 2, words)
+        canvas.drawText(shown, l + dp(PAD) + s + dp(GAP) + undoNudge, t + h / 2 - (metrics.ascent + metrics.descent) / 2 + undoNudge, words)
         val c = cross ?: Icon.Close.drawable(context, p.muted, CLOSE_ICON).also { cross = it }
         c.setTint(p.muted)
         val cs = dp(CLOSE_ICON).toInt()
-        val cx = (split + (closeW() - cs) / 2).toInt()
-        val cy = (t + (h - cs) / 2).toInt()
+        val closeNudge = if (pressed == 2) nudge else 0f
+        val cx = (split + (closeW() - cs) / 2 + closeNudge).toInt()
+        val cy = (t + (h - cs) / 2 + closeNudge).toInt()
         c.setBounds(cx, cy, cx + cs, cy + cs)
         c.draw(canvas)
     }

@@ -40,15 +40,19 @@ class InkLayer(private val work: Work) {
         // The sheet compares by its key, as every paper bake makes a new one.
         val lab = params?.lab != null
         val same = params == this.params && sheet?.key == this.sheet?.key
-        val wasLab = this.params?.lab != null
-        val hadInk = this.params != null
         this.params = params
         this.sheet = sheet
         if (same) return
         version++
-        // Armed once per process and when the shader changes: the check reads a whole page back from the GPU.
-        if (params != null && (!armedOnce || (hadInk && lab != wasLab))) { checks = CHECKED_PAGES; armedOnce = true }
+        if (params == null) return
+        // Armed once per process and when the shader changes, Clean between or not: the check reads a whole page back from the GPU.
+        val was = inkedLab
+        inkedLab = lab
+        if (!armedOnce || (was != null && lab != was)) { checks = CHECKED_PAGES; armedOnce = true }
     }
+
+    /** Whether the last ink this layer had used the Lab shader; kept through Clean. Null before its first ink. */
+    private var inkedLab: Boolean? = null
 
     /** How many more pages are checked for coming back blank (Baker.blank) before they are shown. */
     private var checks = 0
@@ -129,6 +133,35 @@ class InkLayer(private val work: Work) {
             val rp = l.reach * (0.35 + 1.3 * thirst) * u
             return maxOf(rp * 2.4, 2.0 * sigma + 1, 1.2 * u.toDouble(), 2.0).toFloat() + 1.5f
         }
+
+        /**
+         * Readies the ink before a book is opened (the shelf's read-ahead): a blank page of `width` by `height` baked
+         * through it once, on the ink thread, so the shader is made and the renderers stand at the page's size when the
+         * first page comes. On the phone the ink was the largest slice of a cold opening (123 ms of 336, 2026-12-20).
+         * Once a process for each of the two shaders; nothing shown, nothing kept but what the bakes keep anyway. Main thread.
+         */
+        fun warm(work: Work, p: InkParams, width: Int, height: Int) {
+            val lab = p.lab != null
+            if (lab in warmed || !Device.inkRuns || width <= 0 || height <= 0) return
+            warmed += lab
+            Baker.onInkThread(work) {
+                val text = RenderNode("warm").neverDarkened()
+                text.setPosition(0, 0, width, height)
+                text.beginRecording(width, height)
+                text.endRecording()
+                val letters = Baker.renderText(text, width, height) ?: return@onInkThread
+                val step = ceil(reachOf(p, NO_SHEET.thirst)).toInt().coerceAtLeast(1)
+                val cover = Baker.coverage(text, width, height, step)
+                val inked = RenderNode("warm-ink").neverDarkened()
+                inked.setPosition(0, 0, width, height)
+                val c = inked.beginRecording(width, height)
+                val drawn = try { draw(c, p, 0, letters, width.toFloat(), height.toFloat(), null, null, null, cover, step.toFloat()) } finally { inked.endRecording() }
+                if (drawn) Baker.render(inked, width, height)?.recycle()
+                cover?.recycle()
+            }
+        }
+        /** The shaders warmed so far: the lab inks' (true) and the others' (false). */
+        private val warmed = HashSet<Boolean>(2)
 
         private const val CHECKED_PAGES = 3
         /** Whether the blank-page check has been armed in this process (main thread). */
@@ -301,12 +334,6 @@ class InkLayer(private val work: Work) {
             return hi.toFloat()
         }
 
-        /** A color's relative luminance (WCAG), 0..1. */
-        private fun luminance(c: Int): Double {
-            fun ch(v: Int): Double { val s = v / 255.0; return if (s <= 0.03928) s / 12.92 else Math.pow((s + 0.055) / 1.055, 2.4) }
-            return 0.2126 * ch(Color.red(c)) + 0.7152 * ch(Color.green(c)) + 0.0722 * ch(Color.blue(c))
-        }
-
         /** The type size the ink lab measured its lengths at, in CSS px. */
         private const val LAB_TYPE = 17f
 
@@ -315,3 +342,8 @@ class InkLayer(private val work: Work) {
     }
 }
 
+/** A color's relative luminance (WCAG), 0..1. */
+internal fun luminance(c: Int): Double {
+    fun ch(v: Int): Double { val s = v / 255.0; return if (s <= 0.03928) s / 12.92 else Math.pow((s + 0.055) / 1.055, 2.4) }
+    return 0.2126 * ch(Color.red(c)) + 0.7152 * ch(Color.green(c)) + 0.0722 * ch(Color.blue(c))
+}

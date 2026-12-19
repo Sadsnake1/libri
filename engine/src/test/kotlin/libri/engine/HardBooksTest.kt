@@ -15,6 +15,7 @@ import libri.engine.epub.FontKeys
 import libri.engine.fb2.Fb2Book
 import libri.engine.io.ArraySource
 import libri.engine.io.BookError
+import libri.engine.io.Zip
 import libri.engine.layout.ChapterLayout
 import libri.engine.layout.Halt
 import libri.engine.layout.LayoutSpec
@@ -24,6 +25,7 @@ import libri.engine.place.Cfi
 import libri.engine.place.Place
 import libri.engine.text.GlyphBuffer
 import libri.engine.text.Shaper
+import libri.engine.util.Interner
 import libri.engine.xml.Dom
 import libri.engine.xml.HtmlParser
 import libri.engine.xml.Name
@@ -34,10 +36,13 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Base64
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /** FB2 and FBZ, MOBI and AZW, tag soup, and focus mode's paragraphs. Every book is made in code. */
 class HardBooksTest {
-    private fun open(bytes: ByteArray, names: libri.engine.util.Interner = Name.interner()): TextBook = TextBooks.open(ArraySource(bytes), names)
+    private fun open(bytes: ByteArray, names: Interner = Name.interner()): TextBook = TextBooks.open(ArraySource(bytes), names)
 
     private fun textNode(dom: Dom, containing: String): Int =
         (1 until dom.size).first { dom.isText(it) && String(dom.chars, dom.a0[it], dom.a1[it] - dom.a0[it]).contains(containing) }
@@ -65,7 +70,7 @@ class HardBooksTest {
     // not ASCII, and in UTF-16, where they are set aside in the chars, the book reads the same and finds its cover.
     @Test fun anFb2FindsItsPicturesInUtf8AndInUtf16() {
         val png = OtherBooks.png(30, 40)
-        val base64 = java.util.Base64.getMimeEncoder().encodeToString(png)
+        val base64 = Base64.getMimeEncoder().encodeToString(png)
         fun xml(encoding: String) = "<?xml version=\"1.0\" encoding=\"$encoding\"?>\n<FictionBook xmlns:l=\"http://www.w3.org/1999/xlink\">" +
             "<description><title-info><book-title>Обложка</book-title><coverpage><image l:href=\"#обложка.png\"/></coverpage></title-info></description>" +
             "<body><section><title><p>Глава</p></title><p>Текст главы.</p><image l:href=\"#обложка.png\"/></section></body>" +
@@ -85,7 +90,7 @@ class HardBooksTest {
     @Test fun anFb2KeepsTheWordsOfTagsItDoesNotKnowAVersesLinksAndThePictureAfterAnEmptyBinary() {
         val names = Name.interner()
         val png = OtherBooks.png(20, 30)
-        val base64 = java.util.Base64.getMimeEncoder().encodeToString(png)
+        val base64 = Base64.getMimeEncoder().encodeToString(png)
         val bodies = "<body><section><p>a <b>bold</b> word</p><poem><stanza><v>A line<a l:href=\"#n1\" type=\"note\">1</a></v></stanza></poem>" +
             "<image l:href=\"#pic.png\"/></section></body><body name=\"notes\"><section id=\"n1\"><p>The note.</p></section></body>" +
             "<binary id=\"empty.png\" content-type=\"image/png\"/><binary id=\"pic.png\" content-type=\"image/png\">$base64</binary>"
@@ -277,7 +282,7 @@ class HardBooksTest {
             "<enc:CipherData><enc:CipherReference URI=\"OEBPS/f.otf\"/></enc:CipherData></enc:EncryptedData></encryption>"
         // The book's identifier is "urn:test"; scrambling is its own undoing.
         val epub = Books.epub(listOf("<p>x</p>"), extra = mapOf("META-INF/encryption.xml" to encryption.toByteArray(), "OEBPS/f.otf" to FontKeys.idpf(font, "urn:test")))
-        val book = EpubBook(libri.engine.io.Zip(ArraySource(epub)), Name.interner())
+        val book = EpubBook(Zip(ArraySource(epub)), Name.interner())
         assertArrayEquals(font, book.resource("OEBPS/f.otf"))
         val uuid = "urn:uuid:12345678-90ab-cdef-1234-567890abcdef"
         assertArrayEquals("Adobe's, keyed by the UUID", font, FontKeys.adobe(FontKeys.adobe(font, uuid), uuid))
@@ -301,7 +306,7 @@ class HardBooksTest {
 
     @Test fun aBrokenChapterIsReadAsHtmlAndItsOldPlacesStillCount() {
         val names = Name.interner()
-        val book = EpubBook(libri.engine.io.Zip(ArraySource(Books.epub(listOf("<p>One<p>Two &nbsp;three")))), names)
+        val book = EpubBook(Zip(ArraySource(Books.epub(listOf("<p>One<p>Two &nbsp;three")))), names)
         val dom = book.chapterTree(0, names)
         assertEquals(Place(0, textNode(dom, "Two"), 5), Cfi.toPlace(Cfi.parse("epubcfi(/6/2!/4/4/1:5)")!!, 0, dom))
     }
@@ -358,7 +363,7 @@ class HardBooksTest {
     private fun paragraphs(n: Int, from: Int) = (0 until n).joinToString("") { p -> "<p>" + (0 until 8).joinToString(" ") { "w${from + p * 8 + it}" } + "</p>" }
 
     /**
-     * Out of memory laying out one chapter costs that chapter, not the book (H1): a made chapter whose word "boom" the
+     * Out of memory laying out one chapter costs that chapter, not the book: a made chapter whose word "boom" the
      * shaper cannot shape for want of memory, as when a huge chapter's own large array is refused. The page counter and
      * the reader each meet it: the chapter is passed over and told once, its size given for the crash log; the page count
      * finishes; a turn and a jump go on to the next chapter, and no page of the failed one is ever shown.
@@ -375,7 +380,7 @@ class HardBooksTest {
         val names = Name.interner()
         val epub = Books.epub(listOf(paragraphs(10, 0), "<p>boom</p>" + paragraphs(10, 100), paragraphs(10, 200)))
         val told = Told()
-        val r = Reader(EpubBook(libri.engine.io.Zip(ArraySource(epub)), names), "book", names, fake, shaper, "serif", Nowhere, InlineWork, told)
+        val r = Reader(EpubBook(Zip(ArraySource(epub)), names), "book", names, fake, shaper, "serif", Nowhere, InlineWork, told)
         r.open(LayoutSpec(80f, 100f, 16f, "serif", "p{line-height:20px}"), null, 0.0)
         var guard = 0
         while (r.next() && guard++ < 200) { /* turn */ }
@@ -408,7 +413,7 @@ class HardBooksTest {
         val names = Name.interner()
         val epub = Books.epub(listOf(paragraphs(10, 0), "<p>boom</p>" + paragraphs(10, 100), paragraphs(10, 200)))
         val told = Told()
-        val r = Reader(EpubBook(libri.engine.io.Zip(ArraySource(epub)), names), "book", names, fake, shaper, "serif", Nowhere, InlineWork, told)
+        val r = Reader(EpubBook(Zip(ArraySource(epub)), names), "book", names, fake, shaper, "serif", Nowhere, InlineWork, told)
         r.open(LayoutSpec(80f, 100f, 16f, "serif", "p{line-height:20px}"), null, 0.0)
         assertEquals("the page count finishes", 3, told.indexed)
         val counted = refused
@@ -421,7 +426,7 @@ class HardBooksTest {
     }
 
     /**
-     * A layout can be stopped (H2): a made chapter of 2,500 words, each shaped in 2 ms (some 5 s in all), laid out on
+     * A layout can be stopped: a made chapter of 2,500 words, each shaped in 2 ms (some 5 s in all), laid out on
      * another thread and asked to stop after 200 ms as no longer wanted: it stops where it is and returns within 100 ms,
      * saying it was not wanted. Asked as too long, it says so, and a reader passes such a chapter over.
      */
@@ -436,9 +441,9 @@ class HardBooksTest {
         val names = Name.interner()
         val epub = Books.epub(listOf(paragraphs(320, 0)))
         for (asked in listOf(Halt.UNWANTED, Halt.TOO_LONG)) {
-            val session = BookSession(EpubBook(libri.engine.io.Zip(ArraySource(epub)), names), names, fake, slow, "serif")
-            val why = java.util.concurrent.atomic.AtomicInteger(Halt.GO)
-            val stopped = java.util.concurrent.atomic.AtomicReference<LayoutStopped?>(null)
+            val session = BookSession(EpubBook(Zip(ArraySource(epub)), names), names, fake, slow, "serif")
+            val why = AtomicInteger(Halt.GO)
+            val stopped = AtomicReference<LayoutStopped?>(null)
             var returned = 0L
             val layout = Thread {
                 try { session.layout(0, LayoutSpec(300f, 500f, 16f, "serif"), ChapterLayout(), halt = Halt { why.get() }) } catch (e: LayoutStopped) { stopped.set(e) }
@@ -457,10 +462,10 @@ class HardBooksTest {
     }
 
     /**
-     * The long runs of make_sizes.py, at sizes that run in a second together (H8, from H3): one word of 20,000 letters,
-     * 20,000 non-breaking spaces, 10,000 soft hyphens in one word, 14,000 Thai letters with no space. Each is laid out in a
-     * narrow column in under 5 s, and the word cache keeps fewer than 500,000 characters for it: shaped again at each cut,
-     * all that was left of the run (the old way) kept n * n / 2L of them, 5.3 million for the 20,000 letters here.
+     * Long runs with no place to break, at sizes that run in a second together: one word of 20,000 letters, 20,000
+     * non-breaking spaces, 10,000 soft hyphens in one word, 14,000 Thai letters with no space. Each is laid out in a narrow
+     * column in under 5 s, and the word cache keeps fewer than 500,000 characters for it: shaped again at each cut, all
+     * that was left of the run would keep n * n / 2 of them, 5.3 million for the 20,000 letters here.
      */
     @Test fun longRunsWithNoPlaceToBreakAreLaidOutInPieces() {
         val thai = "การอ่านหนังสือ"
@@ -483,10 +488,10 @@ class HardBooksTest {
     }
 
     /**
-     * The two selectors of make_sizes.py written to be tried every way (H8, from H4), on trees made here: `div div ... p`
-     * of 31 names on a tree 26 deep, and `p ~ p ~ ... ~ p` of 200 names over 50 paragraphs. Neither can match. Past 10,000
-     * steps on an element each gives up, every way tried then costing one step, so the count stays under 20,000 where every
-     * way was 2^25 and more; all their elements in under a second. A real selector takes a few steps.
+     * Two selectors written to be tried every way, on trees made here: `div div ... p` of 31 names on a tree 26 deep, and
+     * `p ~ p ~ ... ~ p` of 200 names over 50 paragraphs. Neither can match. Past 10,000 steps on an element each gives up,
+     * every way tried then costing one step, so the count stays under 20,000 where trying every way takes 2^25 and more;
+     * all their elements in under a second. A real selector takes a few steps.
      */
     @Test fun aSelectorWrittenToBeTriedEveryWayGivesUp() {
         val names = Name.interner()

@@ -5,7 +5,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
-import android.text.TextPaint
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -272,7 +271,7 @@ private class PeriodPicker(
             text.color = if (sunk) Chosen.on(p) else if (future) p.second else if (empty) p.muted else p.ink
             text.typeface = context.libri.type.ui(if (sunk) Chosen.WEIGHT else 500)
             val fm = text.fontMetrics
-            val shown = TextUtils.ellipsize(words, TextPaint(text), shape.width() - Tokens.dpf(context, 12f), TextUtils.TruncateAt.END).toString()
+            val shown = TextUtils.ellipsize(words, text, shape.width() - Tokens.dpf(context, 12f), TextUtils.TruncateAt.END).toString()
             canvas.drawText(shown, shape.centerX() - text.measureText(shown) / 2f, shape.centerY() - (fm.ascent + fm.descent) / 2, text)
         }
     }
@@ -283,5 +282,5 @@ val PERIOD_KINDS: List<Pair<String, String>> = listOf(
     FinishedPeriod.WEEK to Strings.Stats.WEEK,
     FinishedPeriod.MONTH to Strings.Stats.MONTH,
     FinishedPeriod.YEAR to Strings.Stats.YEAR,
-    FinishedPeriod.ALL to Strings.Stats.ALL_TIME,
+    FinishedPeriod.ALL to Strings.Stats.ALL_PERIOD,
 )

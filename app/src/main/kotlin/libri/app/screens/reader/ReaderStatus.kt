@@ -34,7 +34,7 @@ internal class ReaderStatus(private val screen: ReaderScreen) {
                 if (screen.closed || statusFaceOf != font || face == null) return@main
                 statusFaceRead = face
                 val s = screen.app.settings
-                for (line in listOf(screen.status, screen.statusAbove)) line.font(s.statusFont, s.statusSize, face)
+                for (line in listOf(screen.status, screen.statusAbove)) line.font(s.statusFont, s.statusSize, s.statusWeight, face)
             }
         }
         return null

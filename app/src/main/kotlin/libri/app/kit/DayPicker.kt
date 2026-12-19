@@ -14,9 +14,9 @@ import android.widget.LinearLayout
 import java.util.Calendar
 
 /**
- * Picks a day, in the period picker's look: the month between back and on keys, the weekdays Monday first, the days in a
- * grid of seven; today underlined, days after [latest] gray and not to be picked. A tap picks at once and tells
- * [onPick] the day's start.
+ * Picks a day, in the period picker's look: the month in one raised bar between its back and on keys (one piece, as the
+ * app's bars), the weekdays Monday first, the days in a compact grid of seven; today underlined, days after
+ * [latest] gray and not to be picked. A tap picks at once and tells [onPick] the day's start.
  */
 class DayPicker(context: Context, day: Long, private val latest: Long, private val onPick: (Long) -> Unit) : LinearLayout(context) {
     private var chosen = startOf(day)
@@ -31,12 +31,26 @@ class DayPicker(context: Context, day: Long, private val latest: Long, private v
         clipChildren = false
         clipToPadding = false
         Calendar.getInstance().apply { timeInMillis = chosen }.let { year = it.get(Calendar.YEAR); month = it.get(Calendar.MONTH) }
-        val head = LinearLayout(context).apply {
+        val before = Key(context, Icon.Back, Strings.Dates.PREVIOUS_MONTH)
+        // One raised bar, the keys its flat end cells, a line between each and the month where the look draws lines.
+        val head = object : Panel(context, Tokens.LIFT_KEY_WIDE) {
+            override fun dispatchDraw(canvas: Canvas) {
+                super.dispatchDraw(canvas)
+                val p = context.libri.palette
+                if (!Style.of(p.dark).separators) return
+                val d = resources.displayMetrics.density
+                val top = room.toFloat()
+                val bottom = height - room.toFloat()
+                Surface.shared.separator(canvas, (before.right - before.room).toFloat(), top, bottom, p, d)
+                Surface.shared.separator(canvas, (after.left + after.room).toFloat(), top, bottom, p, d)
+            }
+        }.apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            clipChildren = false
+            setPadding(0, 0, 0, 0)
         }
-        val before = Key(context, Icon.Back, Strings.Dates.PREVIOUS_MONTH)
+        before.inBox = true
+        after.inBox = true
         before.onTap { step(-1) }
         after.onTap { step(1) }
         head.addView(before)
@@ -174,8 +188,8 @@ class DayPicker(context: Context, day: Long, private val latest: Long, private v
 
     private companion object {
         /** The letters' row and a day's cell, high, in dp. */
-        const val LETTERS = 24f
-        const val CELL = 40f
+        const val LETTERS = 20f
+        const val CELL = 34f
 
         fun startOf(at: Long): Long = Calendar.getInstance().apply {
             timeInMillis = at

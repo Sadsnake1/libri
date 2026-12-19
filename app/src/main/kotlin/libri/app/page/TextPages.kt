@@ -83,6 +83,12 @@ class TextPages(private val reader: Reader, private val pen: AndroidPen, private
 
     private fun drawPart(canvas: Canvas, offset: Int, textColor: Int, part: Int): Boolean {
         val page = pageAt(offset) ?: return false
+        // Pictures let go while the app was hidden: the three pages ask again, each drawn once more as its picture arrives.
+        if (pictures.takeLost()) {
+            before?.let { askPictures(it) }
+            shown?.let { askPictures(it) }
+            after?.let { askPictures(it) }
+        }
         canvas.save()
         canvas.translate(left, top)
         canvas.scale(scale, scale)
@@ -183,12 +189,6 @@ class TextPages(private val reader: Reader, private val pen: AndroidPen, private
 
     /** How far scrolled text has moved the shown page, in px, for finding what is under a finger. */
     var scrolled = 0f
-
-    /** Forgets the pages: the view shows paper until new ones arrive. */
-    fun clear() {
-        before = null; shown = null; after = null
-        for (o in -1..1) listener?.onReady(o)
-    }
 
     /**
      * Whether two pages draw the same: chapter, number, first word and counts of glyphs, pictures and rules. The number is

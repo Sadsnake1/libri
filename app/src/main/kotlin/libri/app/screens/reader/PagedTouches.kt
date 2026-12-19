@@ -13,13 +13,20 @@ import kotlin.math.abs
 
 /**
  * Touches on a PDF's or a comic's pages. A zoomed page pushed on past an edge it was already at turns; a slide up or down
- * a side of an unzoomed page sets the brightness.
+ * a side of an unzoomed page sets the brightness. With E-ink nothing follows the finger: scrolled pages move a screenful
+ * and a zoomed page a part when it lifts, and a pinch zooms when the fingers lift.
  */
 internal class PagedTouches(private val screen: PagedScreen) : Gestures.Listener {
     private val edgePush = EdgePush()
-    /** The drag so far on scrolled pages with E-ink on, which move only when it lifts. */
+    /** The drag so far with E-ink on (scrolled pages, a zoomed page), which moves only when it lifts. */
     private var stillX = 0f
     private var stillY = 0f
+    /** E-ink: a pinch under way (its scale so far and where it began), and whether this touch pinched. */
+    private var pinching = false
+    private var pinched = false
+    private var pinchScale = 1f
+    private var pinchX = 0f
+    private var pinchY = 0f
     lateinit var brightness: EdgeBrightness
 
     override fun onTap(x: Float, y: Float) {
@@ -32,13 +39,14 @@ internal class PagedTouches(private val screen: PagedScreen) : Gestures.Listener
             screen.marks.highlights.filter { PdfMark.pageOf(it.cfi) == page && PdfMark.boxesOf(it.cfi).isNotEmpty() }
                 .getOrNull(i)?.let { screen.selection.openHighlight(it); return }
         }
-        if (p.zoomed) { p.unzoom(); return }
-        screen.pdf?.linkAt(x, y)?.let { follow(it); return }
+        // A tap on a zoomed page shows it whole; with E-ink one at a side goes a part on or back (PagedScreen.onward).
+        if (p.zoomed && !Tokens.still) { p.unzoom(); return }
+        if (!p.zoomed) screen.pdf?.linkAt(x, y)?.let { follow(it); return }
         val s = screen.app.settings
         when (tapAction(s.tapToTurn, x.toDouble(), screen.page.width.toDouble(), screen.page.height.toDouble(), s.tapZones, y.toDouble())) {
             TapAction.PREV -> if (s.tapZones == TapZones.SIDES) screen.sideways(-1) else screen.onward(false)
             TapAction.NEXT -> if (s.tapZones == TapZones.SIDES) screen.sideways(1) else screen.onward(true)
-            else -> screen.showBars(true)
+            else -> if (p.zoomed) p.unzoom() else screen.showBars(true)
         }
     }
 
@@ -71,6 +79,10 @@ internal class PagedTouches(private val screen: PagedScreen) : Gestures.Listener
 
     override fun pans(dx: Float, dy: Float): Boolean {
         val p = screen.pages ?: return false
+        // A new touch: a pinch's or an earlier drag's leftovers go.
+        pinched = false
+        stillX = 0f
+        stillY = 0f
         val yes = p.pans(dx, dy)
         if (yes) edgePush.start(p.atEdge(-1), p.atEdge(1))
         return yes
@@ -79,8 +91,8 @@ internal class PagedTouches(private val screen: PagedScreen) : Gestures.Listener
     override fun onPan(dx: Float, dy: Float) {
         val p = screen.pages ?: return
         if (screen.selection.picked != null) screen.selection.clearSelection()
-        // E-ink: scrolled pages at their fit do not follow the finger; the drag's end moves them a screenful.
-        if (Tokens.still && p.move != PageMove.TURN && !p.zoomed) { stillX += dx; stillY += dy; return }
+        // E-ink: nothing moves under the finger (each move would be a paint): the drag's end moves the pages.
+        if (Tokens.still) { stillX += dx; stillY += dy; return }
         val left = p.panBy(dx, dy)
         if (p.move != PageMove.TURN || abs(dx) <= abs(dy)) return
         edgePush.push(left)
@@ -88,25 +100,50 @@ internal class PagedTouches(private val screen: PagedScreen) : Gestures.Listener
 
     override fun onPanEnd(vx: Float, vy: Float) {
         val p = screen.pages ?: return
-        if (Tokens.still && p.move != PageMove.TURN && !p.zoomed) {
-            stillStep(p.move, p.rightToLeft, stillX, stillY, screen.density)?.let { p.step(it) }
+        if (Tokens.still && (pinched || p.move != PageMove.TURN || p.zoomed)) {
+            // A pinch's fingers moved too: its zoom, taken as they lifted, is all the touch does.
+            if (!pinched) {
+                if (p.zoomed) partStep(stillX, stillY, p.rightToLeft, screen.density)?.let { screen.onward(it) }
+                else stillStep(p.move, p.rightToLeft, stillX, stillY, screen.density)?.let { p.step(it) }
+            }
             stillX = 0f
             stillY = 0f
             return
+        }
+        if (Tokens.still) {
+            // A turned page takes the whole drag at once as the finger lifts, one paint; a push past its edge counts as
+            // it would have, move by move.
+            val left = p.panBy(stillX, stillY)
+            if (abs(stillX) > abs(stillY)) edgePush.push(left)
+            stillX = 0f
+            stillY = 0f
         }
         if (p.move == PageMove.TURN && edgePush.turns(screen.density) && screen.page.turn(edgePush.way)) {
             edgePush.clear()
             return
         }
         edgePush.clear()
-        if (abs(vx) + abs(vy) > 300 * screen.density) p.fling(vx, vy) else p.rest()
+        if (!Tokens.still && abs(vx) + abs(vy) > 300 * screen.density) p.fling(vx, vy) else p.rest()
     }
 
     override fun onPinch(scale: Float, focusX: Float, focusY: Float) {
+        // E-ink: nothing is drawn while the fingers are down.
+        if (Tokens.still) {
+            if (!pinching) { pinching = true; pinched = true; pinchScale = 1f; pinchX = focusX; pinchY = focusY }
+            pinchScale *= scale
+            return
+        }
         screen.pages?.zoomBy(scale, focusX, focusY)
     }
 
     override fun onPinchEnd() {
+        if (Tokens.still) {
+            // The zoom the fingers made, about where they began, taken once.
+            val p = screen.pages
+            if (pinching && p != null) p.zoomStill(p.zoom * pinchScale, pinchX, pinchY)
+            pinching = false
+            return
+        }
         screen.pages?.rest()
     }
 
@@ -114,7 +151,7 @@ internal class PagedTouches(private val screen: PagedScreen) : Gestures.Listener
         screen.page.drag(dx)
     }
 
-    override fun onDragEnd(turn: Int, velocity: Float) {
+    override fun onDragEnd(turn: Int) {
         screen.page.release(turn)
     }
 
@@ -176,6 +213,17 @@ internal class PagedTouches(private val screen: PagedScreen) : Gestures.Listener
             val along = if (move == PageMove.DOWN) dy else dx
             val forward = if (move == PageMove.DOWN || !rightToLeft) along < 0f else along > 0f
             return if (abs(along) > STILL_DRAG_DP * density) forward else null
+        }
+
+        /**
+         * The whole drag on a zoomed page with E-ink on (screen px) as it ends: a part on (true), back (false), or none
+         * (null) when too short. The longer way counts: left or up goes on, and across in a right-to-left book, right.
+         */
+        fun partStep(dx: Float, dy: Float, rightToLeft: Boolean, density: Float): Boolean? {
+            val across = abs(dx) >= abs(dy)
+            val along = if (across) dx else dy
+            if (abs(along) <= STILL_DRAG_DP * density) return null
+            return if (across && rightToLeft) along > 0f else along < 0f
         }
     }
 }

@@ -63,8 +63,8 @@ fun deckWide(across: Int, given: Int, density: Float): Boolean {
  *
  * Upright, the cover takes the height the rows leave, up to [DeckSizes.COVER_SHARE] of the width, or given `coverEdge`
  * (px) as wide as the chapter line's box set that far in from the sides, its foot `lineInset` px into the line's row (on
- * the box's top line); below
- * [DeckSizes.COVER_LEAST] the transport gives up height too, and below [DeckSizes.COVER_SMALLEST] the cover is dropped.
+ * the box's top line); below [DeckSizes.COVER_LEAST] the transport gives up height too, and below
+ * [DeckSizes.COVER_SMALLEST] the cover is dropped.
  * Wide, the cover is as tall as the box (half its width at most) and the transport takes what the other rows leave, up
  * to twice its upright height. Shorter still, the rows share what is left ([rowHeights]).
  */

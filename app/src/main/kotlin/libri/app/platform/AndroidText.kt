@@ -53,7 +53,7 @@ class AndroidText : Fonts, Shaper {
      */
     private val heavierOf = HashMap<Int, Float>()
     private var assets: AssetManager? = null
-    /** The app's own fonts made of one file per weight and slant (Libron): the files, their weights and slants. */
+    /** The app's own fonts made of one file per weight and slant (Readerly): the files, their weights and slants. */
     private val statics = HashMap<String, List<Triple<String, Int, Boolean>>>()
     private val system = HashMap<String, Int>()
     /** Guards the face tables only, so the slow part, Android's shaping, runs side by side ([parallel]). */
@@ -96,7 +96,7 @@ class AndroidText : Fonts, Shaper {
     /** Where a face of the app's own variable fonts was made from, to make it again at an optical size. */
     private class Made(val name: String, val files: List<String>, val weight: Int, val italic: Boolean)
     private val madeFrom = HashMap<Int, Made>()
-    /** The file a face of the app's own static fonts (Libron, Readerly) was made from. */
+    /** The file a face of the app's own static fonts (Readerly) was made from. */
     private val staticFile = HashMap<Int, String>()
     /** Books' fonts that have small capitals of their own. */
     private val ownCaps = HashSet<Int>()
@@ -154,7 +154,7 @@ class AndroidText : Fonts, Shaper {
         val buffer = ByteBuffer.allocateDirect(bytes.size)
         buffer.put(bytes)
         buffer.rewind()
-        val slant = if (italic) FontStyle.FONT_SLANT_ITALIC else FontStyle.FONT_SLANT_UPRIGHT
+        val slant = slantOf(italic)
         val builder = Font.Builder(buffer).setWeight(weight).setSlant(slant)
         // A variable font drawn at the weight it was declared at (a range declares it at normal and at bold); the
         // style's weight alone does not move its axis.
@@ -189,14 +189,6 @@ class AndroidText : Fonts, Shaper {
         val face = add(Typeface.create(Typeface.create(name, Typeface.NORMAL), weight.coerceIn(1, 1000), italic))
         system[key] = face
         return face
-    }
-
-    /** Adds a font the app ships (assets/fonts) or one from the reader's fonts folder under a family name. False when the phone cannot read it. */
-    fun declare(family: String, bytes: ByteArray, weight: Int, italic: Boolean): Boolean = synchronized(lock) {
-        val face = loadFont(bytes, weight, italic)
-        if (face < 0) return@synchronized false
-        shipped.getOrPut(family.lowercase()) { ArrayList() }.add(Shipped(weight, italic, face))
-        true
     }
 
     /**
@@ -255,12 +247,12 @@ class AndroidText : Fonts, Shaper {
             ?: slanted.filter { it.weight!! <= asked }.maxByOrNull { it.weight!! }
             ?: slanted.minByOrNull { it.weight!! }!!
         val w = best.weight ?: asked
-        val slant = if (best.italic) FontStyle.FONT_SLANT_ITALIC else FontStyle.FONT_SLANT_UPRIGHT
+        val slant = slantOf(best.italic)
         val typeface = try {
             val builder = Font.Builder(best.bytes.duplicate()).setWeight(w).setSlant(slant)
             if (best.weight == null) builder.setFontVariationSettings("'wght' $w")
             // The style asks the slant wanted, so an upright file is slanted for an italic; weight is the file's, drawn heavier below.
-            Typeface.CustomFallbackBuilder(FontFamily.Builder(builder.build()).build()).setSystemFallback("serif").setStyle(FontStyle(w, asked(italic))).build()
+            Typeface.CustomFallbackBuilder(FontFamily.Builder(builder.build()).build()).setSystemFallback("serif").setStyle(FontStyle(w, slantOf(italic))).build()
         } catch (e: Exception) {
             return -1
         }
@@ -278,11 +270,11 @@ class AndroidText : Fonts, Shaper {
         val key = "file|" + best.first + "|" + weight + "|" + italic
         system[key]?.let { return it }
         val a = assets ?: return -1
-        val slant = if (best.third) FontStyle.FONT_SLANT_ITALIC else FontStyle.FONT_SLANT_UPRIGHT
+        val slant = slantOf(best.third)
         val typeface = try {
             val font = Font.Builder(a, best.first).setWeight(best.second).setSlant(slant).build()
             // An italic asked of a family with no italic file is slanted, not set upright.
-            Typeface.CustomFallbackBuilder(FontFamily.Builder(font).build()).setSystemFallback("serif").setStyle(FontStyle(best.second, asked(italic))).build()
+            Typeface.CustomFallbackBuilder(FontFamily.Builder(font).build()).setSystemFallback("serif").setStyle(FontStyle(best.second, slantOf(italic))).build()
         } catch (e: Exception) {
             return -1
         }
@@ -306,7 +298,7 @@ class AndroidText : Fonts, Shaper {
 
     private fun makeVariableFace(name: String, files: List<String>, weight: Int, italic: Boolean, asked: Int, w: Int, key: String, settings: String): Int {
         val a = assets ?: return -1
-        val slant = if (italic) FontStyle.FONT_SLANT_ITALIC else FontStyle.FONT_SLANT_UPRIGHT
+        val slant = slantOf(italic)
         // An upright file stays upright to the phone, so an italic asked of it is slanted (its fakery) rather than set straight.
         val fileSlant = if (name in uprightOnly) FontStyle.FONT_SLANT_UPRIGHT else slant
         var builder: Typeface.CustomFallbackBuilder? = null
@@ -357,6 +349,8 @@ class AndroidText : Fonts, Shaper {
             k.face = face
         }
         val heavier = k.heavier
+        // Android 13 and 14 do not say which glyphs the phone makes bold or slanted itself: it does so, as from 15, when
+        // the face asks for a weight of 600 or more and the font is 200 lighter, or asks for italic and the font is upright.
         val askedWeight = if (Build.VERSION.SDK_INT < 35) paint.typeface?.weight ?: 400 else 0
         val askedItalic = if (Build.VERSION.SDK_INT < 35) paint.typeface?.isItalic == true else false
         val glyphs = TextRunShaper.shapeTextRun(text, start, count, start, count, 0f, 0f, rtl, paint)
@@ -416,8 +410,8 @@ class AndroidText : Fonts, Shaper {
         return if (face >= 0 && face < all.size) all[face] else null
     }
 
-    /** The slant a face's style asks for: an upright font under an italic style is drawn slanted by the phone. */
-    private fun asked(italic: Boolean): Int = if (italic) FontStyle.FONT_SLANT_ITALIC else FontStyle.FONT_SLANT_UPRIGHT
+    /** A font's or a style's slant, italic or upright. An upright font under an italic style is drawn slanted by the phone. */
+    private fun slantOf(italic: Boolean): Int = if (italic) FontStyle.FONT_SLANT_ITALIC else FontStyle.FONT_SLANT_UPRIGHT
 
     private fun add(typeface: Typeface): Int {
         typefaces.add(typeface)

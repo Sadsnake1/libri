@@ -58,7 +58,8 @@ object Prop {
     const val BORDER_BOTTOM_STYLE = 52
     const val BORDER_RIGHT_STYLE = 53
     const val BORDER_LEFT_STYLE = 54
-    const val COUNT = 55
+    const val LEFT = 55
+    const val COUNT = 56
 
     /** The number for a property's name as written in a sheet (already lower case), or -1. */
     fun of(name: String): Int = BY_NAME[name] ?: -1
@@ -77,7 +78,7 @@ object Prop {
         "list-style-type" to LIST_STYLE_TYPE, "hyphens" to HYPHENS, "-webkit-hyphens" to HYPHENS, "-epub-hyphens" to HYPHENS,
         "direction" to DIRECTION, "writing-mode" to WRITING_MODE, "-epub-writing-mode" to WRITING_MODE,
         "-webkit-writing-mode" to WRITING_MODE, "orphans" to ORPHANS, "widows" to WIDOWS,
-        "position" to POSITION, "top" to TOP, "bottom" to BOTTOM,
+        "position" to POSITION, "top" to TOP, "bottom" to BOTTOM, "left" to LEFT,
         "border-top-width" to BORDER_TOP_WIDTH, "border-right-width" to BORDER_RIGHT_WIDTH, "border-bottom-width" to BORDER_BOTTOM_WIDTH,
         "border-left-width" to BORDER_LEFT_WIDTH, "border-top-color" to BORDER_TOP_COLOR, "border-right-color" to BORDER_RIGHT_COLOR,
         "border-bottom-color" to BORDER_BOTTOM_COLOR, "border-left-color" to BORDER_LEFT_COLOR, "list-style-position" to LIST_STYLE_POSITION,
@@ -149,6 +150,8 @@ object Key {
     const val HIDDEN = 58
     const val DOUBLE = 59
     const val SOLID = 60
+    const val ABSOLUTE = 61
+    const val FIXED = 62
     const val UNKNOWN = -1
 
     fun of(word: String): Int = BY_NAME[word] ?: UNKNOWN
@@ -167,7 +170,7 @@ object Key {
         "vertical-rl" to VERTICAL_RL, "horizontal-tb" to HORIZONTAL_TB, "manual" to MANUAL,
         "flex" to BLOCK, "grid" to BLOCK, "table-row-group" to BLOCK, "table-header-group" to BLOCK, "table-footer-group" to BLOCK,
         "table-caption" to BLOCK, "flow-root" to BLOCK,
-        "baseline" to BASELINE, "relative" to RELATIVE, "all-small-caps" to ALL_SMALL_CAPS,
+        "baseline" to BASELINE, "relative" to RELATIVE, "absolute" to ABSOLUTE, "fixed" to FIXED, "all-small-caps" to ALL_SMALL_CAPS,
         "disc" to DISC, "circle" to CIRCLE, "square" to SQUARE, "decimal" to DECIMAL, "decimal-leading-zero" to LEADING_ZERO,
         "lower-alpha" to LOWER_ALPHA, "lower-latin" to LOWER_ALPHA, "upper-alpha" to UPPER_ALPHA, "upper-latin" to UPPER_ALPHA,
         "lower-roman" to LOWER_ROMAN, "upper-roman" to UPPER_ROMAN, "lower-greek" to LOWER_GREEK,

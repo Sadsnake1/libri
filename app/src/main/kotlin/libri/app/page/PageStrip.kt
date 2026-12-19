@@ -138,6 +138,7 @@ class PageStrip(
         color = 0xFFFFFFFF.toInt()
         setShadowLayer(9 * density, 0f, 3 * density, 0x33000000)
     }
+    private val sheet = Paint().apply { color = 0xFFFFFFFF.toInt() }
     private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = density }
 
     override fun onDraw(canvas: Canvas) {
@@ -151,7 +152,8 @@ class PageStrip(
         for (i in first.coerceAtLeast(0)..last.coerceAtMost(count - 1)) {
             val left = leftOf(i)
             sheetOf(i, left, top, drawn)
-            canvas.drawRect(drawn, shadow)
+            // By day with E-ink on the sheet casts no shadow.
+            canvas.drawRect(drawn, if (Tokens.still && !night) sheet else shadow)
             val b = pictures[i]
             if (b != null) {
                 canvas.drawBitmap(b, null, drawn, bitmapPaint)
@@ -217,7 +219,8 @@ class PageStrip(
             }
             MotionEvent.ACTION_MOVE -> {
                 if (!dragging && abs(e.x - downX) > slop) dragging = true
-                if (dragging) {
+                // With E-ink on the strip does not follow the finger: the swipe moves it when it lifts.
+                if (dragging && !Tokens.still) {
                     offset = (offset - sign * (e.x - lastX)).coerceIn(-step / 2, (count - 1) * step + step / 2)
                     lastX = e.x
                     invalidate()
@@ -228,7 +231,14 @@ class PageStrip(
                 val v = -sign * t.xVelocity * FLING_BOOST
                 t.recycle()
                 tracker = null
-                if (dragging) {
+                if (dragging && Tokens.still) {
+                    // A strip's worth on or back, at once: as many pages as stand across it.
+                    val across = maxOf(1, (width / step).toInt())
+                    val on = sign * (downX - e.x) > 0
+                    val at = (offset / step).roundToInt() + if (on) across else -across
+                    offset = at.coerceIn(0, count - 1) * step
+                    invalidate()
+                } else if (dragging) {
                     if (abs(v) < MIN_FLING || Tokens.calm) {
                         settle()
                     } else {
@@ -270,7 +280,7 @@ class PageStrip(
     }
 
     private companion object {
-        /** Pages each side of the middle whose pictures are kept (24 a side held about 140 MB). */
+        /** Pages each side of the middle whose pictures are kept; each costs memory (24 a side would be about 140 MB). */
         const val KEEP_AROUND = 8
         const val FLING_BOOST = 2.2f
         /** Px/s below which a release is no flick. */

@@ -54,6 +54,9 @@ class StringsTest {
         assertEquals("3 results", Strings.Search.found(3))
         assertEquals("1 day", Strings.Speak.days(1))
         assertEquals("5 days, best 12 days", Strings.Speak.streak(5, 12))
+        assertEquals("Remove this book? Its 1 bookmark will be deleted.", Strings.Book.marksGo(1, 1, 0))
+        assertEquals("Remove these 2 books? Their 3 bookmarks and 1 highlight will be deleted.", Strings.Book.marksGo(2, 3, 1))
+        assertEquals("Remove this audiobook? Its 2 bookmarks will be deleted.", Strings.Listen.bookmarksGo(1, 2))
     }
 
     @Test fun aSpokenTimeSaysHoursAndMinutesAsTheyAre() {

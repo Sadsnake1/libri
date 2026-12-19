@@ -30,18 +30,25 @@ class ViewSheet(private val screen: PagedScreen) : Sheet() {
         val panel = SheetPanel(context, null, host.bottomInset())
         var now: Navigation = screen.navigation()
         val tracks = HashMap<String, Segments>()
+        fun cardsOf(id: String): List<Pair<String, String>> {
+            val g = NAV_GROUPS.first { it.id == id }
+            // Content, the third fit, is the app's word; the sheet's older cards keep theirs in core.
+            return if (id == NavGroup.FIT) g.cards + (PageFit.CONTENT to Strings.Paged.FIT_CONTENT) else g.cards
+        }
+        val fits = cardsOf(NavGroup.FIT).map { it.first }
         fun paint() {
             tracks[NavGroup.PAGES]?.enabled(!pagesInert(now.move))
             tracks[NavGroup.FIT]?.enabled(!fitInert(now.move))
-            tracks[NavGroup.FIT]?.selected = if (now.fit == PageFit.WIDTH) 0 else 1
+            tracks[NavGroup.FIT]?.selected = fits.indexOf(now.fit).coerceAtLeast(0)
         }
         fun group(id: String): LinearLayout {
             val g = NAV_GROUPS.first { it.id == id }
-            val keys = g.cards.map { it.first }
+            val cards = cardsOf(id)
+            val keys = cards.map { it.first }
             // The reading direction as arrows, said in words.
             val arrows = id == NavGroup.DIRECTION
-            val labels = if (arrows) keys.map { if (it == PageDirection.RTL) "←" else "→" } else g.cards.map { it.second }
-            val track = Segments(context, labels, if (arrows) g.cards.map { it.second } else null)
+            val labels = if (arrows) keys.map { if (it == PageDirection.RTL) "←" else "→" } else cards.map { it.second }
+            val track = Segments(context, labels, if (arrows) cards.map { it.second } else null)
             track.selected = keys.indexOf(valueOf(now, id)).coerceAtLeast(0)
             track.onPick { i ->
                 if ((id == NavGroup.PAGES && pagesInert(now.move)) || (id == NavGroup.FIT && fitInert(now.move))) {
@@ -56,16 +63,16 @@ class ViewSheet(private val screen: PagedScreen) : Sheet() {
             tracks[id] = track
             return column(context, g.name, track)
         }
-        panel.body.addView(row(context, group(NavGroup.FIT), group(NavGroup.PAGES)), wide(context))
-        panel.body.addView(group(NavGroup.MOVE), wide(context))
+        panel.body.addView(row(context, group(NavGroup.FIT), group(NavGroup.PAGES)), wide())
+        panel.body.addView(group(NavGroup.MOVE), wide())
         val direction = group(NavGroup.DIRECTION)
         if (screen.isPdf) {
             val pdf = Segments(context, listOf(Strings.Paged.LIGHT_PAGES, Strings.Paged.DARK_PAGES))
             pdf.selected = if (screen.pdfDark()) 1 else 0
             pdf.onPick { i -> screen.pdfDark(i == 1) }
-            panel.body.addView(row(context, direction, column(context, Strings.Paged.PDF_PAGES, pdf)), wide(context))
+            panel.body.addView(row(context, direction, column(context, Strings.Paged.PDF_PAGES, pdf)), wide())
         } else {
-            panel.body.addView(row(context, direction, null), wide(context))
+            panel.body.addView(row(context, direction, null), wide())
         }
         paint()
         return panel
@@ -97,7 +104,7 @@ class ViewSheet(private val screen: PagedScreen) : Sheet() {
         else -> n.direction
     }
 
-    private fun wide(context: Context) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+    private fun wide() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
 }
 
 /** The sun's sheet for a PDF or a comic, as a book's Light sheet: brightness, then the night light. */

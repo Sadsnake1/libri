@@ -2,7 +2,6 @@ package libri.app.shared
 
 import libri.app.kit.Strings
 import libri.app.shell.Threads
-import libri.core.dict.DEXONLINE_NAME
 import libri.core.dict.FetchLike
 import libri.core.dict.FetchResult
 import libri.core.dict.ROMANIAN
@@ -140,7 +139,7 @@ class Lookup(private val threads: Threads, private val network: FetchLike, priva
         val englishPage = { sounded(lookupWiktionaryPage(query, fetch, 10000, englishLanguage)) { lookupWiktionaryPage(it, fetch, 10000, englishLanguage) } }
         val answer: Answer = when {
             wordLanguage == "ro" && wiki == "ro" -> preferred(
-                { lookupDexonline(query, fetch)?.copy(source = DEXONLINE_NAME) },
+                { lookupDexonline(query, fetch) },
                 {
                     sounded(lookupWiktionaryPage(query, fetch, 10000, ROMANIAN, ROMANIAN_WIKTIONARY_ORIGIN)?.copy(source = ROMANIAN_WIKTIONARY_NAME)) {
                         lookupWiktionaryPage(it, fetch, 10000, ROMANIAN, ROMANIAN_WIKTIONARY_ORIGIN)

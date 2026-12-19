@@ -1,6 +1,7 @@
 package libri.app
 
 import libri.app.screens.reader.PagedTouches
+import libri.app.screens.reader.PagedTouches.Companion.partStep
 import libri.app.screens.reader.PagedTouches.Companion.stillStep
 import libri.core.reader.PageMove
 import org.junit.Assert.assertEquals
@@ -11,7 +12,8 @@ import org.junit.Test
 
 /**
  * A finger on a PDF's or a comic's pages (screens/reader/PagedTouches): how far a page pushed on past the edge it was
- * at turns it and which way, and where a drag of scrolled pages with E-ink on moves them, right to left included.
+ * at turns it and which way, where a drag of scrolled pages with E-ink on moves them, and which part a swipe on a zoomed
+ * page goes to, right to left included.
  */
 class PagedTouchesTest {
     /** A pan begun with the page at its left and right edges as given, then its sideways steps the page could not take. */
@@ -115,5 +117,25 @@ class PagedTouchesTest {
     @Test fun onlyTheDragAlongTheScrollCounts() {
         assertNull(stillStep(PageMove.DOWN, false, -500f, 10f, 1f))
         assertNull(stillStep(PageMove.ACROSS, false, 10f, -500f, 1f))
+    }
+
+    @Test fun aSwipeOnAZoomedEInkPageGoesAPartOnOrBack() {
+        // Left or up goes on, right or down back; the longer way counts.
+        assertEquals(true, partStep(-100f, 30f, false, 1f))
+        assertEquals(false, partStep(100f, -30f, false, 1f))
+        assertEquals(true, partStep(20f, -100f, false, 1f))
+        assertEquals(false, partStep(-20f, 100f, false, 1f))
+    }
+
+    @Test fun aSwipeRightGoesOnInARightToLeftBookAndUpStillDoes() {
+        assertEquals(true, partStep(100f, 0f, true, 1f))
+        assertEquals(false, partStep(-100f, 0f, true, 1f))
+        assertEquals(true, partStep(0f, -100f, true, 1f))
+    }
+
+    @Test fun aShortSwipeOnAZoomedPageMovesNothing() {
+        // 24 dp at two pixels to the dp, as the scrolled pages' drag.
+        assertNull(partStep(-48f, 0f, false, 2f))
+        assertEquals(true, partStep(-49f, 0f, false, 2f))
     }
 }

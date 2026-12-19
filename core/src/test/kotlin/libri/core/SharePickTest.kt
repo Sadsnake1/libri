@@ -1,12 +1,9 @@
 package libri.core
 
 import libri.core.stats.FinishedItem
-import libri.core.stats.TickState
 import libri.core.stats.pickLine
 import libri.core.stats.pickedOf
 import libri.core.stats.setPicked
-import libri.core.stats.tickState
-import libri.core.stats.toggleGroup
 import libri.core.stats.togglePick
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -34,17 +31,6 @@ class SharePickTest {
         val filtered = shown.filter { it.key != "d" }
         assertEquals(listOf("b", "c"), pickedOf(filtered, out).map { it.key })
         assertEquals(listOf("b", "c", "d"), pickedOf(shown, out).map { it.key })
-    }
-
-    @Test fun ticksAMonthWholeAllPickedLeavesItOutAnythingLessPicksItAll() {
-        val month = listOf("a", "b")
-        assertEquals(TickState.ALL, tickState(month, emptySet()))
-        val none = toggleGroup(emptySet(), month)
-        assertEquals(TickState.NONE, tickState(month, none))
-        assertEquals(TickState.ALL, tickState(month, toggleGroup(none, month)))
-        val some = togglePick(emptySet(), "a")
-        assertEquals(TickState.SOME, tickState(month, some))
-        assertEquals(TickState.ALL, tickState(month, toggleGroup(some, month)))
     }
 
     @Test fun setsAllAndNoneForTheBooksShownLeavingTheOthersAsTheyWere() {

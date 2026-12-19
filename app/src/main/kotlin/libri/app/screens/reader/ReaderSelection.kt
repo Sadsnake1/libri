@@ -1,5 +1,6 @@
 package libri.app.screens.reader
 
+import android.os.SystemClock
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import libri.app.kit.Strings
@@ -10,6 +11,9 @@ import libri.app.screens.stats.QuoteShare
 import libri.app.screens.sync.ReadAndListen
 import libri.app.shell.App
 import libri.core.model.Highlight
+import libri.core.reader.STILL_SELECTION_MS
+import libri.core.reader.drawSelectionNow
+import libri.core.reader.wordsIn
 import libri.engine.book.Footnote
 import libri.engine.book.Page
 import libri.engine.book.Reader
@@ -89,7 +93,11 @@ class ReaderSelection internal constructor(private val screen: ReaderScreen, pri
     override fun onHandle(start: Boolean, x: Float, y: Float) {
         val s = sel ?: return
         bar?.stepAside(true)
-        if (anchor == null) anchor = if (start) s.to else s.from
+        if (anchor == null) {
+            anchor = if (start) s.to else s.from
+            // With E-ink on the drag's start counts as the words' last drawing (the popup steps aside in its paint).
+            if (Tokens.still) { drawnAt = SystemClock.uptimeMillis(); drawnWords = wordsIn(s.text) }
+        }
         val top = selPage?.let { asks.topOf(it) } ?: return
         val p = toPage(x, y, top) ?: return
         if (asking) { waiting = p; return }
@@ -106,7 +114,7 @@ class ReaderSelection internal constructor(private val screen: ReaderScreen, pri
             // Nothing between the two ends: the selection shown stays as it is.
             if (s != null && sel != null) {
                 sel = s
-                layer.show(s.rects)
+                if (Tokens.still) drawWhenDue(s) else layer.show(s.rects)
             }
             val next = waiting
             waiting = null
@@ -114,6 +122,32 @@ class ReaderSelection internal constructor(private val screen: ReaderScreen, pri
             else if (settling) settled()
         }
     }
+
+    /** With E-ink on: when the words were last drawn while a handle moved, and how many they were then. */
+    private var drawnAt = 0L
+    private var drawnWords = 0
+
+    /**
+     * With E-ink on, an answer while a handle moves is drawn only as drawSelectionNow says: when the word under the
+     * finger has changed, and no sooner than STILL_SELECTION_MS after the last drawing. A word changed too soon is drawn
+     * when its time comes; the lift draws the last answer whatever came of the others.
+     */
+    private fun drawWhenDue(s: Selection) {
+        val now = SystemClock.uptimeMillis()
+        val words = wordsIn(s.text)
+        if (drawSelectionNow(drawnAt, now, words != drawnWords)) {
+            root.removeCallbacks(drawDue)
+            layer.show(s.rects)
+            drawnAt = now
+            drawnWords = words
+        } else if (words != drawnWords) {
+            root.removeCallbacks(drawDue)
+            root.postDelayed(drawDue, drawnAt + STILL_SELECTION_MS - now)
+        }
+    }
+
+    /** The newest answer, when its time comes, while the handle is still held. */
+    private val drawDue = Runnable { val s = sel; if (s != null && anchor != null && !settling) drawWhenDue(s) }
 
     override fun onSettled() {
         settling = true
@@ -125,6 +159,9 @@ class ReaderSelection internal constructor(private val screen: ReaderScreen, pri
         settling = false
         anchor = null
         val s = sel ?: return
+        // With E-ink on the layer drew nothing as the handle was let go: the words once more, exactly, before the popup
+        // is placed by them.
+        if (Tokens.still) { root.removeCallbacks(drawDue); layer.show(s.rects) }
         val b = bar
         if (b == null || b.isClosed) { openBar(s.text, null); return }
         b.stepAside(false)
@@ -203,7 +240,7 @@ class ReaderSelection internal constructor(private val screen: ReaderScreen, pri
         val s = sel ?: return
         val page = selPage ?: asks.shownPage ?: return
         val box = layer.wordsBox()
-        screen.marks.addHighlight(s.cfi, SelectionBar.oneLine(s.text), color, screen.chapterTitle(page.chapter), page.fraction) { made ->
+        screen.marks.addHighlight(s.cfi, SelectionBar.oneLine(s.text), color, screen.titleOf(page), page.fraction) { made ->
             // Not saved: ReaderMarks has said so.
             if (made == null) return@addHighlight
             // Then the new highlight's own popup: another color changes it, its own removes it.
@@ -222,8 +259,8 @@ class ReaderSelection internal constructor(private val screen: ReaderScreen, pri
 
     /** The words with their paragraph breaks, as a picture with the book they are from. */
     private fun share(highlight: Highlight?) {
-        val words = highlight?.text ?: sel?.text?.lines()?.map { it.replace(Regex("\\s+"), " ").trim() }?.filter { it.isNotEmpty() }?.joinToString("\n") ?: return
-        val book = screen.bookNow
+        val words = highlight?.text ?: sel?.text?.lines()?.map { SelectionBar.oneLine(it) }?.filter { it.isNotEmpty() }?.joinToString("\n") ?: return
+        val book = screen.book
         QuoteShare.open(screen.host, words, book.title, book.author)
     }
 

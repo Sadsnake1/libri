@@ -12,6 +12,12 @@ import kotlin.math.min
 /* PicturePages' motion after the fingers lift: zoom about a point, fling glide, eased zoom, a find moved into view. */
 
 internal fun PicturePages.zoomAbout(next: Float, focusX: Float, focusY: Float) {
+    zoomAt(next, focusX, focusY)
+    listener?.onReady(0)
+}
+
+/** The zoom set about a point of the screen, which stays where it is; nothing painted. */
+internal fun PicturePages.zoomAt(next: Float, focusX: Float, focusY: Float) {
     val fx = focusX - area.left
     val fy = focusY - area.top
     val cx = offX + fx / zoom
@@ -20,8 +26,7 @@ internal fun PicturePages.zoomAbout(next: Float, focusX: Float, focusY: Float) {
     offX = cx - fx / zoom
     offY = cy - fy / zoom
     clamp()
-    if (zoom <= 1.01f) details.clear()
-    listener?.onReady(0)
+    if (!zoomed) details.clear()
 }
 
 internal fun PicturePages.glide() {

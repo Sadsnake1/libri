@@ -128,14 +128,21 @@ class Style {
         return c
     }
 
-    /** The height of a line of this element's text, in px, given its font's ascent and descent in em. */
+    /**
+     * The height of a line of this element's text, in px, given its font's ascent and descent in em. A fixed one (px, pt,
+     * em, %) is never under [LEAST_FIXED_LINE] times the text: lower, lines overlap. A multiple is 1 at least (a book's
+     * large heading at 0.8 would set its lines over each other); the reader's Line, from 1.0, stays as set.
+     */
     fun lineHeight(ascent: Float, descent: Float, lineGap: Float): Float = when {
-        lineHeightPx >= 0f -> lineHeightPx
-        lineHeightTimes >= 0f -> lineHeightTimes * size
+        lineHeightPx >= 0f -> maxOf(lineHeightPx, LEAST_FIXED_LINE * size)
+        lineHeightTimes >= 0f -> maxOf(lineHeightTimes, 1f) * size
         else -> (ascent + descent + lineGap) * size
     }
 
     companion object {
+        /** The least a fixed line height is, as times its text's size. */
+        const val LEAST_FIXED_LINE = 1.15f
+
         /** [decoration] bits. */
         const val UNDERLINE = 1
         const val LINE_THROUGH = 2

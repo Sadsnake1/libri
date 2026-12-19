@@ -6,7 +6,7 @@ import java.util.TimeZone
 
 /* The shelf rows' details line: the file's kind tag, its size, and when it was last read or added. */
 
-/** The kind tints of the Add sheet. */
+/** A kind tag's tint, by the kind of book. */
 object KindTint {
     const val BOOK = "book"
     const val PDF = "pdf"
@@ -52,11 +52,8 @@ private fun startOfDay(at: Long, zone: TimeZone): Long = Calendar.getInstance(zo
     timeInMillis
 }
 
-/** "14 Nov", or "14 Nov 2025" in another year than `now`'s. */
-fun dayWords(at: Long, now: Long, zone: TimeZone = TimeZone.getDefault()): String {
-    fun year(t: Long) = Calendar.getInstance(zone).apply { timeInMillis = t }.get(Calendar.YEAR)
-    return shortDate(at, withYear = year(at) != year(now), zone = zone)
-}
+/** "14 Nov 2026": every date with its year, the same way. */
+fun dayWords(at: Long, zone: TimeZone = TimeZone.getDefault()): String = shortDate(at, withYear = true, zone = zone)
 
 /** "just now", "12 min ago", "2 h ago" (today), "yesterday", or the day. */
 fun agoWords(at: Long, now: Long, zone: TimeZone = TimeZone.getDefault()): String {
@@ -68,31 +65,29 @@ fun agoWords(at: Long, now: Long, zone: TimeZone = TimeZone.getDefault()): Strin
         return "${minutes / 60} h ago"
     }
     if (at >= startOfDay(today - 1, zone)) return "yesterday"
-    return dayWords(at, now, zone)
+    return dayWords(at, zone)
 }
 
-/** "Added today", "Added yesterday" or "Added 3 Nov". */
+/** "Added today", "Added yesterday" or "Added 3 Nov 2026". */
 fun addedWords(added: Long, now: Long, zone: TimeZone = TimeZone.getDefault()): String {
     val today = startOfDay(now, zone)
     if (added >= today) return "Added today"
     if (added >= startOfDay(today - 1, zone)) return "Added yesterday"
-    return "Added ${dayWords(added, now, zone)}"
+    return "Added ${dayWords(added, zone)}"
 }
 
 /**
  * "Read 2 h ago" ("Played …" for an audiobook), or "Added 3 Nov" when never opened or sorted by Recently added
- * (`byAdded`). Null when finished: its progress line says when.
+ * (`byAdded`). Not asked of a finished one: its progress line says when.
  */
 fun whenWords(
     opened: Long?,
     added: Long,
-    finished: Boolean,
     listening: Boolean,
     byAdded: Boolean,
     now: Long,
     zone: TimeZone = TimeZone.getDefault(),
-): String? {
-    if (finished) return null
+): String {
     if (byAdded || opened == null || opened <= 0) return addedWords(added, now, zone)
     return "${if (listening) "Played" else "Read"} ${agoWords(opened, now, zone)}"
 }

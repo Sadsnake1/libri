@@ -18,6 +18,7 @@ import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.animation.OvershootInterpolator
 import android.widget.LinearLayout
+import libri.core.paging.stillWheelStep
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -96,14 +97,13 @@ class Well(context: Context, name: String, raisable: Boolean = false) : Part(con
 }
 
 /** A number the reader steps: minus key, a well, plus key. Holding a key repeats, faster the longer it is held. */
-class Stepper(context: Context, name: String, spoken: String = name) : LinearLayout(context) {
+class Stepper(context: Context, name: String) : LinearLayout(context) {
     var value: String
         get() = well.value
         set(v) { well.value = v }
     private val well = Well(context, name)
-    // [spoken] for a name that leans on its heading ("Width" under Outline): the keys say the whole of it.
-    private val minus = Key(context, Icon.Minus, Strings.Speak.less(spoken), Tokens.KEY, 18f)
-    private val plus = Key(context, Icon.Plus, Strings.Speak.more(spoken), Tokens.KEY, 18f)
+    private val minus = Key(context, Icon.Minus, Strings.Speak.less(name), Tokens.KEY, 18f)
+    private val plus = Key(context, Icon.Plus, Strings.Speak.more(name), Tokens.KEY, 18f)
     private var step: ((Int) -> Unit)? = null
 
     init {
@@ -127,17 +127,16 @@ class Stepper(context: Context, name: String, spoken: String = name) : LinearLay
         plus.isEnabled = canMore
     }
 
-    fun square(cornerDp: Float = SQUARE_CORNER) {
-        well.cornerDp = cornerDp
-        minus.cornerDp = cornerDp
-        plus.cornerDp = cornerDp
-    }
-
-    private companion object {
-        /** A square stepper's corners, in dp. */
-        const val SQUARE_CORNER = 12f
+    /** Rounded squares in place of round keys and a round well. */
+    fun square() {
+        well.cornerDp = SQUARE_CORNER
+        minus.cornerDp = SQUARE_CORNER
+        plus.cornerDp = SQUARE_CORNER
     }
 }
+
+/** A square stepper's or number row's corners, in dp. */
+private const val SQUARE_CORNER = 12f
 
 /**
  * Several numbers served by one minus and one plus: the picked well pressed in, the others raised so a tap picks one. A
@@ -178,10 +177,11 @@ class NumberRow(context: Context, names: List<String>) : LinearLayout(context) {
 
     fun enable(index: Int, on: Boolean) { wells[index].isEnabled = on }
 
-    fun square(cornerDp: Float = 12f) {
-        for (w in wells) w.cornerDp = cornerDp
-        minus.cornerDp = cornerDp
-        plus.cornerDp = cornerDp
+    /** Rounded squares in place of round keys and round wells. */
+    fun square() {
+        for (w in wells) w.cornerDp = SQUARE_CORNER
+        minus.cornerDp = SQUARE_CORNER
+        plus.cornerDp = SQUARE_CORNER
     }
     fun onStep(action: (index: Int, direction: Int) -> Unit) { step = action }
 }
@@ -284,7 +284,8 @@ class CountWell(context: Context) : Part(context, Tokens.LIFT_KEY_WIDE, raisable
 /**
  * A wheel (the font, the ink, the paper texture): a raised frame, the picked row pressed in, its neighbors peeking above
  * and below ([peekDp] high). It follows the finger, settles with a small overshoot and goes round; a tap on a peek turns
- * to it. [face] gives a row its typeface (null for the interface's).
+ * to it. [face] gives a row its typeface (null for the interface's). With E-ink on it does not roll under the finger: at
+ * the lift a swipe turns one row and a tap turns to its peek (stillWheelStep).
  */
 class Wheel(context: Context, private val values: List<String>, private val face: (Int) -> Typeface? = { null }) : View(context) {
     var selected: Int = 0
@@ -379,7 +380,7 @@ class Wheel(context: Context, private val values: List<String>, private val face
             }
             MotionEvent.ACTION_MOVE -> {
                 if (!dragging && abs(event.y - downY) > slop) dragging = true
-                if (dragging && values.size > 1) {
+                if (dragging && values.size > 1 && !Tokens.still) {
                     offset += lastY - event.y
                     lastY = event.y
                     // Rows passed under the middle become the picked one as the finger moves them, round past the ends.
@@ -389,7 +390,11 @@ class Wheel(context: Context, private val values: List<String>, private val face
                 }
             }
             MotionEvent.ACTION_UP -> {
-                if (dragging) {
+                if (Tokens.still) {
+                    val middle = height / 2f
+                    val way = stillWheelStep(dragging, downY, event.y, middle - keyH / 2, middle + keyH / 2)
+                    if (way != 0) turn(way)
+                } else if (dragging) {
                     performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                     pick?.invoke(selected)
                     settle()
@@ -402,7 +407,8 @@ class Wheel(context: Context, private val values: List<String>, private val face
                 }
                 dragging = false
             }
-            MotionEvent.ACTION_CANCEL -> { dragging = false; settle() }
+            // Still, nothing moved: nothing to settle and nothing to draw.
+            MotionEvent.ACTION_CANCEL -> { dragging = false; if (!Tokens.still) settle() }
         }
         return true
     }

@@ -18,7 +18,10 @@ import libri.engine.book.Work
 import java.time.Duration
 import java.util.concurrent.Executor
 
-/** Renders a RenderNode into a picture on the graphics chip, off the main thread (HardwareBufferRenderer on API 34+, HardwareRenderer on API 33). */
+/**
+ * Renders a RenderNode into a picture on the graphics chip, off the main thread: from Android 14 through a
+ * HardwareBufferRenderer, on Android 13 through a HardwareRenderer drawing into an ImageReader.
+ */
 internal object Baker {
     /**
      * Renders `node` on the ink thread (not the pool the page index fills) and hands the picture to `done` on the main
@@ -80,15 +83,17 @@ internal object Baker {
         if (Build.VERSION.SDK_INT >= 34) Api34.draw(node, width, height) else Api33.draw(node, width, height)
 
     /**
-     * API 33 GPU-accelerated offscreen rendering via HardwareRenderer + ImageReader, translucent (`isOpaque = false`) and
-     * sRGB so inked text and paper layers match API 34+'s HardwareBufferRenderer pixel for pixel.
+     * Android 13's way: a HardwareRenderer, not opaque, drawing into an ImageReader's sRGB buffers, so the pictures are
+     * the same as [Api34]'s.
      */
     private object Api33 {
         private var textReader: ImageReader? = null
         private var textRenderer: HardwareRenderer? = null
+        /** The image the text's picture wraps: kept until the next text is drawn, or the buffer is let go. */
         private var textImage: Image? = null
         private var textW = 0
         private var textH = 0
+        /** One renderer for every [draw], each into a reader of its own. */
         private var drawRenderer: HardwareRenderer? = null
 
         fun renderText(node: RenderNode, width: Int, height: Int): Bitmap? = try {
@@ -97,6 +102,12 @@ internal object Baker {
             if (textReader == null || textW != width || textH != height) {
                 textRenderer?.let { it.setSurface(null); it.destroy() }
                 textReader?.close()
+                // Let go of before the new ones are made: if making them throws (short of memory), the next page makes
+                // them again rather than drawing into the closed ones for good.
+                textRenderer = null
+                textReader = null
+                textW = 0
+                textH = 0
                 val reader = readerOf(width, height, 2)
                 val renderer = HardwareRenderer().apply {
                     isOpaque = false
@@ -138,6 +149,7 @@ internal object Baker {
             }
         }
 
+        /** A reader of sRGB buffers the graphics chip draws in; where the phone refuses the builder, one of the older call's. */
         private fun readerOf(width: Int, height: Int, maxImages: Int): ImageReader = try {
             ImageReader.Builder(width, height)
                 .setMaxImages(maxImages)
@@ -149,21 +161,18 @@ internal object Baker {
             ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, maxImages, USAGE)
         }
 
+        /**
+         * Draws `node` with `renderer` into `reader` and waits for the picture. With `keepImage` its image is kept in
+         * [textImage] (the picture lives on it); else it is closed once the picture is made.
+         */
         private fun renderWith(renderer: HardwareRenderer, reader: ImageReader, node: RenderNode, width: Int, height: Int, keepImage: Boolean): Bitmap? {
-            val root = RenderNode("bake").neverDarkened()
-            root.setPosition(0, 0, width, height)
-            val c = root.beginRecording(width, height)
-            try {
-                c.drawColor(Color.TRANSPARENT, BlendMode.CLEAR)
-                c.drawRenderNode(node)
-            } finally {
-                root.endRecording()
-            }
+            val root = rootOf(node, width, height)
             try {
                 renderer.setContentRoot(root)
                 var status = renderer.createRenderRequest().setVsyncTime(System.nanoTime()).setWaitForPresent(true).syncAndDraw()
                 if (status != HardwareRenderer.SYNC_OK && status != HardwareRenderer.SYNC_REDRAW_REQUESTED) return null
                 var image = reader.acquireLatestImage()
+                // A draw that asked for another may have handed no image over: it is drawn once more.
                 if (image == null && status == HardwareRenderer.SYNC_REDRAW_REQUESTED) {
                     status = renderer.createRenderRequest().setVsyncTime(System.nanoTime()).setWaitForPresent(true).syncAndDraw()
                     if (status != HardwareRenderer.SYNC_OK && status != HardwareRenderer.SYNC_REDRAW_REQUESTED) return null
@@ -195,6 +204,7 @@ internal object Baker {
         }
     }
 
+    /** Android 14's way and later: a HardwareBufferRenderer drawing into a HardwareBuffer. */
     @RequiresApi(34)
     private object Api34 {
         private var textBuffer: HardwareBuffer? = null
@@ -233,15 +243,7 @@ internal object Baker {
         }
 
         private fun drawWith(renderer: HardwareBufferRenderer, buffer: HardwareBuffer, node: RenderNode, width: Int, height: Int): Bitmap? {
-            val root = RenderNode("bake").neverDarkened()
-            root.setPosition(0, 0, width, height)
-            val c = root.beginRecording(width, height)
-            try {
-                // A buffer's pixels are not promised to be clear: some GPUs leave what they drew last in it.
-                c.drawColor(Color.TRANSPARENT, BlendMode.CLEAR)
-                c.drawRenderNode(node)
-            } finally { root.endRecording() }
-            renderer.setContentRoot(root)
+            renderer.setContentRoot(rootOf(node, width, height))
             val lock = Object()
             var result: HardwareBufferRenderer.RenderResult? = null
             val here = Executor { it.run() }
@@ -259,6 +261,21 @@ internal object Baker {
             if (!drawn) return null
             return Bitmap.wrapHardwareBuffer(buffer, SRGB)
         }
+    }
+
+    /** A node that draws `node` on clear pixels, `width` by `height`. */
+    private fun rootOf(node: RenderNode, width: Int, height: Int): RenderNode {
+        val root = RenderNode("bake").neverDarkened()
+        root.setPosition(0, 0, width, height)
+        val c = root.beginRecording(width, height)
+        try {
+            // A buffer's pixels are not promised to be clear: some GPUs leave what they drew last in it.
+            c.drawColor(Color.TRANSPARENT, BlendMode.CLEAR)
+            c.drawRenderNode(node)
+        } finally {
+            root.endRecording()
+        }
+        return root
     }
 
     /**
@@ -294,9 +311,9 @@ internal object Baker {
 }
 
 /**
- * Keeps Android's forced dark theme (and OEM force-dark modes on Android 13+) from recoloring a node drawn off screen: a
- * page of light text on nothing can be taken for a light background (light text came out dark red-brown on night pages).
- * The window itself opts out in styles.xml (forceDarkAllowed).
+ * Keeps the phone's forced dark theme (Android's own from API 37, some makers' on earlier phones) from recoloring a node
+ * drawn off screen: a page of light text on nothing can be taken for a light background (light text came out dark
+ * red-brown on night pages). The window itself opts out in styles.xml (forceDarkAllowed).
  */
 internal fun RenderNode.neverDarkened(): RenderNode {
     setForceDarkAllowed(false)

@@ -5,7 +5,11 @@ package libri.core.reader
 object PageFit {
     const val WIDTH = "width"
     const val HEIGHT = "height"
-    val VALUES = listOf(WIDTH, HEIGHT)
+    /**
+     * Turned pages: the print fitted whole to the screen, the white round it left off (ContentBox). Scrolled across, the
+     * pages are fitted to the height.
+     */
+    const val CONTENT = "content"
 }
 
 object PageSpread {
@@ -26,7 +30,6 @@ object PageMove {
 object PageDirection {
     const val LTR = "ltr"
     const val RTL = "rtl"
-    val VALUES = listOf(LTR, RTL)
 }
 
 /** The choice in use of each group: a PageFit, "one" or "two", a PageMove and a PageDirection. */
@@ -37,7 +40,6 @@ object NavGroup {
     const val PAGES = "pages"
     const val MOVE = "move"
     const val DIRECTION = "direction"
-    val VALUES = listOf(FIT, PAGES, MOVE, DIRECTION)
 }
 
 /** One group of the sheet: its id (a NavGroup), its name, and its cards as (choice, name). */
@@ -55,8 +57,8 @@ fun directionOf(own: String?, chosen: String?, everyBook: String): String =
     chosen ?: if (everyBook == PageDirection.RTL || own == PageDirection.RTL) PageDirection.RTL else PageDirection.LTR
 
 /** What the sheet shows chosen. `wide`: a screen across, where the book's own way shows two pages side by side. */
-fun navigationOf(settings: AppSettings, direction: String, wide: Boolean, canScroll: Boolean = true): Navigation {
-    val move = if (canScroll) settings.pageMove else PageMove.TURN
+fun navigationOf(settings: AppSettings, direction: String, wide: Boolean): Navigation {
+    val move = settings.pageMove
     return Navigation(
         fit = if (fitInert(move)) PageFit.WIDTH else settings.pageFit,
         pages = if (settings.pageSpread == PageSpread.AUTO) (if (wide) PageSpread.TWO else PageSpread.ONE) else settings.pageSpread,
@@ -77,9 +79,12 @@ fun parsePageMove(move: Any?, scroll: Any?, fallback: String): String {
     return if (scroll == true) PageMove.DOWN else if (scroll == false) PageMove.TURN else fallback
 }
 
-/** The fit as stored ("page" is the old height); settings with no stored move scrolled at the width, and keep it. */
+/**
+ * The fit as stored ("page" is the old height); settings with no stored move scrolled at the width, and keep it. Content
+ * came after the move was stored, so only settings with a move hold it.
+ */
 fun parsePageFit(fit: Any?, move: Any?, scroll: Any?): String {
     val height = fit == PageFit.HEIGHT || fit == "page"
-    if (move is String && move in PageMove.VALUES) return if (height) PageFit.HEIGHT else PageFit.WIDTH
+    if (move is String && move in PageMove.VALUES) return if (fit == PageFit.CONTENT) PageFit.CONTENT else if (height) PageFit.HEIGHT else PageFit.WIDTH
     return if (scroll == false && fit != PageFit.WIDTH) PageFit.HEIGHT else PageFit.WIDTH
 }

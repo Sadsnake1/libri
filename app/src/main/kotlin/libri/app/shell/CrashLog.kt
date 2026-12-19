@@ -3,6 +3,7 @@ package libri.app.shell
 import android.util.Log
 import libri.core.Unnamed
 import java.io.File
+import java.io.IOException
 import java.io.PrintWriter
 import java.io.StringWriter
 import java.text.SimpleDateFormat
@@ -80,13 +81,13 @@ class CrashLog(private val folder: File) {
      */
     fun untold(exitAt: Long): Long {
         val at = maxOf(lastAt(), exitAt)
-        val before = try { told.takeIf { it.isFile }?.readText()?.trim()?.toLongOrNull() ?: 0L } catch (e: java.io.IOException) { 0L }
+        val before = try { told.takeIf { it.isFile }?.readText()?.trim()?.toLongOrNull() ?: 0L } catch (e: IOException) { 0L }
         return if (at > before) at else 0L
     }
 
     /** Notes that the end at `at` was told, so the next start says nothing of it. Blocks: off the main thread. */
     fun toldOf(at: Long) {
-        try { folder.mkdirs(); told.writeText(at.toString()) } catch (_: java.io.IOException) {
+        try { folder.mkdirs(); told.writeText(at.toString()) } catch (_: IOException) {
             // Not noted: the line comes once more at the next start, which costs nothing but its words.
         }
     }

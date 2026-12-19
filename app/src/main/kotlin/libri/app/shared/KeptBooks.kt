@@ -9,6 +9,7 @@ import libri.engine.book.ContentsEntry
 import libri.engine.book.ShapedWords
 import libri.engine.book.TextBook
 import libri.engine.book.TextBooks
+import libri.engine.book.checkedLanguage
 import libri.engine.io.ChannelSource
 import libri.engine.util.Interner
 import libri.engine.xml.Name
@@ -20,9 +21,12 @@ import libri.engine.xml.Name
  * Main thread; files are closed on the reading thread, after any work the closed reader left there.
  */
 internal object KeptBooks {
-    /** A book kept open, with the words its last reader shaped (if it had one). */
+    /**
+     * A book kept open, with the words its last reader shaped (if it had one) and its language as its text bears it out
+     * (null when not checked yet).
+     */
     class Kept(val key: String, val source: ChannelSource, val book: TextBook, val contents: List<ContentsEntry>, val names: Interner,
-        val words: ShapedWords? = null)
+        val words: ShapedWords? = null, val language: String? = null)
 
     private var shelf: KeptShelf<Kept>? = null
     private var watching = false
@@ -80,7 +84,9 @@ internal object KeptBooks {
                     val made = runCatching {
                         val s = ChannelSource(file)
                         val b = TextBooks.open(s, names)
-                        Kept(key, s, b, b.contents(), names)
+                        // Its language checked here, ahead of the tap, when its record has not kept one yet.
+                        val language = book.language.takeIf { book.languageChecked && it.isNotEmpty() } ?: runCatching { b.checkedLanguage() }.getOrNull()
+                        Kept(key, s, b, b.contents(), names, language = language)
                     }
                     // Not read ahead: nothing holds its file, so it is closed; a close that fails leaves nothing to do.
                     if (made.isFailure) runCatching { file.close() }

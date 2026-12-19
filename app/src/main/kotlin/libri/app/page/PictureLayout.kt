@@ -2,6 +2,7 @@ package libri.app.page
 
 import android.graphics.RectF
 import libri.app.page.PicturePages.Slot
+import libri.core.reader.ContentBox
 import libri.core.reader.PageMove
 import libri.core.reader.PictureLayout
 import kotlin.math.max
@@ -18,9 +19,18 @@ private fun PicturePages.take(l: PictureLayout.Laid) {
     contentH = l.contentH
 }
 
-private fun PicturePages.spreadLaid(k: Int): PictureLayout.Laid {
+internal fun PicturePages.spreadLaid(k: Int): PictureLayout.Laid {
     val pages = spreads.getOrNull(k) ?: return PictureLayout.Laid(IntArray(0), FloatArray(0), area.width(), area.height())
-    return PictureLayout.spread(pages, { aspect(it) }, fit, area.width(), area.height(), rightToLeft)
+    return PictureLayout.spread(pages, { aspect(it) }, fit, area.width(), area.height(), rightToLeft) { shownPrint(it) }
+}
+
+/**
+ * Fit to content: page `i`'s print as it is shown, made as wide and as tall as the pages beside it need (ContentBox.steady);
+ * null while not measured, when the page is shown whole.
+ */
+internal fun PicturePages.shownPrint(i: Int): FloatArray? {
+    val own = prints[i] ?: return null
+    return ContentBox.steady(own, prints[i - 1], prints[i + 1])
 }
 
 private fun slotsOf(l: PictureLayout.Laid): List<Slot> =

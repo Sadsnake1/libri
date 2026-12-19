@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.view.MotionEvent
 import android.view.View
 import libri.app.kit.Strings
+import libri.app.kit.Style
 import libri.app.kit.Tokens
 import libri.app.kit.libri
 import libri.app.kit.textPaint
@@ -147,19 +148,20 @@ internal class DayGrid(context: Context, private val span: String, private val d
         val inset = if (flat) 0f else Grooves.inset(p, density)
         days.forEachIndexed { i, d ->
             val (x, y) = at(i, w)
-            // A year's days lie flat, a faint square each; a week's and a month's are dishes.
-            if (flat) {
+            // A day still to come is an empty square outlined in the quiet color; a year's days gone lie flat, a
+            // faint square each; a week's and a month's are dishes.
+            if (d.future) {
+                ring.color = p.muted
+                ring.strokeWidth = max(1f, Style.of(p.dark).outline * density * (if (flat) 0.5f else 1f))
+                val half = ring.strokeWidth / 2
+                val r = Grooves.round(p, s) * (if (flat) 0.5f else 1f)
+                canvas.drawRoundRect(x + half, y + half, x + s - half, y + s - half, r, r, ring)
+            } else if (flat) {
                 paint.color = p.ink
-                paint.alpha = if (d.future) 0x08 else 0x14
+                paint.alpha = 0x14
                 val r = Grooves.round(p, s) * 0.5f
                 canvas.drawRoundRect(x, y, x + s, y + s, r, r, paint)
-            } else if (!d.future) Grooves.draw(canvas, p, density, x, y, s, s)
-            else {
-                paint.color = p.ink
-                paint.alpha = 0x0C
-                val r = Grooves.round(p, s)
-                canvas.drawRoundRect(x, y, x + s, y + s, r, r, paint)
-            }
+            } else Grooves.draw(canvas, p, density, x, y, s, s)
             val a = if (d.future) 0 else level(d.ms)
             if (a > 0) {
                 paint.color = p.accent

@@ -1,15 +1,18 @@
 package libri.engine
 
+import com.sun.management.ThreadMXBean
 import libri.engine.css.CssParser
 import libri.engine.css.Decl
 import libri.engine.css.Key
 import libri.engine.css.Prop
 import libri.engine.css.Selector
+import libri.engine.css.Style
 import libri.engine.css.StyleSet
 import libri.engine.css.StyleSheet
 import libri.engine.css.Styler
 import libri.engine.text.FontBook
 import libri.engine.xml.Dom
+import libri.engine.xml.HtmlParser
 import libri.engine.xml.Name
 import libri.engine.xml.XmlParser
 import org.junit.Assert.assertEquals
@@ -17,6 +20,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.lang.management.ManagementFactory
 
 class XmlCssTest {
     private val names = Name.interner()
@@ -36,7 +40,7 @@ class XmlCssTest {
         val (_, parser) = parse(xml)
         assertFalse(parser.wellFormed)
         val chars = xml.toCharArray()
-        val html = libri.engine.xml.HtmlParser(names).parse(chars, chars.size)
+        val html = HtmlParser(names).parse(chars, chars.size)
         assertEquals("The words.", html.textOf(first(html, Name.P)))
     }
 
@@ -46,10 +50,10 @@ class XmlCssTest {
     @Test fun joinedTextRunsAreNotCopiedWholeForEachRun() {
         val html = "<table>" + "twenty chars of text<tr width=\"5\">".repeat(5000) + "</table>"
         val chars = html.toCharArray()
-        val threads = java.lang.management.ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+        val threads = ManagementFactory.getThreadMXBean() as ThreadMXBean
         val id = Thread.currentThread().id
         val before = threads.getThreadAllocatedBytes(id)
-        val dom = libri.engine.xml.HtmlParser(names).parse(chars, chars.size)
+        val dom = HtmlParser(names).parse(chars, chars.size)
         val took = threads.getThreadAllocatedBytes(id) - before
         assertTrue("the text is all there", (1 until dom.size).any { dom.isText(it) && dom.textOf(it).length >= 20 * 5000 })
         assertTrue("parsing took $took bytes", took < 60_000_000L)
@@ -189,7 +193,7 @@ class XmlCssTest {
         val styler = Styler(set, FontBook(FakeText(), "serif"), parser, 16f)
         val body = styler.style(dom, first(dom, Name.BODY), styler.root(0), 300f)
         val aligns = ArrayList<Int>()
-        fun walk(node: Int, parent: libri.engine.css.Style) {
+        fun walk(node: Int, parent: Style) {
             var child = dom.first[node]
             while (child != 0) {
                 if (dom.isElement(child)) {

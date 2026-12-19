@@ -1,10 +1,17 @@
 package libri.desk
 
+import libri.core.reader.BookFont
+import libri.core.reader.BuiltInFont
+import libri.core.reader.DEFAULT_SETTINGS
+import libri.core.reader.bookCss
 import libri.engine.book.BookSession
+import libri.engine.book.Reader
+import libri.engine.book.SearchHit
 import libri.engine.book.TextBooks
 import libri.engine.io.ChannelSource
 import libri.engine.layout.ChapterLayout
 import libri.engine.layout.LayoutSpec
+import libri.engine.place.Search
 import libri.engine.render.DisplayList
 import libri.engine.text.Hyphenator
 import libri.engine.util.IntList
@@ -13,6 +20,7 @@ import java.awt.Color
 import java.awt.image.BufferedImage
 import java.io.File
 import javax.imageio.ImageIO
+import kotlin.system.exitProcess
 
 /**
  * The desk tool: the engine on a computer, for work that needs no phone.
@@ -20,16 +28,18 @@ import javax.imageio.ImageIO
  *   render <book>      <chapter> <page> <out.png>   draws one page ("table" for the page: the first with a table)
  *   bench  <book> <chapter> [runs]             times the engine on one chapter
  *   open   <book> <chapter> [at] [runs]        times the reader opening at a saved place with no page index (Opening)
- *   jump   <book> <chapter> [runs]             times the reader's jump to a chapter not visited yet (Opening)
+ *   jump   <book> <chapter> [runs] [at]        times the reader's jump to a chapter not visited yet; with `at`, into it (Opening)
  *   book   <book>                              lays out the whole book, counts pages
  *   search <book> <words…>                     times the reader's search of the whole book
  *   info   <book>                              prints its details and contents list
- *   sweep  <folder>                            every book in it at two page sizes: what failed, timed out, was slowest
+ *   sweep  <folder>                            every book in it at two page sizes: what it costs, what went odd, failed or was slowest, by counts only (Sweep)
  *   height <tile.png> <dx> <dy> <lit> <flat> <height.png> [relit.png]   a paper's height from its lit tile (Heighten)
  *
  * The page is 390 × 844 px with a 335.4375 × 748 text area at 3× unless LIBRI_PAGE says otherwise
  * ("width,height,textWidth,textHeight,scale,fontSize"). LIBRI_FONT names the reading font file (else the shipped Literata);
- * LIBRI_CSS, when set, is the reader's sheet (as the app's ReaderCss writes it, e.g. "p{text-align:justify}").
+ * LIBRI_CSS, when set, is the reader's sheet (as the app's ReaderCss writes it, e.g. "p{text-align:justify}");
+ * LIBRI_CSS=app is the phone's own sheet at Libri's default settings (justified, hyphens, its line height), at the page's
+ * type size: a sweep with it sets the books as a reader first sees them.
  * LIBRI_SET=libri lays out in Libri's way of setting a book (LayoutSpec.libriSetting), as the reader's Chapter openings.
  * LIBRI_FIRST_FIT=1 sets every paragraph by first fit (the engine's fallback) instead of total fit, to compare;
  * LIBRI_HYPHENS=stand-in hyphenates with [StandInHyphens], a rough rule for timing the hyphenation path (the desk
@@ -39,7 +49,9 @@ fun main(args: Array<String>) {
     if (args.size < 2) { println("render <epub> <chapter> <page> <out.png> | bench <epub> <chapter> [runs] | book <epub> | search <epub> <words> | sweep <folder>"); return }
     val page = (System.getenv("LIBRI_PAGE") ?: "390,844,335.4375,748,3,16").split(',').map { it.toFloat() }
     val font = System.getenv("LIBRI_FONT")?.let { File(it) }?.takeIf { it.exists() } ?: File("app/src/main/assets/fonts/Literata.ttf")
-    val readerCss = System.getenv("LIBRI_CSS") ?: ""
+    val sheet = System.getenv("LIBRI_CSS")
+    fun sheetAt(fontSize: Float): String = if (sheet == "app") appSheet(fontSize) else sheet ?: ""
+    val readerCss = sheetAt(page[5])
     val hyphens = if (System.getenv("LIBRI_HYPHENS") == "stand-in") StandInHyphens else Hyphenator.None
     val spec = LayoutSpec(page[2], page[3], page[5], "serif", readerCss, "en", libriSetting = System.getenv("LIBRI_SET") == "libri")
     val left = (page[0] - page[2]) / 2f
@@ -140,7 +152,7 @@ fun main(args: Array<String>) {
             session.firstFitOnly = was
             println("line breaking, words shaped:          first fit %.3f ms, total fit %.3f ms (%.2f times; %d of %d paragraphs left to first fit)".format(median(firstLines), median(totalLines), median(totalLines) / median(firstLines), session.timing.firstFit, layout.paragraphs))
             val tm = session.timing
-            println("last layout by step: read %.2f parse %.2f styles %.2f layout %.2f paginate %.3f".format(tm.read, tm.parse, tm.styles, tm.layout, tm.paginate))
+            println("last layout by step: parse %.2f styles %.2f layout %.2f paginate %.3f".format(tm.parse, tm.styles, tm.layout, tm.paginate))
         }
         "book" -> {
             val text = AwtText(font)
@@ -154,9 +166,10 @@ fun main(args: Array<String>) {
                 println("round $round: ${session.book.chapterCount} chapters, $pages pages, $rows rows in %.0f ms (%d words shaped so far)".format((System.nanoTime() - t) / 1e6, session.words.size))
             }
         }
-        "sweep" -> Sweep.run(File(args[1]), font, readerCss, hyphens)
+        // A row wider than the page is a fault: the sweep then ends with status 1, for a script to stop on.
+        "sweep" -> if (Sweep.run(File(args[1]), font, ::sheetAt, hyphens, libri = spec.libriSetting) > 0) exitProcess(1)
         "open" -> Opening.open(File(args[1]), font, spec, args[2].toInt(), args.getOrNull(3)?.toDouble() ?: 0.5, args.getOrNull(4)?.toInt() ?: 10, hyphens)
-        "jump" -> Opening.jump(File(args[1]), font, spec, args[2].toInt(), args.getOrNull(3)?.toInt() ?: 10, hyphens)
+        "jump" -> Opening.jump(File(args[1]), font, spec, args[2].toInt(), args.getOrNull(3)?.toInt() ?: 10, hyphens, args.getOrNull(4)?.toDouble() ?: -1.0)
         "info" -> {
             val book = TextBooks.open(ChannelSource.of(File(args[1])), Name.interner())
             val d = book.details
@@ -169,8 +182,8 @@ fun main(args: Array<String>) {
             val book = TextBooks.open(ChannelSource.of(File(args[1])), Name.interner())
             for (round in 0..2) {
                 val t = System.nanoTime()
-                var first: libri.engine.book.SearchHit? = null
-                val total = libri.engine.place.Search(book).find(query, libri.engine.book.Reader.SEARCH_LIMIT) { if (first == null) first = it.firstOrNull(); true }
+                var first: SearchHit? = null
+                val total = Search(book).find(query, Reader.SEARCH_LIMIT) { if (first == null) first = it.firstOrNull(); true }
                 println("round $round: $total finds in ${book.chapterCount} chapters in %.0f ms".format((System.nanoTime() - t) / 1e6))
                 if (round == 0) first?.let { println("first: chapter ${it.chapter}, ${it.cfi}: ${it.excerpt}") }
             }
@@ -193,3 +206,8 @@ object StandInHyphens : Hyphenator {
         }
     }
 }
+
+/** The phone's own reader sheet (core ReaderCss) at Libri's default settings and type size `fontSize`, for LIBRI_CSS=app. */
+private fun appSheet(fontSize: Float): String = bookCss(DEFAULT_SETTINGS.copy(fontSize = fontSize.toDouble()),
+    listOf(BuiltInFont.LITERATA, BuiltInFont.SANS, BuiltInFont.BASKERVILLE, BuiltInFont.MERRIWEATHER, BuiltInFont.READERLY, BuiltInFont.LEXEND)
+        .associateWith { BookFont(it) })

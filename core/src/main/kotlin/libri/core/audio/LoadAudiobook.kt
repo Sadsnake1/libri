@@ -22,13 +22,13 @@ fun readsFiles(files: Files): ReadsFiles = object : ReadsFiles {
 }
 
 /**
- * The audiobook's files, judged by the one it starts with: as they are, or null where the player cannot open them at
- * all (access taken back, files moved).
+ * Whether the player can open the audiobook's files, judged by the one it starts with: false where it cannot open them
+ * at all (access taken back, files moved).
  */
-fun playableUris(files: ReadsFiles, tracks: List<String>, index: Int): List<String>? {
-    val first = tracks.getOrNull(index) ?: tracks.firstOrNull() ?: return null
+fun playable(files: ReadsFiles, tracks: List<String>, index: Int): Boolean {
+    val first = tracks.getOrNull(index) ?: tracks.firstOrNull() ?: return false
     // A phone that cannot say is taken at its word: the player tries.
-    return if (runCatching { files.canRead(first) }.getOrDefault(true)) tracks else null
+    return runCatching { files.canRead(first) }.getOrDefault(true)
 }
 
 /** Why a file of an audiobook would not open. */
@@ -45,9 +45,9 @@ enum class FileTrouble {
 fun fileTrouble(files: ReadsFiles, tracks: List<String>, index: Int): FileTrouble {
     if (tracks.isEmpty()) return FileTrouble.NO_ACCESS
     val at = index.coerceIn(0, tracks.size - 1)
-    if (playableUris(files, tracks, at) != null) return FileTrouble.NONE
+    if (playable(files, tracks, at)) return FileTrouble.NONE
     val others = listOf(at + 1, at - 1, 0, tracks.size - 1).distinct().filter { it in tracks.indices && it != at }
-    return if (others.any { playableUris(files, tracks, it) != null }) FileTrouble.GONE else FileTrouble.NO_ACCESS
+    return if (others.any { playable(files, tracks, it) }) FileTrouble.GONE else FileTrouble.NO_ACCESS
 }
 
 /**
@@ -63,12 +63,12 @@ fun startOf(book: AudiobookRecord, saved: SavedPosition?, recordSpeed: Float? = 
     return SavedPosition(index, positionMs, (floor(speed * 10.0 + 0.5) / 10).toFloat())
 }
 
-/** What the player is asked to open for an audiobook starting at `start`, its files as `uris` gives them (as stored when null). */
-fun openRequestOf(book: AudiobookRecord, start: SavedPosition, uris: List<String>?, chosen: Boolean = false): OpenRequest = OpenRequest(
+/** What the player is asked to open for an audiobook starting at `start`. */
+fun openRequestOf(book: AudiobookRecord, start: SavedPosition, chosen: Boolean = false): OpenRequest = OpenRequest(
     id = book.id,
     title = book.title,
     author = book.author,
-    items = book.tracks.mapIndexed { i, t -> AudioItem(uris?.getOrNull(i) ?: t.uri, t.title) },
+    items = book.tracks.map { t -> AudioItem(t.uri, t.title) },
     chapters = if (book.tracks.size == 1) book.marks.map { ChapterMark(it.title, it.startMs) } else emptyList(),
     startIndex = start.index,
     startMs = start.positionMs,
@@ -96,10 +96,10 @@ fun loadAudiobook(
 ): LoadedAudiobook? {
     val start = at ?: startOf(book, if (book.startOver) null else audio.savedPosition(book.id), recordSpeed)
     if (canceled()) return null
-    val uris = playableUris(files, book.tracks.map(AudioTrack::uri), start.index)
+    val readable = playable(files, book.tracks.map(AudioTrack::uri), start.index)
     if (canceled()) return null
-    val state = audio.open(openRequestOf(book, start, uris, chosen = at != null))
-    return LoadedAudiobook(state, uris != null)
+    val state = audio.open(openRequestOf(book, start, chosen = at != null))
+    return LoadedAudiobook(state, readable)
 }
 
 /** How close to the last file's end a stopped player counts as at the end of the book, in ms. */

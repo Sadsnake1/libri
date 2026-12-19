@@ -11,7 +11,6 @@ import libri.core.stats.MAX_PAGE_MS
 import libri.core.stats.Stats
 import libri.core.stats.StatsData
 import libri.core.stats.StatsKind
-import libri.core.stats.StatsRange
 import libri.core.stats.chartTime
 import libri.core.stats.dayKey
 import libri.core.stats.formatDuration
@@ -19,9 +18,8 @@ import libri.core.stats.hasAny
 import libri.core.stats.isActive
 import libri.core.stats.monthRecord
 import libri.core.stats.parseStats
-import libri.core.stats.rangeStats
-import libri.core.stats.shortLeft
 import libri.core.stats.statsJson
+import libri.core.stats.weekStats
 import libri.core.util.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -315,74 +313,22 @@ class StatsTest {
         "2025-12-31" to day(45, 45), // last year
     )
 
-    @Test fun givesTheLastSevenDaysAPointADayTodayTheLastWithReadingAndListeningApart() {
-        val s = rangeStats(d, StatsRange.LAST_7, TUESDAY, zone = ZONE)
-        assertEquals(listOf("2026-11-11", "2026-11-12", "2026-11-13", "2026-11-14", "2026-11-15", "2026-11-16", "2026-11-17"), s.points.map { dayKey(it.date, ZONE) })
-        assertEquals(listOf(true, false, 30 * MIN, 10 * MIN), s.points[6].let { listOf(it.current, it.future, it.read, it.listen) })
-        assertEquals(listOf(false, false, 20 * MIN, 0L), s.points[5].let { listOf(it.current, it.future, it.read, it.listen) })
-        assertEquals(listOf(false, false, 0L, 50 * MIN), s.points[0].let { listOf(it.current, it.future, it.read, it.listen) })
-        assertTrue("no day to come", s.points.none { it.future })
-        assertEquals(50 * MIN, s.read)
-        assertEquals(60 * MIN, s.listen)
-        assertEquals(20, s.pages)
-        assertEquals(7, s.days)
-        // Three days with time, 110 minutes; the seven days before had 119 over two days.
-        assertEquals(3, s.activeDays)
-        assertEquals(110.0 / 3 * MIN, s.average, 0.01)
-        assertEquals(119.0 / 2 * MIN, s.previousAverage, 0.01)
-        // 20 pages in 50 minutes of reading.
-        assertEquals(24, s.pagesPerHour)
-    }
-
-    @Test fun countsOnlyWhatIsShownWhenBooksOrAudiobooksAreOff() {
-        val books = rangeStats(d, StatsRange.LAST_7, TUESDAY, StatsKind.READ, ZONE)
-        assertEquals(2, books.activeDays)
-        assertEquals(25.0 * MIN, books.average, 0.0)
-        val listening = rangeStats(d, StatsRange.LAST_7, TUESDAY, StatsKind.LISTEN, ZONE)
-        assertEquals(2, listening.activeDays)
-        assertEquals(30.0 * MIN, listening.average, 0.0)
-    }
-
     @Test fun givesThisWeekMondayToSundayTheDaysToComeMarked() {
-        val s = rangeStats(d, StatsRange.WEEK, TUESDAY, zone = ZONE)
+        val s = weekStats(d, TUESDAY, ZONE)
         assertEquals(listOf("2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22"), s.points.map { dayKey(it.date, ZONE) })
         assertEquals(listOf(false, false, 20 * MIN), s.points[0].let { listOf(it.current, it.future, it.read) })
-        assertTrue("today", s.points[1].current)
+        assertEquals(listOf(true, false, 30 * MIN, 10 * MIN), s.points[1].let { listOf(it.current, it.future, it.read, it.listen) })
         assertTrue("the rest to come", s.points.drop(2).all { it.future })
         assertEquals(50 * MIN, s.read)
-        assertEquals(2, s.days)
+        assertEquals(10 * MIN, s.listen)
     }
 
-    @Test fun givesThisMonthAPointADayTheDaysToComeMarkedAgainstAllOfLastMonth() {
-        val s = rangeStats(d, StatsRange.MONTH, TUESDAY, zone = ZONE)
-        assertEquals(30, s.points.size)
-        assertTrue(s.points[16].current)
-        assertFalse(s.points[16].future)
-        assertTrue(s.points[17].future)
-        assertEquals((30 + 20 + 99 + 10 + 40) * MIN, s.read)
-        assertEquals(17, s.days)
-        assertEquals(90.0 * MIN, s.previousAverage, 0.0)
-    }
-
-    @Test fun givesThisYearAPointAMonthAgainstAllOfLastYear() {
-        val s = rangeStats(d, StatsRange.YEAR, TUESDAY, zone = ZONE)
-        assertEquals(12, s.points.size)
-        assertEquals(listOf(15 * MIN, 0L), listOf(s.points[0].read, s.points[0].listen))
-        assertEquals(listOf(60 * MIN, 30 * MIN), listOf(s.points[9].read, s.points[9].listen))
-        assertTrue(s.points[10].current)
-        assertFalse(s.points[10].future)
-        assertEquals((30 + 20 + 99 + 10 + 40) * MIN, s.points[10].read)
-        assertTrue(s.points[11].future)
-        assertEquals(321, s.days)
-        assertEquals(90.0 * MIN, s.previousAverage, 0.0)
-    }
-
-    @Test fun hasTheRightNumberOfDaysInFebruaryAndAQuietAverageWithoutDays() {
-        val feb = rangeStats(data(), StatsRange.MONTH, moment(2028, 1, 10), zone = ZONE)
-        assertEquals(29, feb.points.size)
-        assertEquals(0.0, feb.average, 0.0)
-        assertEquals(0, feb.activeDays)
-        assertNull(feb.pagesPerHour)
+    @Test fun givesAWeekThatBeganLastMonthItsDaysFromThatMonth() {
+        // Sunday 6 December 2026: its week began on Monday 30 November.
+        val sunday = weekStats(data("2026-11-30" to day(5)), moment(2026, 11, 6, 12), ZONE)
+        assertEquals("2026-11-30", dayKey(sunday.points[0].date, ZONE))
+        assertEquals(5 * MIN, sunday.read)
+        assertTrue(sunday.points[6].current)
     }
 
     @Test fun knowsWhetherAnythingIsCountedForEitherKind() {
@@ -394,8 +340,8 @@ class StatsTest {
     // From 'the Stats page': the times written short (the chart's own words are the app's).
 
     @Test fun writesTheTimeLeftShortAndAChartsTimes() {
-        assertEquals("27h 59", shortLeft((27 * 60 + 59) * MIN + 30_000))
-        assertEquals("42 min", shortLeft(42 * MIN))
+        assertEquals("27h 59", formatDuration((27 * 60 + 59) * MIN + 30_000))
+        assertEquals("42 min", formatDuration(42 * MIN))
         assertEquals("58m", chartTime(58 * MIN))
         assertEquals("1h 22", chartTime(82 * MIN))
     }

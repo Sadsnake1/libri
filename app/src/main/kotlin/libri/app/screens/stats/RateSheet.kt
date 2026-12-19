@@ -30,7 +30,6 @@ import libri.app.kit.Strings
 import libri.app.kit.Tokens
 import libri.app.kit.WideKey
 import libri.app.kit.libri
-import libri.app.kit.shapeRoom
 import libri.app.kit.textPaint
 import libri.app.shell.Sheet
 import libri.core.model.Review
@@ -38,18 +37,26 @@ import libri.core.stats.FinishedInclude
 import libri.core.stats.FinishedItem
 import libri.core.stats.FinishedPeriod
 import libri.core.stats.dayOf
+import libri.core.stats.reviewToSave
 import libri.core.stats.starsLabel
 import libri.core.stats.tapStar
 import libri.core.util.keepTogether
 import libri.core.util.shortDate
 
-/** The Rate sheet: [RateForm], a ⋮ menu and Save. `after` runs once the review is saved or removed, or the book is marked unfinished. */
+/**
+ * The Rate sheet: [RateForm] and a ⋮ menu; no Save: what was changed is saved as the sheet closes. `after` runs
+ * once the review is saved or removed, or the book is marked unfinished.
+ */
 class RateSheet(private val item: FinishedItem, private val record: Record, private val after: () -> Unit) : Sheet() {
     /** What the sheet needs of the item's record: its review, how far it is, and whether it can go back to the shelf. */
     class Record(val review: Review?, val progress: Double, val canUnfinish: Boolean)
 
     private lateinit var form: RateForm
     private var saving = false
+    /** A menu action took care of the review (saved, removed, unfinished): closing saves nothing more. */
+    private var handled = false
+    /** The review as saved last: the record's, then what closing or leaving Libri saved. */
+    private var last: Review? = record.review
 
     override fun create(context: Context): View {
         val frame = FrameLayout(context)
@@ -57,7 +64,7 @@ class RateSheet(private val item: FinishedItem, private val record: Record, priv
         form = RateForm(context, CoverSubject.of(item), item.title, item.author, item.narrator, record.review, item.finishedOn)
         val top = FrameLayout(context).apply { clipChildren = false; clipToPadding = false }
         top.addView(form, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Tokens.dp(context, 6f) })
-        val menu = menuItems(context)
+        val menu = menuItems()
         if (menu.isNotEmpty()) {
             val more = Key(context, Icon.More, Strings.Stats.MORE)
             more.onTap {
@@ -71,9 +78,8 @@ class RateSheet(private val item: FinishedItem, private val record: Record, priv
             })
         }
         panel.body.addView(top, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        val save = WideKey(context, Strings.Stats.SAVE, chevron = false).also { it.strong = true }
-        save.onTap { saveAndClose(form.review()) }
-        panel.body.addView(save,
+        // The day at the foot, its key opening the calendar over it; no Save: closing saves.
+        panel.body.addView(dateAndKey(context, form, null),
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Tokens.dp(context, Tokens.S4) })
         frame.addView(panel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         return frame
@@ -81,7 +87,7 @@ class RateSheet(private val item: FinishedItem, private val record: Record, priv
 
     private class MenuItem(val words: String, val icon: Icon, val sub: String?, val act: () -> Unit)
 
-    private fun menuItems(context: Context): List<MenuItem> {
+    private fun menuItems(): List<MenuItem> {
         val out = ArrayList<MenuItem>()
         val current = record.review
         if (record.canUnfinish) {
@@ -93,8 +99,30 @@ class RateSheet(private val item: FinishedItem, private val record: Record, priv
         return out
     }
 
+    /** Closed by Back, a swipe or a tap outside: stars or a day changed are saved, with the toast Save gave. */
+    override fun onClose() = saveChanged(told = true)
+
+    /** Libri left with the sheet open: saved as closing would, quietly, before the library's copies are written. */
+    override fun onPause() = saveChanged(told = false)
+
+    /** Stars or a day changed since the last save are saved ([reviewToSave]); `told`: with the toast Save gave. */
+    private fun saveChanged(told: Boolean) {
+        if (handled || saving) return
+        val before = last
+        val review = reviewToSave(before, form.review()) ?: return
+        last = review
+        val app = host.app
+        val h = host
+        app.threads.load({ runCatching { FinishedParts.saveReview(app, item, review) } }) { result ->
+            if (result.isFailure) { last = before; h.toast(Strings.Stats.NOT_SAVED); return@load }
+            if (told) h.toast(Strings.Stats.SAVED)
+            after()
+        }
+    }
+
     private fun saveAndClose(review: Review?, then: (() -> Unit)? = null) {
         if (saving) return
+        handled = true
         saving = true
         val app = host.app
         val h = host
@@ -109,6 +137,7 @@ class RateSheet(private val item: FinishedItem, private val record: Record, priv
     }
 
     private fun saveAndShare() {
+        handled = true
         val h = host
         val open = { h.screens.push(ShareScreen(ShareStart(FinishedPeriod.YEAR, 0, FinishedInclude.BOTH, one = item.key))) }
         val review = form.review()
@@ -120,6 +149,7 @@ class RateSheet(private val item: FinishedItem, private val record: Record, priv
     /** What was entered is kept (a review stays on the record), then the book goes back to the shelf. */
     private fun saveAndUnfinish() {
         if (saving) return
+        handled = true
         val current = record.review
         val review = form.review()
         val changed = review.stars != (current?.stars ?: 0.0) || (current != null && review.finishedOn != current.finishedOn)
@@ -174,7 +204,8 @@ class RateForm(
 ) : LinearLayout(context) {
     private val stars = StarRow(context, current?.stars ?: 0.0)
     private var day: Long = dayOf(if (current != null && current.finishedOn > 0) current.finishedOn else finishedOn)
-    private val datePill = WideKey(context, "", icon = Icon.Calendar, chevron = false)
+    /** Told the day's words when another day is picked, for the key at the sheet's foot that shows them. */
+    var onDay: ((String) -> Unit)? = null
     /** A review's written line: kept in the record as it is, shown nowhere. */
     private val kept = current?.line ?: ""
 
@@ -211,12 +242,10 @@ class RateForm(
             maxLines = 1
             gravity = Gravity.CENTER
         }, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        val dayRow = WrapRow(context, Tokens.dp(context, Tokens.S4), Tokens.dp(context, Tokens.S3))
-        dayRow.addView(datePill)
-        addView(dayRow, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Tokens.dp(context, Tokens.S3) })
-        datePill.text = keepTogether(Strings.Stats.finishedOn(shortDate(day)))
-        datePill.onTap { pickDay() }
     }
+
+    /** "Finished 25 Nov 2026", the year always said. */
+    fun dateWords(): String = keepTogether(Strings.Stats.finishedOn(shortDate(day, withYear = true)))
 
     private fun byLine(context: Context, words: String) = Label(context, Tokens.KEY_TEXT, muted = true).apply {
         text = words
@@ -224,81 +253,22 @@ class RateForm(
         setPadding(0, Tokens.dp(context, 2f), 0, 0)
     }
 
-    /** The day picker under the day's key, which opens and closes it. */
+    /** The day picker at the form's end, over the sheet's foot row whose date key opens and closes it. */
     private var days: DayPicker? = null
 
-    private fun pickDay() {
+    fun pickDay() {
         days?.let { removeView(it); days = null; return }
         val picker = DayPicker(context, day, System.currentTimeMillis()) { picked ->
             day = picked
-            datePill.text = keepTogether(Strings.Stats.finishedOn(shortDate(day)))
+            onDay?.invoke(dateWords())
         }
         days = picker
-        addView(picker, indexOfChild(datePill.parent as View) + 1,
-            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Tokens.dp(context, Tokens.S3) })
+        addView(picker, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Tokens.dp(context, Tokens.S4) })
     }
 
     fun review(): Review = Review(stars.value, day, kept)
 
     fun onStars(action: (Double) -> Unit) { stars.onChange = action }
-}
-
-/** Views in a centered row that wraps. A raised part is placed by its shape: the room round it (shapeRoom) is left out of the sums. */
-class WrapRow(context: Context, private val gapX: Int, private val gapY: Int) : ViewGroup(context) {
-    init {
-        clipChildren = false
-        clipToPadding = false
-    }
-
-    private val View.shapeW: Int get() = measuredWidth - 2 * shapeRoom
-    private val View.shapeH: Int get() = measuredHeight - 2 * shapeRoom
-
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val most = MeasureSpec.getSize(widthMeasureSpec)
-        var lineW = 0
-        var lineH = 0
-        var total = 0
-        for (i in 0 until childCount) {
-            val c = getChildAt(i)
-            c.measure(MeasureSpec.makeMeasureSpec(most + 2 * c.shapeRoom, MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
-            val add = if (lineW == 0) c.shapeW else lineW + gapX + c.shapeW
-            if (add > most && lineW > 0) {
-                total += lineH + gapY
-                lineW = c.shapeW
-                lineH = c.shapeH
-            } else {
-                lineW = add
-                lineH = max(lineH, c.shapeH)
-            }
-        }
-        setMeasuredDimension(most, total + lineH)
-    }
-
-    // Laid out when the sheet's choices change, not each frame: its lines are made then.
-    @SuppressLint("DrawAllocation")
-    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        val most = r - l
-        val lines = ArrayList<MutableList<View>>()
-        var lineW = 0
-        for (i in 0 until childCount) {
-            val c = getChildAt(i)
-            val add = if (lineW == 0) c.shapeW else lineW + gapX + c.shapeW
-            if (add > most && lineW > 0 || lines.isEmpty()) { lines += mutableListOf(c); lineW = c.shapeW } else { lines.last() += c; lineW = add }
-        }
-        var y = 0
-        for (line in lines) {
-            val w = line.sumOf { it.shapeW } + gapX * (line.size - 1)
-            val h = line.maxOf { it.shapeH }
-            var x = (most - w) / 2
-            for (c in line) {
-                val room = c.shapeRoom
-                val top = y + (h - c.shapeH) / 2 - room
-                c.layout(x - room, top, x - room + c.measuredWidth, top + c.measuredHeight)
-                x += c.shapeW + gapX
-            }
-            y += h + gapY
-        }
-    }
 }
 
 /**
@@ -475,5 +445,35 @@ class StarRow(context: Context, start: Double) : View(context) {
             val angle = Math.toRadians(degrees.toDouble())
             (cos(angle) * distance).roundToInt() to (sin(angle) * distance).roundToInt()
         }
+    }
+}
+
+/**
+ * The foot of a rating sheet: the day finished, a key that opens the calendar, and `key` beside it
+ * or none (no Save or Done: the sheets save as they close). `form` is the form the day belongs to, asked each time: the
+ * one in front, where they page.
+ */
+internal fun dateAndKey(context: Context, form: () -> RateForm?, key: View?): DateRow = DateRow(context, form, key)
+
+internal fun dateAndKey(context: Context, form: RateForm, key: View?): DateRow = DateRow(context, { form }, key)
+
+internal class DateRow(context: Context, private val form: () -> RateForm?, key: View?) : LinearLayout(context) {
+    private val date = WideKey(context, "", icon = Icon.Calendar, chevron = false)
+
+    init {
+        orientation = HORIZONTAL
+        clipChildren = false
+        clipToPadding = false
+        date.onTap { form()?.pickDay() }
+        addView(date, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (key != null) addView(key, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = Tokens.dp(context, Tokens.S3) })
+        follow()
+    }
+
+    /** Shows the day of the form in front, and follows its picks. */
+    fun follow() {
+        val f = form() ?: return
+        date.text = f.dateWords()
+        f.onDay = { words -> date.text = words }
     }
 }

@@ -69,6 +69,15 @@ class TextLanguageTest {
         assertEquals("de", TextLanguage.checked("es", german))
     }
 
+    /** Made up for the test: plain Romanian of everyday words. */
+    private val romanian = page("Bătrânul a mers la marginea râului și s-a uitat în apă. Era frig, iar el nu mâncase nimic de " +
+        "dimineață. Câinele lui era lângă el și se uita la păsări, care zburau pe deasupra casei din vale. Nu mai era nimeni pe drum.")
+
+    @Test fun aRomanianTextMarkedEnglishIsRomanian() {
+        assertEquals("ro", TextLanguage.checked("en", romanian))
+        assertEquals("ro", TextLanguage.checked("ro", romanian))
+    }
+
     @Test fun aCyrillicTextMarkedEnglishIsRussianOrUkrainianByItsLetters() {
         assertEquals("ru", TextLanguage.checked("en", russian))
         assertEquals("uk", TextLanguage.checked("en", ukrainian))
@@ -99,7 +108,7 @@ class TextLanguageTest {
 
     @Test fun aShortSampleLeavesTheTag() {
         assertEquals("ru", TextLanguage.checked("ru", "The end."))
-        assertNull(TextLanguage.guess("The end."))
+        assertNull(TextLanguage.guess("The end.", ""))
     }
 
     @Test fun neighborLanguagesAreToldApartOnlyWhenTheStatedOnesWordsAreScarce() {

@@ -2,20 +2,16 @@ package libri.app.screens.settings
 
 import android.content.Context
 import android.graphics.Typeface
-import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup
-import android.widget.LinearLayout
 import libri.app.kit.Confirm
 import libri.app.kit.Icon
-import libri.app.kit.IconMark
+import libri.app.kit.JoinedRows
 import libri.app.kit.Label
 import libri.app.kit.Row
-import libri.app.kit.SmallBox
+import libri.app.kit.ShowRow
 import libri.app.kit.Strings
 import libri.app.kit.TickRow
 import libri.app.kit.Tokens
-import libri.app.kit.group
+import libri.app.kit.WideKey
 import libri.app.shell.App
 import libri.core.library.folderPath
 import libri.core.reader.BuiltInFont
@@ -63,35 +59,23 @@ class FontsPage : SettingsPage(Strings.Settings.FONTS) {
         heading(w.FONTS_FOLDER)
         if (folder == null) {
             add(Label(context, Tokens.BODY, muted = true).apply { text = w.FONTS_NONE })
-            add(boxed(context, listOf(Row(context, w.CHOOSE_FOLDER, icon = Icon.FolderAdd).apply { onTap { choose() } })), Tokens.S4)
+            add(JoinedRows(context).apply { row(Row(context, w.CHOOSE_FOLDER, icon = Icon.FolderAdd).apply { onTap { choose() } }) }, Tokens.S4)
         } else {
-            val side = Tokens.dp(context, 10f)
-            val row = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(side, side, side, 0)
-            }
-            row.addView(IconMark(context, Icon.Folder))
-            val text = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-            text.addView(Label(context, Tokens.BODY).apply { this.text = folder.name }.oneLine())
-            text.addView(Label(context, Tokens.SMALL, muted = true).apply { this.text = folderPath(folder.uri) })
-            row.addView(text, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = Tokens.dp(context, Tokens.S4) })
-            // Change and Remove under the name, in line with it: a phone's width leaves the path no room beside them.
-            val boxes = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(side + Tokens.dp(context, 20f + Tokens.S4), Tokens.dp(context, Tokens.S4), 0, side)
-                clipChildren = false
-                clipToPadding = false
-            }
-            boxes.addView(SmallBox(context, if (readable) w.CHANGE else w.CHOOSE_AGAIN).apply { onTap { choose() } })
-            boxes.addView(SmallBox(context, w.REMOVE).apply { onTap { remove(folder.name, folder.uri) } },
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = Tokens.dp(context, Tokens.S3) })
-            add(boxed(context, listOf(row, boxes)))
-            if (!readable) quiet(w.FONTS_LOST)
+            // The folder, the warning when Libri can no longer read it (in the text's color, with its mark), its two keys.
+            val box = JoinedRows(context)
+            box.row(ShowRow(context, folder.name, folderPath(folder.uri), icon = Icon.Folder))
+            if (!readable) box.row(ShowRow(context, w.FONTS_LOST, icon = Icon.Warning))
+            box.cells(
+                WideKey(context, if (readable) w.CHANGE else w.CHOOSE_AGAIN, chevron = false).apply { onTap { choose() } } to 1f,
+                WideKey(context, w.REMOVE, chevron = false).apply { onTap { remove(folder.name, folder.uri) } } to 1f,
+            )
+            add(box)
         }
 
         heading(w.WITH_LIBRI)
-        add(boxed(context, SHIPPED_ORDER.map { font -> fontRow(context, font, FONT_LABELS.getValue(font), null, null) { app.fonts.shippedFace(font) } }))
+        add(JoinedRows(context).apply {
+            for (font in SHIPPED_ORDER) row(fontRow(context, font, FONT_LABELS.getValue(font), null, null) { app.fonts.shippedFace(font) })
+        })
 
         if (folder != null) {
             val families = app.fonts.families()
@@ -100,22 +84,18 @@ class FontsPage : SettingsPage(Strings.Settings.FONTS) {
             } else {
                 heading(w.fontsFound(families.size))
                 val shown = if (allShown) families else families.take(FIRST_FAMILIES)
-                val rows = ArrayList<View>()
-                for (f in shown) rows += fontRow(context, CUSTOM_PREFIX + f.family, f.family, w.styles(f.faces.size), f.family) { app.fonts.labelFace(f.family) }
+                val box = JoinedRows(context)
+                for (f in shown) box.row(fontRow(context, CUSTOM_PREFIX + f.family, f.family, w.styles(f.faces.size), f.family) { app.fonts.labelFace(f.family) })
                 val more = families.size - shown.size
                 if (more > 0) {
-                    rows += Row(context, w.andMore(more)).apply {
+                    box.row(Row(context, w.andMore(more), dish = false).apply {
                         contentDescription = w.showOthers(more)
                         onTap { allShown = true; render() }
-                    }
+                    })
                 }
-                add(boxed(context, rows))
+                add(box)
             }
         }
-    }
-
-    private fun boxed(context: Context, rows: List<View>): View = group(context).apply {
-        for (r in rows) addView(r, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
     /** A font's tick row: ticked while it is on the reading list, its name in its own face once that is read. */
@@ -195,7 +175,7 @@ class FontsPage : SettingsPage(Strings.Settings.FONTS) {
         const val FIRST_FAMILIES = 4
 
         /** The shipped fonts in the order every list shows them. */
-        val SHIPPED_ORDER = listOf(BuiltInFont.LITERATA, BuiltInFont.LIBRON, BuiltInFont.READERLY, BuiltInFont.BASKERVILLE, BuiltInFont.MERRIWEATHER, BuiltInFont.SANS,
+        val SHIPPED_ORDER = listOf(BuiltInFont.LITERATA, BuiltInFont.READERLY, BuiltInFont.BASKERVILLE, BuiltInFont.MERRIWEATHER, BuiltInFont.SANS,
             BuiltInFont.LEXEND, BuiltInFont.PHONE)
     }
 }

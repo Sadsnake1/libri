@@ -11,10 +11,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
+import java.util.Locale
 import java.util.Random
 
 /**
- * Strangers' files beside the books of text (H9), made in code: comics and PDFs, a few hundred each, broken on purpose
+ * Strangers' files beside the books of text, made in code: comics and PDFs, a few hundred each, broken on purpose
  * (lying sizes, thousands of entries, loops, lying lengths, deep nesting) and at random (bytes changed, the file cut).
  * Each is read as far as it goes. A comic may refuse itself as the book's fault (BookError); a PDF's outline, links and
  * scans give what they can. Anything else is a fault of the reader, listed by its case.
@@ -22,7 +23,7 @@ import java.util.Random
 class StrangeFilesTest {
     private fun cbz(pages: Int, info: Boolean = true): ByteArray {
         val entries = LinkedHashMap<String, ByteArray>()
-        for (i in 1..pages) entries["p%03d.png".format(java.util.Locale.US, i)] = OtherBooks.png(40, 60)
+        for (i in 1..pages) entries["p%03d.png".format(Locale.US, i)] = OtherBooks.png(40, 60)
         if (info) entries["ComicInfo.xml"] = "<ComicInfo><Title>Made</Title><Manga>YesAndRightToLeft</Manga></ComicInfo>".toByteArray()
         return Books.zip(entries, stored = entries.keys.filter { it.endsWith(".png") }.toSet())
     }
@@ -83,7 +84,7 @@ class StrangeFilesTest {
         val last = objects.keys.maxOrNull() ?: 0
         val xref = out.size()
         w("xref\n0 ${last + 1}\n0000000000 65535 f \n")
-        for (n in 1..last) w(if (n in offsets) String.format(java.util.Locale.US, "%010d 00000 n \n", offsets[n]) else "0000000000 00000 f \n")
+        for (n in 1..last) w(if (n in offsets) String.format(Locale.US, "%010d 00000 n \n", offsets[n]) else "0000000000 00000 f \n")
         w("trailer << /Size ${last + 1} /Root 1 0 R $trailer >>\nstartxref\n$xref\n%%EOF\n")
         return out.toByteArray()
     }
@@ -117,7 +118,7 @@ class StrangeFilesTest {
             val t0 = System.nanoTime()
             pdfRead(bytes)?.let { faults += "$case: $it" }
             val s = (System.nanoTime() - t0) / 1e9
-            if (s > 2.0) faults += "$case: took %.1f s".format(java.util.Locale.US, s)
+            if (s > 2.0) faults += "$case: took %.1f s".format(Locale.US, s)
         }
         val seed = pdf(seedObjects)
         check("the seed", seed)

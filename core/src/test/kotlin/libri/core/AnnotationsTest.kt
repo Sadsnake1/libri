@@ -4,10 +4,13 @@ import libri.core.model.Bookmark
 import libri.core.platform.MemoryStorage
 import libri.core.reader.Annotations
 import libri.core.reader.ExportedHighlight
+import libri.core.reader.HighlightColor
+import libri.core.reader.HighlightLine
 import libri.core.reader.HighlightPick
 import libri.core.reader.annotationId
 import libri.core.reader.bookmarkOnPage
 import libri.core.reader.exportFileName
+import libri.core.reader.highlightLine
 import libri.core.reader.highlightsMarkdown
 import libri.core.reader.openPick
 import libri.core.reader.parseBookmark
@@ -61,6 +64,15 @@ class AnnotationsTest {
         assertEquals("b", bookmarkOnPage(marks, 0.29, 0.31)?.id)
         assertNull(bookmarkOnPage(marks, 0.11, 0.2))
         assertEquals("a", bookmarkOnPage(marks, 0.1, 0.1)?.id)
+    }
+
+    @Test fun eachColorHasItsOwnLineOnAGrayScreen() {
+        assertEquals(HighlightLine.SOLID, highlightLine(HighlightColor.YELLOW))
+        assertEquals(HighlightLine.DASHED, highlightLine(HighlightColor.PINK))
+        assertEquals(HighlightLine.DOTTED, highlightLine(HighlightColor.GREEN))
+        // A color not offered is drawn yellow (ReaderLook's highlightColor), and so gets yellow's line.
+        assertEquals(HighlightLine.SOLID, highlightLine("purple"))
+        assertEquals(HighlightLine.SOLID, highlightLine(""))
     }
 }
 

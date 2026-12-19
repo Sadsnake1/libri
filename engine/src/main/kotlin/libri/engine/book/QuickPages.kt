@@ -16,12 +16,22 @@ import libri.engine.xml.Dom
 internal fun Reader.quick(r: Int, fraction: Double): Boolean {
     val idx = index!!
     if (!idx.complete) return fraction <= 0.0 && quickTo(r, Place(progress.chapterAt(0.0), 0, 0))
-    val s = spec!!
-    val l = scratch
     val c = progress.chapterAt(fraction)
     val n = idx.pagesIn(c)
-    if (n <= 0) return false
-    val p = Math.round(progress.within(fraction, c) * n).toInt().coerceIn(0, n - 1)
+    return n > 0 && quickPage(r, c, Math.round(progress.within(fraction, c) * n).toInt().coerceIn(0, n - 1))
+}
+
+/**
+ * Page `p` of chapter `c`, a chapter not laid out yet, handed over from the paragraph the complete index says it starts
+ * in. False when it cannot be made; nothing has been shown then.
+ */
+internal fun Reader.quickPage(r: Int, c: Int, p: Int): Boolean {
+    if (r != request.get() || layouts[c] != null || c in unreadable) return false
+    val idx = index!!
+    val n = idx.pagesIn(c)
+    if (p !in 0 until n) return false
+    val s = spec!!
+    val l = scratch
     val paragraph = idx.paragraphOf(c, p)
     val skip = idx.rowsBefore(c, p)
     // The rows before the page (a guessed height) plus a page and a half; when short, once more three times as far.
@@ -29,7 +39,7 @@ internal fun Reader.quick(r: Int, fraction: Double): Boolean {
     var first = -1
     var end = -1
     for (attempt in 0 until 2) {
-        live!!.layout(c, s, l, paragraph, reach, tree = treeOf(c))
+        if (!laysOut(c) { live!!.layout(c, s, l, paragraph, reach, tree = it) }) return false
         first = rowOfParagraph(l, paragraph, skip)
         end = if (p + 1 < n) rowOfParagraph(l, idx.paragraphOf(c, p + 1), idx.rowsBefore(c, p + 1)) else if (l.complete) l.rowCount else -1
         if ((first >= 0 && end > first) || l.complete) break
@@ -46,6 +56,9 @@ internal fun Reader.quick(r: Int, fraction: Double): Boolean {
     page = p
     return true
 }
+
+/** The quick page of place `at`: from its chapter's start when the text before it is short ([quickTo]), else from its own paragraph ([quickAt]). */
+internal fun Reader.quickPlace(r: Int, at: Place): Boolean = if (shortBefore(at)) quickTo(r, at) else quickAt(r, at)
 
 /** Whether the text of `at`'s chapter before `at` is short enough to lay out at an opening ([QUICK_EXACT_CHARS]). */
 internal fun Reader.shortBefore(at: Place): Boolean {

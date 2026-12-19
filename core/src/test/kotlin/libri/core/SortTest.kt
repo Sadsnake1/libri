@@ -78,15 +78,7 @@ class SortTest {
         assertEquals(listOf("a", "b"), sorted(items, "progress").map { it.id })
     }
 
-    // describe('sortShelf: unread first')
-
-    @Test fun putsBooksNeverOpenedFirstNewestAddedFirstThenTheRestAsRecentlyRead() {
-        fun b(title: String, added: Long, opened: Long?) = Item(title = title, added = added, opened = opened, progress = if (opened != null && opened != 0L) 0.3 else 0.0)
-        val shelf = listOf(b("Read long ago", 1, 5), b("Old new", 2, null), b("Read today", 3, 50), b("Fresh new", 4, null))
-        assertEquals(listOf("Fresh new", "Old new", "Read today", "Read long ago"), sorted(shelf, "unread").map { it.title })
-    }
-
-    // describe('the index rail, author headings, Status')
+    // describe('the index rail, author headings, Status'): the filing letter and the author sort
 
     private fun b(title: String, author: String, added: Long, opened: Long?, progress: Double) =
         Item(title = title, author = author, added = added, opened = opened, progress = progress)
@@ -105,11 +97,6 @@ class SortTest {
     @Test fun sortsByTitleWithTheHashTitlesAfterZ() {
         val shelf = listOf(b("1984", "", 1, null, 0.0), b("Zorba", "", 2, null, 0.0), b("Ἰλιάς", "", 3, null, 0.0), b("Anna Karenina", "", 4, null, 0.0))
         assertEquals(listOf("Anna Karenina", "Zorba", "1984", "Ἰλιάς"), sorted(shelf, "title").map { it.title })
-    }
-
-    @Test fun sortsByStatusBeingReadTheLatestFirstNotStartedTheNewestAddedFirstFinished() {
-        val shelf = listOf(b("Done", "", 1, 40, 1.0), b("Old new", "", 2, null, 0.0), b("Reading long ago", "", 3, 5, 0.3), b("Fresh new", "", 4, null, 0.0), b("Reading today", "", 5, 50, 0.2))
-        assertEquals(listOf("Reading today", "Reading long ago", "Fresh new", "Old new", "Done"), sorted(shelf, "status").map { it.title })
     }
 
     @Test fun filesAuthorsUnderHashAfterZBooksWithoutOneLast() {
@@ -157,10 +144,10 @@ class SortTest {
 
     @Test fun offersSixSortOrdersSimplerAndReadsTheTwoThatWentAsTheNearestKept() {
         assertEquals(listOf("recent", "added", "title", "author", "progress", "size"), SHELF_SORT_MENU)
-        assertEquals(listOf("Last read", "Date added", "Title", "Author", "Progress", "File size"), SHELF_SORT_MENU.map { SHELF_SORT_LABELS[it] })
+        assertEquals(listOf("Read", "Date", "Title", "Author", "Progress", "File size"), SHELF_SORT_MENU.map { SHELF_SORT_LABELS[it] })
         assertEquals("progress", parseShelfSort("status", "recent"))
         assertEquals("recent", parseShelfSort("unread", "title"))
-        assertEquals("Last played", shelfSortLabel("recent", true))
+        assertEquals("Played", shelfSortLabel("recent", true))
         assertEquals("Title", shelfSortLabel("title", true))
     }
 
@@ -199,9 +186,9 @@ class SortTest {
         val both = listOf(false, true)
         assertEquals(listOf("Title, A to Z", "Title, Z to A"), both.map { sortWords("title", it, false) })
         assertEquals(listOf("Author, A to Z", "Author, Z to A"), both.map { sortWords("author", it, false) })
-        assertEquals(listOf("Last read, newest first", "Last read, oldest first"), both.map { sortWords("recent", it, false) })
-        assertEquals("Last played, oldest first", sortWords("recent", true, true))
-        assertEquals(listOf("Date added, newest first", "Date added, oldest first"), both.map { sortWords("added", it, false) })
+        assertEquals(listOf("Read, newest first", "Read, oldest first"), both.map { sortWords("recent", it, false) })
+        assertEquals("Played, oldest first", sortWords("recent", true, true))
+        assertEquals(listOf("Date, newest first", "Date, oldest first"), both.map { sortWords("added", it, false) })
         assertEquals(listOf("Progress, most first", "Progress, least first"), both.map { sortWords("progress", it, false) })
         assertEquals(listOf("File size, largest first", "File size, smallest first"), both.map { sortWords("size", it, false) })
     }

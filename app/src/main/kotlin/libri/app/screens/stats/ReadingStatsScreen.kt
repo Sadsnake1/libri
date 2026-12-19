@@ -8,7 +8,6 @@ import android.widget.LinearLayout
 import java.util.Calendar
 import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.roundToInt
 import libri.app.kit.Card
 import libri.app.kit.CellRow
 import libri.app.kit.Label
@@ -40,10 +39,9 @@ import libri.core.util.shortDate
 /** Less than this is no time at all: a dash, or nothing. */
 internal const val MINUTE = 60_000L
 
-/** The rhythm rows' name, time and share columns, in dp. */
+/** The rhythm rows' name and time columns, in dp (no share). */
 private const val NAME_DP = 92f
 private const val TIME_DP = 52f
-private const val SHARE_DP = 38f
 
 /** The most days a period's grid holds: a leap year's. */
 private const val MAX_DAYS = 366
@@ -71,12 +69,54 @@ internal fun weekdayOf(c: Calendar): Int = (c.get(Calendar.DAY_OF_WEEK) + 5) % 7
 /** A time in words for TalkBack, "none" under a minute where the screen shows a dash. */
 private fun spoken(ms: Long): String = if (ms >= MINUTE) Strings.Speak.duration(ms) else Strings.Speak.NONE
 
-/** Insights, opened on this week; books and audiobooks counted together, or only the one that is on. */
-class ReadingStatsScreen : Screen() {
+/** A day's reading and listening, as `kind` counts them (null: both). */
+internal fun splitOfDay(stats: StatsData, kind: String?, key: String): Split {
+    val day = stats.days[key]
+    return Split(if (kind == StatsKind.LISTEN) 0 else day?.read ?: 0, if (kind == StatsKind.READ) 0 else day?.listen ?: 0)
+}
+
+/** The days whose keys start with `prefix` (a month "2026-11", a year "2026"), summed. */
+private fun splitOfPrefix(stats: StatsData, kind: String?, prefix: String): Split {
+    var read = 0L
+    var listen = 0L
+    for ((key, day) in stats.days) {
+        if (!key.startsWith(prefix)) continue
+        if (kind != StatsKind.LISTEN) read += day.read
+        if (kind != StatsKind.READ) listen += day.listen
+    }
+    return Split(read, listen)
+}
+
+/** A period's bars with their split; a year's bars are its months and all time's its years, keyed by prefix. */
+internal fun spanSplits(stats: StatsData, range: SpanRange, today: Long, kind: String?): List<Pair<SpanBar, Split>> {
+    val byPrefix = range.span == Span.ALL || range.span == Span.YEAR
+    return spanBars(stats, range, today, kind).map { it to if (byPrefix) splitOfPrefix(stats, kind, it.key) else splitOfDay(stats, kind, it.key) }
+}
+
+/** The bars in words for TalkBack: a week's every day so far; over a longer period only the bars with time in them. */
+internal fun barsSaid(range: SpanRange, bars: List<Pair<SpanBar, Split>>): String {
+    val said = bars.filter { (bar, split) -> !bar.future && (range.span == Span.WEEK || split.total >= MINUTE) }.map { (bar, split) ->
+        val name = when (range.span) {
+            Span.WEEK -> Strings.Dates.WEEKDAYS[weekdayOf(Calendar.getInstance().apply { timeInMillis = keyDate(bar.key) })]
+            Span.MONTH -> Calendar.getInstance().apply { timeInMillis = keyDate(bar.key) }
+                .let { Strings.Dates.dayOfMonth(it.get(Calendar.DAY_OF_MONTH), it.get(Calendar.MONTH)) }
+            Span.YEAR -> Strings.Dates.MONTHS[((bar.key.substringAfter('-').toIntOrNull() ?: 1) - 1).coerceIn(0, 11)]
+            else -> bar.key
+        }
+        Strings.Speak.named(name, spoken(split.total))
+    }
+    return if (said.isEmpty()) Strings.Speak.NONE else Strings.Speak.chart(said)
+}
+
+/**
+ * Insights, opened on `start` (a Span: this week, unless the Stats page shows another period); books and audiobooks
+ * counted together, or only the one that is on.
+ */
+class ReadingStatsScreen(private val start: String = Span.WEEK) : Screen() {
     private lateinit var app: App
     private lateinit var frame: OverlayFrame
     private lateinit var period: PeriodPill
-    private var span = Span.WEEK
+    private var span = start
     private var offset = 0
     private var kind: String? = null
     private var stats = StatsData(emptyMap())
@@ -118,22 +158,7 @@ class ReadingStatsScreen : Screen() {
         day in from until to && splitOfDay(key).total > 0
     }
 
-    private fun splitOfDay(key: String): Split {
-        val day = stats.days[key]
-        return Split(if (kind == StatsKind.LISTEN) 0 else day?.read ?: 0, if (kind == StatsKind.READ) 0 else day?.listen ?: 0)
-    }
-
-    /** The days whose keys start with `prefix` (a month "2026-11", a year "2026"), summed. */
-    private fun splitOfPrefix(prefix: String): Split {
-        var read = 0L
-        var listen = 0L
-        for ((key, day) in stats.days) {
-            if (!key.startsWith(prefix)) continue
-            if (kind != StatsKind.LISTEN) read += day.read
-            if (kind != StatsKind.READ) listen += day.listen
-        }
-        return Split(read, listen)
-    }
+    private fun splitOfDay(key: String): Split = splitOfDay(stats, kind, key)
 
     private fun render() {
         val context = frame.context
@@ -147,7 +172,6 @@ class ReadingStatsScreen : Screen() {
         rhythmCard(context, range, today, totals)?.let { column.addCard(it) }
         column.addCard(daysCard(context, range, today))
         column.addCard(habitsCard(context, range, today))
-        for (card in averageCards(context, today, range)) column.addCard(card)
         frame.body.removeAllViews()
         frame.body.addView(column, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
@@ -162,21 +186,31 @@ class ReadingStatsScreen : Screen() {
             text = if (totals.ms > 0) timeWithUnits(totals.ms, app.palette.muted) else "–"
             fontFeatureSettings = "'tnum'"
         }.saidAs(Strings.Speak.total(Strings.Speak.duration(totals.ms), compared)))
-        if (kind == null && totals.ms > 0) {
-            top.addView(SplitBar(context, totals.read, totals.listen),
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Tokens.dp(context, Tokens.S3) })
-            val key = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-            key.addView(keyed(context, false, totals.read), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            key.addView(keyed(context, true, totals.listen), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            top.addView(key, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Tokens.dp(context, Tokens.S2) })
-        }
+        if (kind == null && totals.ms > 0) addSplit(top, totals.read, totals.listen, Tokens.S2)
         card.section(top)
         val shownBars = bars(range, today)
         card.section(StackedBars(context, range, shownBars) { bar -> openBar(bar, range, today) }.saidAs(barsSaid(range, shownBars)))
         return card
     }
 
-    private fun keyed(context: Context, listen: Boolean, ms: Long): View = swatchRow(context, listen).apply {
+    /** Reading against listening under a time: the bar, then each one's key, `keyGapDp` under it. */
+    private fun addSplit(column: LinearLayout, read: Long, listen: Long, keyGapDp: Float) {
+        val context = column.context
+        column.addView(SplitBar(context, read, listen),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Tokens.dp(context, Tokens.S3) })
+        val key = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        key.addView(keyed(context, false, read), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        key.addView(keyed(context, true, listen), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        column.addView(key, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Tokens.dp(context, keyGapDp) })
+    }
+
+    /** One side's key: its swatch (reading's the accent, listening's the second tone), its name and its time. */
+    private fun keyed(context: Context, listen: Boolean, ms: Long): View = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        val s = Tokens.dp(context, LegendMark.SIZE)
+        addView(LegendMark(context) { context.libri.palette.let { p -> if (listen) p.second else p.accent } },
+            LinearLayout.LayoutParams(s, s).apply { rightMargin = Tokens.dp(context, 6f) })
         val name = if (listen) Strings.Stats.LISTENING_KEY else Strings.Stats.READING_KEY
         addView(Label(context, Tokens.SMALL, muted = true).apply { text = name }.oneLine())
         addView(Label(context, Tokens.SMALL, 700).apply { text = if (ms >= MINUTE) formatDuration(ms) else "–"; fontFeatureSettings = "'tnum'" }.oneLine(),
@@ -214,32 +248,14 @@ class ReadingStatsScreen : Screen() {
         return out
     }
 
-    /** The time in all, said with `words`; with `split`, reading's and listening's after it, each with its swatch. */
-    private fun timeCells(context: Context, ms: Long, words: String, read: Long, listen: Long, split: Boolean): View {
-        val row = CellRow(context)
-        row.cell(CountCell(context, figure(context, timeParts(ms)), Strings.Stats.IN_ALL).saidAs(Strings.Speak.total(Strings.Speak.duration(ms), words)))
-        if (!split) return row
-        row.cell(CountCell(context, swatched(context, false, read), Strings.Stats.READING).saidAs(Strings.Speak.named(Strings.Stats.READING, Strings.Speak.duration(read))))
-        row.cell(CountCell(context, swatched(context, true, listen), Strings.Stats.LISTENING).saidAs(Strings.Speak.named(Strings.Stats.LISTENING, Strings.Speak.duration(listen))))
-        return row
-    }
-
-    private fun swatched(context: Context, listen: Boolean, ms: Long): View = swatchRow(context, listen).apply { addView(figure(context, timeParts(ms))) }
-
-    /** A row starting with reading's swatch (the accent) or listening's (the second tone). */
-    private fun swatchRow(context: Context, listen: Boolean) = LinearLayout(context).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        val s = Tokens.dp(context, LegendMark.SIZE)
-        addView(LegendMark(context) { context.libri.palette.let { p -> if (listen) p.second else p.accent } },
-            LinearLayout.LayoutParams(s, s).apply { rightMargin = Tokens.dp(context, 6f) })
-    }
-
-    /** The total against the period before ("+42 min on last week"); for all time, its days with reading. */
+    /** The total against the period before ("42 min more than last week"); for all time, its days with reading. */
     private fun compareWords(totals: SpanTotals, before: SpanTotals?, range: SpanRange): String {
         if (before == null) return Strings.Stats.withReading(totals.activeDays)
-        if (before.ms <= 0) return Strings.Stats.nothingIn(previousName(range))
-        return Strings.Stats.onPrevious(totals.ms >= before.ms, formatDuration(abs(totals.ms - before.ms)), previousName(range))
+        // Nothing in the period before: nothing said of it.
+        if (before.ms <= 0) return ""
+        val difference = abs(totals.ms - before.ms)
+        if (difference < MINUTE) return Strings.Stats.sameAsPrevious(previousName(range))
+        return Strings.Stats.onPrevious(totals.ms >= before.ms, formatDuration(difference), previousName(range))
     }
 
     /** The period's name: "This week", "Last week", "Nov 2026", "2026", "All time". */
@@ -252,26 +268,7 @@ class ReadingStatsScreen : Screen() {
         return spanTitle(range)
     }
 
-    /** The bars with their split; a year's bars are its months and all time's its years, keyed by prefix. */
-    private fun bars(range: SpanRange, today: Long): List<Pair<SpanBar, Split>> {
-        val byPrefix = range.span == Span.ALL || range.span == Span.YEAR
-        return spanBars(stats, range, today, kind).map { it to if (byPrefix) splitOfPrefix(it.key) else splitOfDay(it.key) }
-    }
-
-    /** The bars in words for TalkBack: a week's every day so far; over a longer period only the bars with time in them. */
-    private fun barsSaid(range: SpanRange, bars: List<Pair<SpanBar, Split>>): String {
-        val said = bars.filter { (bar, split) -> !bar.future && (range.span == Span.WEEK || split.total >= MINUTE) }.map { (bar, split) ->
-            val name = when (range.span) {
-                Span.WEEK -> Strings.Dates.WEEKDAYS[weekdayOf(Calendar.getInstance().apply { timeInMillis = keyDate(bar.key) })]
-                Span.MONTH -> Calendar.getInstance().apply { timeInMillis = keyDate(bar.key) }
-                    .let { Strings.Dates.dayOfMonth(it.get(Calendar.DAY_OF_MONTH), it.get(Calendar.MONTH)) }
-                Span.YEAR -> Strings.Dates.MONTHS[((bar.key.substringAfter('-').toIntOrNull() ?: 1) - 1).coerceIn(0, 11)]
-                else -> bar.key
-            }
-            Strings.Speak.named(name, spoken(split.total))
-        }
-        return if (said.isEmpty()) Strings.Speak.NONE else Strings.Speak.chart(said)
-    }
+    private fun bars(range: SpanRange, today: Long): List<Pair<SpanBar, Split>> = spanSplits(stats, range, today, kind)
 
     /** A bar tapped: a year of all time or a month of the year becomes the period; a day opens its sheet. */
     private fun openBar(bar: SpanBar, range: SpanRange, today: Long) {
@@ -289,57 +286,76 @@ class ReadingStatsScreen : Screen() {
         }
     }
 
-    /** Habits, two by two: the average active day, the longest sitting, the pages turned and the books finished. */
+    /**
+     * Habits, one row each, with the period's average week, month or year on top: the average and since when, reading
+     * against listening when both are counted; the average active day, the longest sitting and its day, the pages turned,
+     * the books finished; a month's or a year's best last.
+     */
     private fun habitsCard(context: Context, range: SpanRange, today: Long): View {
         val n = spanNumbers(stats, range, today, finishedOn, kind)
-        val card = Card(context, Strings.Stats.HABITS)
-        val longestNote = n.longest.key?.let { key -> val d = keyDate(key); shortDate(d, yearOf(d) != yearOf(today)) } ?: ""
-        val longestSaid = if (n.longest.ms >= MINUTE && longestNote.isNotEmpty()) Strings.Speak.onDay(spoken(n.longest.ms), longestNote) else spoken(n.longest.ms)
-        // Each: its name, its cell, its words for TalkBack.
-        val cells = listOf(
-            Triple(Strings.Stats.AVERAGE_DAY, CountCell(context, timeParts(n.averageDay.toLong()), Strings.Stats.AVERAGE_DAY),
-                if (n.averageDay > 0) Strings.Speak.duration(n.averageDay.toLong()) else Strings.Speak.NONE),
-            Triple(Strings.Stats.LONGEST,
-                CountCell(context, timeParts(n.longest.ms), if (longestNote.isNotEmpty()) Strings.Stats.longestOn(longestNote) else Strings.Stats.LONGEST), longestSaid),
-            Triple(Strings.Stats.PAGES_TURNED, CountCell(context, listOf((if (kind == StatsKind.LISTEN) "–" else counted(n.pages)) to true), Strings.Stats.PAGES_TURNED),
-                if (kind == StatsKind.LISTEN) Strings.Speak.NONE else counted(n.pages)),
-            Triple(Strings.Stats.BOOKS_FINISHED, CountCell(context, n.finished, Strings.Stats.BOOKS_FINISHED), counted(n.finished)),
-        )
-        for (r in 0 until 2) {
-            val row = CellRow(context)
-            for (c in 0 until 2) {
-                val (name, cell, said) = cells[r * 2 + c]
-                row.cell(cell.saidAs(Strings.Speak.named(name, said)))
-            }
-            card.section(row, bare = true)
+        val unit = if (span == Span.ALL) Span.YEAR else span
+        val record = periodRecord(stats, unit, today, kind)
+        val average = (record.read + record.listen).toLong()
+        // None while everything kept falls in the period shown: its average would be the period itself.
+        val averaged = average >= MINUTE && (span == Span.ALL || record.since < range.start)
+        val since = if (averaged) Strings.Stats.since(shortDate(record.since, true)) else ""
+        val card = Card(context, Strings.Stats.HABITS, since, noteAtEnd = true, rules = Card.Rules.ALL)
+        // The average's row says since when.
+        card.note.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        if (averaged) card.section(averageRow(context, Strings.Stats.onAverage(unit), average, since, record.read.toLong(), record.listen.toLong()))
+
+        val longestAt = n.longest.key?.let { key -> val d = keyDate(key); shortDate(d, withYear = yearOf(d) != yearOf(today)) } ?: ""
+        val longestSaid = if (n.longest.ms >= MINUTE && longestAt.isNotEmpty()) Strings.Speak.onDay(spoken(n.longest.ms), longestAt) else spoken(n.longest.ms)
+        card.section(habitRow(context, Strings.Stats.AVERAGE_DAY, "", timeOrDash(n.averageDay.toLong()),
+            if (n.averageDay > 0) Strings.Speak.duration(n.averageDay.toLong()) else Strings.Speak.NONE), bare = true)
+        card.section(habitRow(context, Strings.Stats.LONGEST, if (n.longest.ms >= MINUTE) longestAt else "", timeOrDash(n.longest.ms), longestSaid), bare = true)
+        val pages = if (kind == StatsKind.LISTEN) "–" else counted(n.pages)
+        card.section(habitRow(context, Strings.Stats.PAGES_TURNED, "", pages, if (kind == StatsKind.LISTEN) Strings.Speak.NONE else pages), bare = true)
+        card.section(habitRow(context, Strings.Stats.BOOKS_FINISHED, "", counted(n.finished), counted(n.finished)), bare = true)
+
+        // A week's best is not shown.
+        val best = record.best
+        if (averaged && unit != Span.WEEK && best != null) {
+            val at = bestWhen(unit, best.start)
+            card.section(habitRow(context, Strings.Stats.best(unit), at, timeOrDash(best.ms), null)
+                .saidAs(Strings.Speak.best(Strings.Stats.best(unit), at, Strings.Speak.duration(best.ms))), bare = true)
         }
         return card
     }
 
-    /** The average week, month or year and the best one; none when everything kept falls in the period shown. */
-    private fun averageCards(context: Context, today: Long, range: SpanRange): List<View> {
-        val unit = if (span == Span.ALL) Span.YEAR else span
-        val record = periodRecord(stats, unit, today, kind)
-        val average = (record.read + record.listen).toLong()
-        if (average < MINUTE) return emptyList()
-        if (span != Span.ALL && record.since >= range.start) return emptyList()
-        val since = Strings.Stats.since(shortDate(record.since, true))
-        val averageCard = Card(context, Strings.Stats.onAverage(unit), since, noteAtEnd = true)
-        // The time's cell says since when.
-        averageCard.note.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        averageCard.section(timeCells(context, average, since, record.read.toLong(), record.listen.toLong(), kind == null), bare = true)
-        val out = mutableListOf<View>(averageCard)
-        // A week's best is not shown.
-        if (unit == Span.WEEK) return out
-        val best = record.best ?: return out
-        val at = bestWhen(unit, best.start)
-        val line = Label(context, Tokens.SMALL, muted = true).apply {
-            text = Strings.Stats.bestLine(at, formatDuration(best.ms))
-            gravity = Gravity.CENTER
-        }.saidAs(Strings.Speak.best(Strings.Stats.best(unit), at, Strings.Speak.duration(best.ms)))
-        averageCard.section(line)
-        return out
+    /** The average's row: its name and its time, then reading against listening as a bar and its key when both count. */
+    private fun averageRow(context: Context, name: String, ms: Long, since: String, read: Long, listen: Long): View {
+        val column = looseColumn(context)
+        val top = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        top.addView(Label(context, Tokens.BODY).apply { text = name }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        top.addView(Label(context, Tokens.TITLE, 700).apply { text = formatDuration(ms); fontFeatureSettings = "'tnum'" }.oneLine())
+        column.addView(top.saidAs(Strings.Speak.named(name, Strings.Speak.total(Strings.Speak.duration(ms), since))),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        if (kind == null) addSplit(column, read, listen, Tokens.S3)
+        return column
     }
+
+    /**
+     * One habit: its name, a gray note after it (the day of the longest sitting), its figure at the end; as high as a
+     * touch, and one line to TalkBack (`said`, or the caller's).
+     */
+    private fun habitRow(context: Context, name: String, note: String, value: String, said: String?): LinearLayout {
+        val side = Tokens.dp(context, Tokens.S5)
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = Tokens.dp(context, Tokens.TOUCH)
+            setPadding(side, 0, side, 0)
+        }
+        row.addView(Label(context, Tokens.BODY).apply { text = name }.oneLine())
+        val notes = Label(context, Tokens.SMALL, muted = true).apply { text = note }.oneLine()
+        row.addView(notes, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = Tokens.dp(context, Tokens.S3) })
+        row.addView(Label(context, Tokens.BODY, 700).apply { text = value; fontFeatureSettings = "'tnum'" }.oneLine())
+        return if (said != null) row.saidAs(Strings.Speak.named(name, said)) else row
+    }
+
+    /** A time as the rows write it, or a dash for none. */
+    private fun timeOrDash(ms: Long): String = if (ms >= MINUTE) formatDuration(ms) else "–"
 
     /** When the best month or year was: "November 2026", "2026". */
     private fun bestWhen(unit: String, start: Long): String {
@@ -398,8 +414,6 @@ class ReadingStatsScreen : Screen() {
                     LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = Tokens.dp(context, 10f) })
                 addView(Label(context, Tokens.KEY_TEXT, 700).apply { text = if (ms >= MINUTE) chartTime(ms) else if (ms > 0) Strings.Stats.UNDER_A_MINUTE else "–"; fontFeatureSettings = "'tnum'"; gravity = Gravity.END }.oneLine(),
                     LinearLayout.LayoutParams(Tokens.dp(context, TIME_DP), ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = Tokens.dp(context, 10f) })
-                addView(Label(context, Tokens.SMALL, muted = true).apply { text = "${(ms * 100.0 / sum).roundToInt()}%"; gravity = Gravity.END }.oneLine(),
-                    LinearLayout.LayoutParams(Tokens.dp(context, SHARE_DP), ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = Tokens.dp(context, 6f) })
                 contentDescription = said
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
             }

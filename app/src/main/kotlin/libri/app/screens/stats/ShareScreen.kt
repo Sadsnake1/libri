@@ -19,7 +19,8 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import kotlin.math.max
 import libri.app.kit.BookRow
-import libri.app.kit.ChoiceCell
+import libri.app.kit.FootPill
+import libri.app.kit.Segments
 import libri.app.kit.Icon
 import libri.app.kit.Key
 import libri.app.kit.Label
@@ -60,18 +61,23 @@ class ShareScreen(private val start: ShareStart) : Screen() {
     private lateinit var picture: PictureView
     private lateinit var titleInput: EditText
     private lateinit var boardsRow: LinearLayout
+    /** The boards' toggle bar and the boards it offers, kept so a pick slides rather than being made again. */
+    private var boards: Segments? = null
+    private var boardKinds: List<String> = emptyList()
     private lateinit var booksButton: RateBox
     private lateinit var under: FrameLayout
     private lateinit var unratedLine: RateBox
     private lateinit var pickedRow: LinearLayout
-    private lateinit var bar: LinearLayout
+    private lateinit var bar: FootPill
+    /** Upright, the room under the picture for its controls, for the picture's width (PictureView.roomBelow). */
+    private var uprightRoom: ((Int) -> Int)? = null
     /** All but the picture: under it upright, beside it in landscape. */
     private lateinit var side: LinearLayout
     private lateinit var sideSpace: View
     /** Whether [arrange] laid the screen out in landscape; null before it ran. */
     private var wide: Boolean? = null
     private lateinit var saveButton: Key
-    private lateinit var shareButton: WideKey
+    private lateinit var shareButton: Key
     private var full: FullView? = null
     private var cancelUndo: (() -> Unit)? = null
     private var cancelTitle: (() -> Unit)? = null
@@ -162,13 +168,7 @@ class ShareScreen(private val start: ShareStart) : Screen() {
         column.addView(side, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         boardsRow = looseRow(context)
-        side.addView(boardsRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Tokens.dp(context, Tokens.TOUCH)).apply { bottomMargin = gap(context) })
-
-        val controls = looseRow(context)
-        booksButton = RateBox(context, star = false, raised = true).apply { text = Strings.Share.BOOKS }
-        booksButton.onTap { host.sheets.show(BooksPicker(this, one = kind == BoardKind.ONE)) }
-        controls.addView(booksButton, LinearLayout.LayoutParams(0, Tokens.dp(context, Tokens.TOUCH), 1f))
-        side.addView(controls, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = gap(context) })
+        side.addView(boardsRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = gap(context) })
 
         // One line of room for either, so swapping them does not resize the picture.
         under = FrameLayout(context).apply { clipChildren = false; clipToPadding = false }
@@ -181,14 +181,22 @@ class ShareScreen(private val start: ShareStart) : Screen() {
         sideSpace = View(context).apply { visibility = View.GONE }
         side.addView(sideSpace, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        bar = looseRow(context)
+        // One bar at the foot, as the reader's: the books on the picture (the wide cell, with its word and count), Download,
+        // Share, in that order.
+        bar = FootPill(context)
         saveButton = Key(context, Icon.Download, Strings.Share.SAVE)
         saveButton.onTap { save() }
-        shareButton = WideKey(context, Strings.Share.SHARE, icon = Icon.Share, chevron = false).also { it.strong = true }
+        booksButton = RateBox(context, star = false, raised = true).apply { text = Strings.Share.BOOKS }
+        booksButton.onTap { host.sheets.show(BooksPicker(this, one = kind == BoardKind.ONE)) }
+        shareButton = Key(context, Icon.Share, Strings.Share.SHARE)
         shareButton.onTap { sharePicture() }
-        bar.addView(saveButton,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = Tokens.dp(context, Tokens.S4) })
-        bar.addView(shareButton, LinearLayout.LayoutParams(0, Tokens.dp(context, Tokens.TOUCH), 1f))
+        bar.tools(listOf(saveButton, shareButton), booksButton, at = 0)
+        // Upright, the picture as tall as its width makes it, the controls straight under it, the room left over under
+        // them.
+        uprightRoom = { w ->
+            side.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            side.measuredHeight + gap(context)
+        }
         root.addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         enableSending(false)
         paint()
@@ -443,13 +451,16 @@ class ShareScreen(private val start: ShareStart) : Screen() {
         val context = boardsRow.context
         val kinds = offered()
         if (kind !in kinds) kind = kinds.firstOrNull() ?: BoardKind.WALL
+        val shown = boards
+        if (shown != null && kinds == boardKinds) { shown.selected = kinds.indexOf(kind); return }
+        // One toggle bar: the boards in one track, the chosen one pressed in, sliding to the one tapped.
         boardsRow.removeAllViews()
-        boardsRow.contentDescription = Strings.Share.BOARDS
-        kinds.forEachIndexed { i, k ->
-            val cell = ChoiceCell(context, boardName(k), fill = true).apply { on = k == kind }
-            cell.onTap { showBoard(k) }
-            boardsRow.addView(cell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { if (i > 0) leftMargin = Tokens.dp(context, Tokens.GAP) })
-        }
+        boardKinds = kinds
+        val track = Segments(context, kinds.map(::boardName)).apply { selected = kinds.indexOf(kind) }
+        track.onPick { i -> boardKinds.getOrNull(i)?.let { showBoard(it) } }
+        track.contentDescription = Strings.Share.BOARDS
+        boards = track
+        boardsRow.addView(track, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
     /** Another board; from a swipe, the picture comes in from the way it was swiped. */
@@ -559,15 +570,18 @@ class ShareScreen(private val start: ShareStart) : Screen() {
         topInset = top
         frame.insets(top, bottom, left, right)
         arrange(c.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
-        val pad = Tokens.dp(c, Tokens.S5)
-        val barH = Tokens.dp(c, Tokens.TOUCH) + Tokens.dp(c, Tokens.S3) * 2
+        // The column's edges the bars' (Tokens.SIDE), as the other screens' cards.
+        val pad = Tokens.dp(c, Tokens.SIDE)
         if (wide == true) {
             // The bar sits at the side column's foot; the frame's own padding holds the navigation bar.
             column.setPadding(pad + left, Tokens.dp(c, Tokens.S3), pad + right, Tokens.dp(c, Tokens.S3))
-            bar.setPadding(0, Tokens.dp(c, Tokens.S3), 0, 0)
+            bar.strip(0)
+            bar.groundBelow = false
         } else {
-            column.setPadding(pad + left, Tokens.dp(c, Tokens.S3), pad + right, barH + Tokens.dp(c, Tokens.S2))
-            bar.setPadding(Tokens.dp(c, Tokens.SIDE) + left, Tokens.dp(c, Tokens.S3), Tokens.dp(c, Tokens.SIDE) + right, Tokens.dp(c, Tokens.S3) + bottom)
+            // The bar over Android's strip, as the reader's; the column ends above it.
+            bar.strip(bottom)
+            bar.groundBelow = true
+            column.setPadding(pad + left, Tokens.dp(c, Tokens.S3), pad + right, bar.covers + Tokens.dp(c, Tokens.S3))
         }
     }
 
@@ -577,10 +591,12 @@ class ShareScreen(private val start: ShareStart) : Screen() {
         wide = landscape
         val c = root.context
         column.orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        // Upright the stage is as tall as the picture and the rest follows it; side by side it fills its half.
+        picture.roomBelow = if (landscape) null else uprightRoom
         (stage.layoutParams as LinearLayout.LayoutParams).apply {
             width = if (landscape) 0 else ViewGroup.LayoutParams.MATCH_PARENT
-            height = if (landscape) ViewGroup.LayoutParams.MATCH_PARENT else 0
-            weight = 1f
+            height = if (landscape) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT
+            weight = if (landscape) 1f else 0f
             bottomMargin = if (landscape) 0 else gap(c)
             rightMargin = if (landscape) Tokens.dp(c, Tokens.S5) else 0
         }
@@ -591,7 +607,11 @@ class ShareScreen(private val start: ShareStart) : Screen() {
         }
         sideSpace.visibility = if (landscape) View.VISIBLE else View.GONE
         (bar.parent as? ViewGroup)?.removeView(bar)
-        if (landscape) side.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        // Side by side, the bar's own room at its sides taken back, so its edges are the column's.
+        if (landscape) side.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            leftMargin = -Tokens.dp(c, Tokens.PILL_SIDE)
+            rightMargin = -Tokens.dp(c, Tokens.PILL_SIDE)
+        })
         else root.addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         column.requestLayout()
     }

@@ -29,7 +29,7 @@ class UnusedMembersTest {
         // The page size and type setting an index was made for. Nothing reads it; taking it out changes how Reader makes
         // and reads its index.
         "libri.engine.cache.PageIndex.specKey",
-        // What a PDF read so far keeps, the bounds PdfMemoryTest holds it to (the review's M1).
+        // What a PDF read so far keeps, the bounds PdfMemoryTest holds it to.
         "libri.engine.pages.PdfScans.objectsKept",
         "libri.engine.pages.PdfScans.streamsKept",
     )

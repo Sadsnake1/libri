@@ -146,7 +146,12 @@ internal object ReadAndListen {
                 if (cancelled.get() || host.isDestroyed) return@main
                 sheet.finish()
                 when (outcome) {
-                    is SyncJump.Outcome.ToAudio, is SyncJump.Outcome.ToBook -> landed(outcome)
+                    is SyncJump.Outcome.ToAudio, is SyncJump.Outcome.ToBook -> {
+                        landed(outcome)
+                        // Landed near the place asked, not on it: said so, and no sentence outlined.
+                        (outcome as? SyncJump.Outcome.ToAudio)?.takeIf { it.beside }?.let { host.toast(Strings.Sync.aboutHere(it.awayS)) }
+                        (outcome as? SyncJump.Outcome.ToBook)?.takeIf { it.beside }?.let { host.toast(Strings.Sync.aboutHere(it.awayS)) }
+                    }
                     SyncJump.Outcome.NotFound -> host.toast(notFound, long = true)
                     SyncJump.Outcome.NoVoice -> host.toast(Strings.Sync.noVoice(languageName(pair.language)))
                     SyncJump.Outcome.MatchAgain -> Confirm(host, Strings.Sync.MATCH_AGAIN_ASK, Strings.Sync.MATCH_AGAIN, Strings.Sync.CANCEL).show { yes ->
@@ -171,7 +176,7 @@ internal object ReadAndListen {
     }
 
     /** The book at `cfi`, its `sentence` outlined as it arrives: the reader under the player moved, else a new one. */
-    private fun toReader(host: MainActivity, from: PlayerScreen, book: BookRecord, cfi: String, sentence: String) {
+    private fun toReader(host: MainActivity, from: PlayerScreen, book: BookRecord, cfi: String, sentence: String?) {
         val all = host.screens.all()
         val under = all.getOrNull(all.size - 2) as? ReaderScreen
         if (all.lastOrNull() === from && under != null && under.book.id == book.id) {

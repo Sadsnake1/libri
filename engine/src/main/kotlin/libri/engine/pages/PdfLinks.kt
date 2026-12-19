@@ -42,7 +42,7 @@ class PdfLinks(private val source: ByteSource) {
         val page = f.page(index)
         val annots = guarded { f.array(page.dict["Annots"]) } ?: return emptyList()
         val box = corners(f, page.cropBox) ?: corners(f, page.mediaBox) ?: return emptyList()
-        val turn = ((page.rotate % 360) + 360) % 360 / 90 * 90
+        val turn = page.turn
         val out = ArrayList<PdfPageLink>()
         for (a in annots) {
             if (out.size >= MAX_LINKS) break

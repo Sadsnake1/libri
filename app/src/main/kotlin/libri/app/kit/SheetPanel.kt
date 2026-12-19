@@ -8,7 +8,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import kotlin.math.ceil
 
 /**
@@ -70,7 +69,7 @@ class SheetPanel(context: Context, title: String?, bottomInset: Int) : LinearLay
             addView(headRow, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         body.setPadding(side, Tokens.dp(context, Tokens.S4), side, Tokens.dp(context, Tokens.S5))
-        val scroll = object : ScrollView(context) {
+        val scroll = object : PageScrollView(context) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 var most = (resources.displayMetrics.heightPixels * 0.85f).toInt()
                 // Never more than the room given (less while the keyboard is up), so the rows scroll rather than push
@@ -83,6 +82,8 @@ class SheetPanel(context: Context, title: String?, bottomInset: Int) : LinearLay
         // The rows clip to the scrolling frame; the body's padding keeps room for the shadows of the parts at its edges.
         scroll.addView(body)
         addView(scroll, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        // With E-ink on, a sheet taller than the screen turns by the page, its foot under it.
+        addView(scroll.foot(), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
     /** Something at the title row's end (the shelf's covers or list), `width` dp wide. */
@@ -109,6 +110,17 @@ class SheetPanel(context: Context, title: String?, bottomInset: Int) : LinearLay
 
     fun action(words: String, icon: Icon?, act: () -> Unit) {
         body.addView(ActionRow(context, words, icon, act), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+
+    /**
+     * Wide keys with their icons, framed and raised with their shadow as Settings' keys are, side by side in one row of
+     * equal shares (the + sheets: two a row).
+     */
+    fun keys(vararg keys: WideKey) {
+        if (keys.isEmpty()) return
+        val gap = if (body.childCount > 0) Tokens.dp(context, Tokens.S3) else 0
+        val row = if (keys.size == 1) keys[0] else equalRow(context, keys.toList())
+        body.addView(row, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = gap })
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {

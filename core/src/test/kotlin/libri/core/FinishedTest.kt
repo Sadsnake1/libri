@@ -12,7 +12,6 @@ import libri.core.stats.FinishedKind
 import libri.core.stats.FinishedPeriod
 import libri.core.stats.SharedRecords
 import libri.core.stats.arrange
-import libri.core.stats.byMonth
 import libri.core.stats.countLine
 import libri.core.stats.finishedDay
 import libri.core.stats.finishedItems
@@ -98,7 +97,7 @@ class FinishedTest {
         assertEquals(day(2027, 1, 1), periodRange(FinishedPeriod.YEAR, 0, now, ZONE).end)
         assertEquals("November 2026", periodTitle(periodRange(FinishedPeriod.MONTH, 0, now, ZONE), ZONE))
         assertEquals("This week", periodTitle(week, ZONE))
-        assertEquals("Week of 9 Nov", periodTitle(periodRange(FinishedPeriod.WEEK, -1, now, ZONE), ZONE))
+        assertEquals("Week of 9 Nov 2026", periodTitle(periodRange(FinishedPeriod.WEEK, -1, now, ZONE), ZONE))
         assertEquals("Nov 2026", periodShort(periodRange(FinishedPeriod.MONTH, 0, now, ZONE), ZONE))
         assertEquals("Sep 2026", periodShort(periodRange(FinishedPeriod.MONTH, -2, now, ZONE), ZONE))
         assertEquals("This week", periodShort(week, ZONE))
@@ -114,15 +113,11 @@ class FinishedTest {
         assertEquals("", countLine(emptyList()))
     }
 
-    @Test fun arrangesByDateByStarsOrByTitleAndGroupsByMonth() {
+    @Test fun arrangesByDateByStarsOrByTitle() {
         val items = listOf(item("book:a", day(2026, 11, 1), 4.0), item("book:b", day(2026, 11, 5), 5.0), item("audio:x", day(2026, 11, 3), 0.0))
         assertEquals(listOf("book:b", "audio:x", "book:a"), arrange(items, Arrange.DATE).map { it.key })
         assertEquals(listOf("book:b", "book:a", "audio:x"), arrange(items, Arrange.STARS).map { it.key })
         assertEquals(listOf("Austen", "Zola"), arrange(listOf(item("book:z", 1, 0.0, "Zola"), item("book:a", 2, 0.0, "Austen")), Arrange.TITLE).map { it.title })
-        assertEquals(
-            listOf("November 2026" to 3, "October 2026" to 1),
-            byMonth(items + item("book:o", day(2026, 10, 3)), ZONE).map { it.month to it.items.size },
-        )
         // The week of Wed 4 Nov runs Monday 2 to Sunday 8: Sunday 1 Nov is the week before.
         assertEquals(listOf("book:b", "audio:x"), inRange(items, periodRange(FinishedPeriod.WEEK, 0, day(2026, 11, 4), ZONE)).map { it.key })
     }

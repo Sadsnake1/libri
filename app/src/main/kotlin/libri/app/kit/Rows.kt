@@ -1,13 +1,15 @@
 package libri.app.kit
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
-import android.text.TextPaint
 import android.text.TextUtils
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
@@ -17,17 +19,35 @@ import kotlin.math.max
 /** The room a view keeps round its shape (a part's or a panel's), 0 for any other view. */
 val View.shapeRoom: Int get() = (this as? Part)?.room ?: (this as? Panel)?.room ?: 0
 
-/** A small gray heading over a group of rows. */
-fun cardTitle(context: Context, words: String): Label = Label(context, Tokens.SMALL, 600, muted = true).apply {
+/**
+ * A small gray heading over a group of rows. `onEdge`: its first letter on the outer line of the joined box under it
+ * (Settings pages); else a little in, in line with separate keys that keep their shadow's room (the sheets).
+ */
+fun cardTitle(context: Context, words: String, onEdge: Boolean = false): Label = Label(context, Tokens.SMALL, 600, muted = true).apply {
     text = words
-    setPadding(Tokens.dp(context, Tokens.S2), Tokens.dp(context, 10f), 0, Tokens.dp(context, Tokens.S3))
+    setPadding(if (onEdge) 0 else Tokens.dp(context, Tokens.S2), Tokens.dp(context, 10f), 0, Tokens.dp(context, Tokens.S3))
+    if (onEdge) toInk(words)
 }
 
-/** A quiet line under a group: 12.5, gray, wrapping. */
+/**
+ * Moves a line left by its first letter's side bearing, so the letter's ink, not its advance, starts on the edge: the
+ * letter's outline gives the bearing in fractions of a pixel, where whole-pixel bounds leave it one or two short.
+ */
+private fun Label.toInk(words: String) {
+    if (words.isEmpty()) return
+    val outline = Path()
+    paint.getTextPath(words, 0, 1, 0f, 0f, outline)
+    val bounds = RectF()
+    outline.computeBounds(bounds, true)
+    if (!bounds.isEmpty) translationX = -bounds.left
+}
+
+/** A quiet line under a group of a Settings page: 12.5, gray, wrapping, its first letter on the box's outer line. */
 fun quietLine(context: Context, words: String): Label = Label(context, Tokens.SMALL, muted = true).apply {
     text = words
-    setPadding(Tokens.dp(context, Tokens.S2), Tokens.dp(context, Tokens.S3), 0, 0)
+    setPadding(0, Tokens.dp(context, Tokens.S3), 0, 0)
     lineHeightEm(1.35f)
+    toInk(words)
 }
 
 /** A group of rows on a raised panel, the rows 6 dp in from its edges. */
@@ -123,10 +143,25 @@ open class Row(context: Context, text: String, sub: String? = null, private val 
     }
 
     /** Where the words start: after the dish (or the bare icon), else at the row's own pad. */
-    protected fun textLeft(): Float {
-        var x = shape.left + Tokens.dpf(context, if (dish) 4f else 10f)
+    protected fun textLeft(): Float = shape.left + wordsIn()
+
+    /** How far the words start in from the shape's left, in px. */
+    private fun wordsIn(): Float {
+        var x = Tokens.dpf(context, if (dish) 4f else PAD)
         if (icon != null || leading) x += Tokens.dpf(context, if (dish) 36f else 22f) + Tokens.dpf(context, Tokens.S4)
         return x
+    }
+
+    /**
+     * The width in px the row needs to show its name and [trailing] whole, side by side on one line: its pads, its icon or
+     * lamp, and the chevron and the check at its end.
+     */
+    fun oneLineWidth(): Float {
+        var w = wordsIn() + words.measureText(text) + Tokens.dpf(context, END)
+        trailing?.let { w += small.measureText(it) + Tokens.dpf(context, Tokens.S3) }
+        if (chevron || dropdown) w += Tokens.dpf(context, Tokens.CHEVRON) + Tokens.dpf(context, Tokens.S3)
+        if (checked) w += Tokens.dpf(context, CHECK) + Tokens.dpf(context, Tokens.S3)
+        return w
     }
 
     /** Whether a subclass draws something of its own where the icon would be (a lamp). */
@@ -137,7 +172,7 @@ open class Row(context: Context, text: String, sub: String? = null, private val 
         icon?.let { ic ->
             val d = lead ?: ic.drawable(context, p.ink, 20f).also { lead = it }
             d.setTint(p.ink)
-            var ix = shape.left + Tokens.dpf(context, 10f)
+            var ix = shape.left + Tokens.dpf(context, PAD)
             if (dish) {
                 val s = Tokens.dpf(context, 36f)
                 val x = shape.left + Tokens.dpf(context, 4f)
@@ -151,14 +186,14 @@ open class Row(context: Context, text: String, sub: String? = null, private val 
         }
         drawLeading(canvas, p, cy)
         val x = textLeft()
-        var right = shape.right - Tokens.dpf(context, 6f)
+        var right = shape.right - Tokens.dpf(context, END)
         if (chevron || dropdown) {
             val d = end ?: (if (dropdown) Icon.ChevronDown else Icon.ChevronRight).drawable(context, p.muted, Tokens.CHEVRON).also { end = it }
             d.setTint(p.muted)
             right = drawAtEnd(canvas, d, right, cy)
         }
         if (checked) {
-            val d = tick ?: Icon.Check.drawable(context, p.accent, 18f).also { tick = it }
+            val d = tick ?: Icon.Check.drawable(context, p.accent, CHECK).also { tick = it }
             d.setTint(p.accent)
             right = drawAtEnd(canvas, d, right, cy)
         }
@@ -172,7 +207,7 @@ open class Row(context: Context, text: String, sub: String? = null, private val 
         val roomW = right - x
         words.color = if (isEnabled) p.ink else p.second
         val fm = words.fontMetrics
-        val line = TextUtils.ellipsize(text, TextPaint(words), roomW, TextUtils.TruncateAt.END).toString()
+        val line = TextUtils.ellipsize(text, words, roomW, TextUtils.TruncateAt.END).toString()
         val s = sub
         if (s == null) {
             canvas.drawText(line, x, cy - (fm.ascent + fm.descent) / 2f, words)
@@ -182,7 +217,7 @@ open class Row(context: Context, text: String, sub: String? = null, private val 
             val total = (fm.descent - fm.ascent) + gap + (sfm.descent - sfm.ascent)
             val top = cy - total / 2f
             canvas.drawText(line, x, top - fm.ascent, words)
-            canvas.drawText(TextUtils.ellipsize(s, TextPaint(small), roomW, TextUtils.TruncateAt.END).toString(), x, top + (fm.descent - fm.ascent) + gap - sfm.ascent, small)
+            canvas.drawText(TextUtils.ellipsize(s, small, roomW, TextUtils.TruncateAt.END).toString(), x, top + (fm.descent - fm.ascent) + gap - sfm.ascent, small)
         }
     }
 
@@ -197,6 +232,27 @@ open class Row(context: Context, text: String, sub: String? = null, private val 
     }
 
     protected open fun drawLeading(canvas: Canvas, p: Palette, cy: Float) {}
+
+    companion object {
+        /** A row's words, or its bare icon, start this far in from its shape, in dp. */
+        const val PAD = 10f
+        /** The room after its last word or mark, in dp. */
+        private const val END = 6f
+        /** The check's size at its end, in dp. */
+        private const val CHECK = 18f
+    }
+}
+
+/**
+ * A row that only shows something (a folder, a meaning's source, a language on the phone): never pressed, and text, not
+ * a button, to TalkBack. Its icon bare, no chevron.
+ */
+class ShowRow(context: Context, text: String, sub: String? = null, icon: Icon? = null, trailing: String? = null) :
+    Row(context, text, sub, icon = icon, chevron = false, dish = false, trailing = trailing) {
+    override val role: String get() = ROLE_TEXT
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean = false
 }
 
 /** A setting on or off as a row, a lamp at its left; a checkbox to TalkBack. */
@@ -216,15 +272,12 @@ class TickRow(context: Context, text: String, sub: String? = null, trailing: Str
     }
 
     override fun drawLeading(canvas: Canvas, p: Palette, cy: Float) {
-        lamp.draw(canvas, p, shape.left + Tokens.dpf(context, 10f) + Tokens.dpf(context, 11f), cy, on)
+        lamp.draw(canvas, p, shape.left + Tokens.dpf(context, PAD) + Tokens.dpf(context, 11f), cy, on)
     }
 }
 
-/**
- * One of several on-off choices side by side: a compact raised switch with a lamp, never pressed in. With `more` it is
- * the key that shows the rest of a list; with [fill] it takes the width its row gives it.
- */
-class TickChip(context: Context, private val text: String, private val more: Boolean = false, private val fill: Boolean = false) : Part(context, Tokens.LIFT_KEY_WIDE) {
+/** One of several on-off choices side by side: a compact raised switch with a lamp, never pressed in; with [fill] it takes the width its row gives it. */
+class TickChip(context: Context, private val text: String, private val fill: Boolean = false) : Part(context, Tokens.LIFT_KEY_WIDE) {
     var on: Boolean = false
         set(value) {
             field = value
@@ -240,12 +293,11 @@ class TickChip(context: Context, private val text: String, private val more: Boo
         contentDescription = text
     }
 
-    override val role: String get() = if (more) ROLE_BUTTON else ROLE_CHECKBOX
+    override val role: String get() = ROLE_CHECKBOX
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        words.typeface = context.libri.type.ui(if (more) 600 else 500)
         val pad = Tokens.dpf(context, 14f) * 2
-        val lampW = if (more) 0f else lamp.radius * 2 + Tokens.dpf(context, 10f)
+        val lampW = lamp.radius * 2 + Tokens.dpf(context, 10f)
         val w = words.measureText(text) + pad + lampW
         val most = MeasureSpec.getSize(widthMeasureSpec).takeIf { MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED }?.minus(2 * room) ?: Int.MAX_VALUE
         // The width it gets: all of its share in a row (fill), else its words' own, the room there is at most.
@@ -258,18 +310,15 @@ class TickChip(context: Context, private val text: String, private val more: Boo
 
     override fun drawContent(canvas: Canvas, p: Palette) {
         var x = shape.left + Tokens.dpf(context, 14f)
-        if (!more) {
-            lamp.draw(canvas, p, x + lamp.radius, shape.centerY(), on)
-            x += lamp.radius * 2 + Tokens.dpf(context, 10f)
-        }
+        lamp.draw(canvas, p, x + lamp.radius, shape.centerY(), on)
+        x += lamp.radius * 2 + Tokens.dpf(context, 10f)
         words.color = if (isEnabled) p.ink else p.second
-        words.typeface = context.libri.type.ui(if (more) 600 else 500)
         lines.draw(canvas, text, x, shape.centerY())
     }
 }
 
-/** Views in lines that wrap, `gap` dp apart both ways between their shapes (the switches of a group). */
-class FlowRow(context: Context, private val gapDp: Float = Tokens.GAP) : ViewGroup(context) {
+/** Views in lines that wrap, Tokens.GAP apart both ways between their shapes (the switches of a group). */
+class FlowRow(context: Context) : ViewGroup(context) {
     init {
         clipChildren = false
         clipToPadding = false
@@ -277,7 +326,7 @@ class FlowRow(context: Context, private val gapDp: Float = Tokens.GAP) : ViewGro
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
-        val gap = Tokens.dp(context, gapDp)
+        val gap = Tokens.dp(context, Tokens.GAP)
         var x = 0
         var y = 0
         var lineH = 0
@@ -300,7 +349,7 @@ class FlowRow(context: Context, private val gapDp: Float = Tokens.GAP) : ViewGro
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         val width = r - l
-        val gap = Tokens.dp(context, gapDp)
+        val gap = Tokens.dp(context, Tokens.GAP)
         var x = 0
         var y = 0
         var lineH = 0
@@ -322,21 +371,21 @@ class FlowRow(context: Context, private val gapDp: Float = Tokens.GAP) : ViewGro
     }
 }
 
-/** Views side by side in equal widths, `gap` dp apart between their shapes (drawn cards, two keys). */
-fun equalRow(context: Context, views: List<View>, gapDp: Float = Tokens.GAP): LinearLayout = LinearLayout(context).apply {
+/** Views side by side in equal widths, Tokens.GAP apart between their shapes (drawn cards, two keys). */
+fun equalRow(context: Context, views: List<View>): LinearLayout = LinearLayout(context).apply {
     orientation = LinearLayout.HORIZONTAL
     clipChildren = false
     clipToPadding = false
     views.forEachIndexed { i, v ->
         // As tall as the tallest of them (one whose words take two lines at a large font size).
         addView(v, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
-            if (i > 0) leftMargin = Tokens.dp(context, gapDp)
+            if (i > 0) leftMargin = Tokens.dp(context, Tokens.GAP)
         })
     }
 }
 
-/** A bare icon drawn in the text color (or gray), not pressable: a folder before its name. */
-class IconMark(context: Context, private val icon: Icon, private val sizeDp: Float = 20f, private val muted: Boolean = false) : View(context) {
+/** A bare icon drawn in the text color, not pressable: what a row is, before its words. */
+class IconMark(context: Context, icon: Icon, private val sizeDp: Float = 20f) : View(context) {
     private val drawable = icon.drawable(context, 0, sizeDp)
 
     init {
@@ -350,7 +399,7 @@ class IconMark(context: Context, private val icon: Icon, private val sizeDp: Flo
 
     override fun onDraw(canvas: Canvas) {
         val p = context.libri.palette
-        drawable.setTint(if (muted) p.muted else p.ink)
+        drawable.setTint(p.ink)
         drawable.setBounds(0, 0, width, height)
         drawable.draw(canvas)
     }

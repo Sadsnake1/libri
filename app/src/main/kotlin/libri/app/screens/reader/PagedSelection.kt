@@ -1,14 +1,19 @@
 package libri.app.screens.reader
 
 import android.content.Context
-import android.graphics.Color
+import android.os.SystemClock
 import libri.app.kit.Strings
+import libri.app.kit.Tokens
+import libri.app.page.PageLight
 import libri.app.page.SelectionLayer
 import libri.app.platform.Translation
 import libri.app.screens.stats.QuoteShare
 import libri.core.model.Highlight
-import libri.core.reader.HIGHLIGHT_CSS
 import libri.core.reader.PdfMark
+import libri.core.reader.STILL_SELECTION_MS
+import libri.core.reader.drawSelectionNow
+import libri.core.reader.highlightLine
+import libri.core.reader.wordsIn
 import java.net.URLEncoder
 
 /** A PDF's selection by long press, with handles and the selection bar, and its highlights drawn on the pages. */
@@ -36,6 +41,16 @@ internal class PagedSelection(private val screen: PagedScreen) {
     private var handleRects = FloatArray(0)
     /** A handle is being dragged: the other end is the fixed point (pickX, pickY). */
     private var dragging = false
+
+    /** With E-ink on: a handle or the held finger moves, so answers are drawn as drawSelectionNow says. */
+    private var moving = false
+    /** With E-ink on: when the words were last drawn, and how many they were then. */
+    private var drawnAt = 0L
+    private var drawnWords = 0
+    /** With E-ink on: the newest answer, not drawn yet. */
+    private var undrawn: Undrawn? = null
+
+    private class Undrawn(val page: Int, val boxes: FloatArray, val wash: Int, val words: Int)
 
     /** The page draws the wash, so the layer is washless. */
     fun makeHandles(context: Context): SelectionLayer {
@@ -76,6 +91,8 @@ internal class PagedSelection(private val screen: PagedScreen) {
                 pickPage = page
                 pickX = if (start) boxes[k + 2] - inset else boxes[k] + inset
                 pickY = (boxes[k + 1] + boxes[k + 3]) / 2
+                // With E-ink on the drag's start counts as the words' last drawing (the bar goes in its paint).
+                if (Tokens.still) { moving = true; drawnAt = SystemClock.uptimeMillis(); drawnWords = wordsIn(picked ?: "") }
             }
             val (i, fx, fy) = p.pointOnPage(x, y) ?: return
             if (i != pickPage) return
@@ -84,6 +101,8 @@ internal class PagedSelection(private val screen: PagedScreen) {
 
         override fun onSettled() {
             dragging = false
+            // With E-ink on the layer drew nothing as the handle was let go: drawn here, with the last words.
+            if (Tokens.still) { lifted(); handles.invalidate() }
             if (picked != null && !picking) openSelectionBar()
             else if (picking) barAfter = true
         }
@@ -104,10 +123,13 @@ internal class PagedSelection(private val screen: PagedScreen) {
         if (pickPage < 0) return
         val (i, fx, fy) = screen.pages?.pointOnPage(x, y) ?: return
         if (i != pickPage) return
+        // With E-ink on the held finger's words are drawn as drawSelectionNow says, from the held word's drawing on.
+        if (Tokens.still) moving = true
         selectTo(fx, fy)
     }
 
     fun onLongPressUp() {
+        if (Tokens.still) lifted()
         if (picked != null && !picking) openSelectionBar()
         else if (picking) barAfter = true
     }
@@ -134,31 +156,66 @@ internal class PagedSelection(private val screen: PagedScreen) {
                     val b = m.boxes
                     val fractions = FloatArray(b.size) { k -> b[k] / size[k % 2] }
                     val p = screen.pages ?: return@main
-                    p.select(i, fractions, if (p.night) SelectionLayer.WASH_NIGHT else SelectionLayer.WASH_DAY)
+                    val wash = if (p.night) SelectionLayer.WASH_NIGHT else SelectionLayer.WASH_DAY
+                    if (Tokens.still) undrawn = Undrawn(i, fractions, wash, wordsIn(m.text)) else p.select(i, fractions, wash)
                     picked = m.text
                 }
                 val next = pickNext
                 pickNext = null
+                // With E-ink on: while the finger moves, as drawSelectionNow says; else at once, unless a later point is
+                // asked next (its answer is the one drawn).
+                if (Tokens.still) { if (moving) drawWhenDue() else if (next == null) drawUndrawn() }
                 if (next != null) selectTo(next[0], next[1])
                 else if (barAfter) { barAfter = false; if (picked != null) openSelectionBar() }
             }
         }
     }
 
-    /** Each PDF highlight's boxes to its page, in its color. */
+    /** With E-ink on, the newest answer drawn now if drawSelectionNow says so, else when its time comes. */
+    private fun drawWhenDue() {
+        val u = undrawn ?: return
+        val now = SystemClock.uptimeMillis()
+        if (drawSelectionNow(drawnAt, now, u.words != drawnWords)) drawUndrawn()
+        else if (u.words != drawnWords) {
+            screen.root.removeCallbacks(drawDue)
+            screen.root.postDelayed(drawDue, drawnAt + STILL_SELECTION_MS - now)
+        }
+    }
+
+    private val drawDue = Runnable { if (moving) drawWhenDue() }
+
+    /** With E-ink on, the newest answer drawn. */
+    private fun drawUndrawn() {
+        val u = undrawn ?: return
+        undrawn = null
+        screen.root.removeCallbacks(drawDue)
+        if (u.page != pickPage) return
+        screen.pages?.select(u.page, u.boxes, u.wash)
+        drawnAt = SystemClock.uptimeMillis()
+        drawnWords = u.words
+    }
+
+    /** With E-ink on, the finger lifted: the last answer is drawn now, or as it comes. */
+    private fun lifted() {
+        moving = false
+        if (!picking) drawUndrawn()
+    }
+
+    /** Each PDF highlight's boxes to its page, in its color; with E-ink on by day, with its line in the ink. */
     fun pushHighlights() {
         val p = screen.pages ?: return
         if (!screen.isPdf) return
         val alpha = ((if (p.night) 0.42 else 0.5) * 255).toInt()
-        val byPage = HashMap<Int, MutableList<Pair<FloatArray, Int>>>()
+        val lined = Tokens.still && !p.night
+        val byPage = HashMap<Int, MutableList<PageLight>>()
         for (h in screen.marks.highlights) {
             val page = PdfMark.pageOf(h.cfi)
             val boxes = PdfMark.boxesOf(h.cfi)
             if (page < 0 || boxes.isEmpty()) continue
-            val c = try { Color.parseColor(HIGHLIGHT_CSS[h.color] ?: "#FFE04A") } catch (e: IllegalArgumentException) { Color.YELLOW }
-            byPage.getOrPut(page) { ArrayList() } += boxes to ((alpha shl 24) or (c and 0x00FFFFFF))
+            val c = highlightColor(h.color)
+            byPage.getOrPut(page) { ArrayList() } += PageLight(boxes, (alpha shl 24) or (c and 0x00FFFFFF), if (lined) highlightLine(h.color) else null)
         }
-        p.highlights(byPage)
+        p.highlights(byPage, screen.app.palette.ink)
     }
 
     /** A tapped highlight's own bar, to recolor or remove it. */
@@ -200,7 +257,6 @@ internal class PagedSelection(private val screen: PagedScreen) {
                 if (dismissed) clearSelection()
             },
             safe = { intArrayOf(screen.insets[0], screen.insets[1]) },
-            canHighlight = screen.isPdf,
         ))
         selectBar = b
         screen.root.addView(b, b.params())
@@ -218,6 +274,9 @@ internal class PagedSelection(private val screen: PagedScreen) {
         pickNext = null
         barAfter = false
         dragging = false
+        moving = false
+        undrawn = null
+        drawnWords = 0
         screen.pages?.clearSelection()
         if (::handles.isInitialized) handles.clear()
         handleRects = FloatArray(0)

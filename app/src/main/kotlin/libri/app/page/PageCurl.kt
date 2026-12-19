@@ -33,8 +33,9 @@ import kotlin.math.sqrt
  * drawn first. As the map depends on s alone, columns across s carry the picture through the bend exactly. Nothing is
  * allocated per frame. Vertical finger movement tilts the fold (eased, within [MAX_TILT]).
  *
- * The bending picture is a hardware bitmap of the page (Baker), at most one per kept page; each page's flat part is its
- * live layer, drawn by the view. Until a page's picture comes, its roll is plain paper.
+ * The bending picture is a hardware bitmap of the page (Baker), at most one per kept page; it also draws the turning
+ * page's flat part ([drawFlat]). Until it comes, the view draws that part live, clipped along the fold ([clip]), and the
+ * roll is plain paper.
  */
 internal class PageCurl(private val work: Work, private val redraw: () -> Unit) {
     /** +1: the shown page curls away (forward); -1: the previous page uncurls over it (back); 0: no curl. */
@@ -160,17 +161,16 @@ internal class PageCurl(private val work: Work, private val redraw: () -> Unit) 
         return pictureFor(page, content, width, height)
     }
 
-    /** Draws the turning page's flat part from its picture, cut along the fold, no clip; false with no picture. */
-    fun drawFlat(canvas: Canvas, page: Any, content: Int, stamp: Int, width: Int, height: Int): Boolean {
-        val picture = flatPicture(page, content, stamp, width, height) ?: return false
+    /** Draws the turning page's flat part from its picture, cut along the fold, no clip; nothing with no picture. */
+    fun drawFlat(canvas: Canvas, page: Any, content: Int, stamp: Int, width: Int, height: Int) {
+        val picture = flatPicture(page, content, stamp, width, height) ?: return
         val w = width.toFloat()
         val h = height.toFloat()
         val n = FoldCut.flat(nx, ny, d0, w, h, flatPoints)
-        if (n < 3) return true
+        if (n < 3) return
         flatPaint.shader = picture
         canvas.drawVertices(Canvas.VertexMode.TRIANGLE_FAN, n * 2, flatPoints, 0, flatPoints, 0, null, 0, null, 0, 0, flatPaint)
         flatPaint.shader = null
-        return true
     }
 
     // ---- drawing the bend ----

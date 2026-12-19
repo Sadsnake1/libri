@@ -1,7 +1,7 @@
 package libri.app.page
 
-import android.annotation.SuppressLint
 import android.animation.ValueAnimator
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -18,6 +18,8 @@ import libri.app.ink.PaperPainter
 import libri.app.ink.PaperParams
 import libri.app.kit.libri
 import libri.app.shell.CrashLog
+import libri.core.reader.HighlightLine
+import libri.core.reader.TurnAnimation
 import kotlin.math.max
 import kotlin.math.min
 
@@ -55,7 +57,7 @@ class PageView(context: Context) : View(context), PageSource.Listener {
     var gestures: Gestures? = null
 
     /** "slide", "curl" or "none". */
-    var turnStyle: String = "slide"
+    var turnStyle: String = TurnAnimation.SLIDE
 
     private var curlState: PageCurl? = null
     internal fun curl(): PageCurl = curlState ?: PageCurl(context.libri.threads) { if (curlState?.way != 0) invalidate() }.also { curlState = it }
@@ -100,20 +102,15 @@ class PageView(context: Context) : View(context), PageSource.Listener {
         invalidate()
     }
     private val openWaiters = ArrayList<() -> Unit>()
-    private val openTimeout = Runnable { opened() }
-    private fun opened() {
-        if (openWaiters.isEmpty()) return
-        removeCallbacks(openTimeout)
-        val all = ArrayList(openWaiters)
-        openWaiters.clear()
-        for (d in all) d()
-    }
-    private val lookTimeout = Runnable { lookReady() }
-    private fun lookReady() {
-        if (lookWaiters.isEmpty()) return
-        removeCallbacks(lookTimeout)
-        val all = ArrayList(lookWaiters)
-        lookWaiters.clear()
+    private val openTimeout: Runnable = Runnable { runAll(openWaiters, openTimeout) }
+    private val lookTimeout: Runnable = Runnable { runAll(lookWaiters, lookTimeout) }
+
+    /** Runs and forgets every one of `waiters`, its `timeout` called off; nothing when there are none. */
+    private fun runAll(waiters: ArrayList<() -> Unit>, timeout: Runnable) {
+        if (waiters.isEmpty()) return
+        removeCallbacks(timeout)
+        val all = ArrayList(waiters)
+        waiters.clear()
         for (d in all) d()
     }
     private fun lookWhole(): Boolean {
@@ -142,6 +139,13 @@ class PageView(context: Context) : View(context), PageSource.Listener {
 
     /** The shown page's sideways shift in px (a drag, or a slide in progress). */
     internal var shift = 0f
+
+    /**
+     * A book read right to left (the reader's Page direction): forward is a drag to the right, the next page
+     * slides in from the left and the Curl lifts the left edge (drawn mirrored, its stills too, so the words read right).
+     */
+    var rightToLeft = false
+        set(value) { if (field != value) { field = value; invalidate() } }
     internal var animator: ValueAnimator? = null
     internal val turns = TurnState()
     /** The way of a turn begun in scrolled text (0 for none); [shownNow] records what the scrolled text showed then. */
@@ -165,7 +169,7 @@ class PageView(context: Context) : View(context), PageSource.Listener {
                 hold()
             } else {
                 // The old inked picture stands in until the new ink comes, so nothing flashes.
-                for (s in slots) { s.standIn = s.inked != null; s.recorded = false }
+                for (s in slots) s.standIn = s.inked != null
             }
         }
         this.textColor = textColor
@@ -297,6 +301,13 @@ class PageView(context: Context) : View(context), PageSource.Listener {
         removeCallbacks(giveUp)
     }
 
+    /** A turn `direction` waits for its page, made when the page comes ([giveUp] after [WAIT_MS]). */
+    internal fun waitFor(direction: Int, animated: Boolean) {
+        if (waitingTurn == 0) postDelayed(giveUp, WAIT_MS)
+        waitingTurn = direction
+        waitingAnimated = animated
+    }
+
     internal fun turnNow(direction: Int, animated: Boolean): Boolean {
         val s = source ?: return false
         if (!s.has(direction)) return false
@@ -312,20 +323,20 @@ class PageView(context: Context) : View(context), PageSource.Listener {
             scrollTurn = direction
             scroll.stop()
             scrollLanding = if (direction > 0) scroll.landing() else 0f
-            if (!animated || turnStyle == STYLE_NONE) {
+            if (!animated || turnStyle == TurnAnimation.NONE) {
                 done(direction)
                 return true
             }
             recordShown()
-            if (turnStyle == STYLE_CURL) { if (direction > 0) curlFromScrolled(direction) else curlTo(direction, true) }
+            if (turnStyle == TurnAnimation.CURL) { if (direction > 0) curlFromScrolled(direction) else curlTo(direction, true) }
             else slideTo(direction, 0f)
             return true
         }
-        if (!animated || turnStyle == STYLE_NONE || width == 0) {
+        if (!animated || turnStyle == TurnAnimation.NONE || width == 0) {
             done(direction)
             return true
         }
-        if (turnStyle == STYLE_CURL) curlTo(direction, true) else slideTo(direction, 0f)
+        if (turnStyle == TurnAnimation.CURL) curlTo(direction, true) else slideTo(direction, 0f)
         return true
     }
 
@@ -333,28 +344,33 @@ class PageView(context: Context) : View(context), PageSource.Listener {
     fun drag(dx: Float) {
         val s = source ?: return
         if (animator != null) return
-        val way = if (dx < 0) 1 else -1
-        if (turnStyle == STYLE_CURL) {
+        val way = if ((dx < 0) != rightToLeft) 1 else -1
+        if (turnStyle == TurnAnimation.CURL) {
             // A curl keeps the way it began until the finger lifts: a finger drifting back past its down point must not
             // flip the curl or flatten it; past that point it only tilts.
             val c = curl()
             val held = if (c.way != 0) c.way else if (dx == 0f) 0 else way
             if (held == 0 || !s.has(held)) c.stop()
-            else c.move(held, if (held > 0) min(dx, 0f) else max(dx, 0f), touchY - touchDownY, touchDownY)
+            else {
+                // The Curl's own geometry lifts the right edge; read right to left it is drawn mirrored, so the finger's way is too.
+                val cx = if (rightToLeft) -dx else dx
+                c.move(held, if (held > 0) min(cx, 0f) else max(cx, 0f), touchY - touchDownY, touchDownY)
+            }
             invalidate()
             return
         }
-        if (turnStyle != STYLE_SLIDE) return
+        if (turnStyle != TurnAnimation.SLIDE) return
         // Past the book's end the page gives a little, then comes back.
         shift = if (s.has(way)) dx else dx * 0.2f
         invalidate()
     }
 
-    /** `turn` is -1, 0 (snap back) or +1. */
+    /** `turn` is -1, 0 (snap back) or +1. A drag let go while a turn moves did nothing ([drag]), so neither does this. */
     fun release(turn: Int) {
         val s = source ?: return
+        if (animator != null) return
         val c = curlState
-        if (turnStyle == STYLE_CURL || (c != null && c.way != 0)) {
+        if (turnStyle == TurnAnimation.CURL || (c != null && c.way != 0)) {
             releaseCurl(s, turn)
             return
         }
@@ -362,14 +378,12 @@ class PageView(context: Context) : View(context), PageSource.Listener {
             // Its page is not ready: snap back at once (easing would fight the turn made on arrival) and wait.
             shift = 0f
             invalidate()
-            if (waitingTurn == 0) postDelayed(giveUp, WAIT_MS)
-            waitingTurn = turn
-            waitingAnimated = true
+            waitFor(turn, true)
             return
         }
         if (turn != 0 && s.has(turn)) {
             dropWaitingTurn()
-            if (turnStyle == STYLE_SLIDE) slideTo(turn, shift) else done(turn)
+            if (turnStyle == TurnAnimation.SLIDE) slideTo(turn, shift) else done(turn)
         } else if (shift != 0f) {
             animate(shift, 0f, SNAP_MS, { v -> shift = v }) { shift = 0f }
         }
@@ -386,21 +400,24 @@ class PageView(context: Context) : View(context), PageSource.Listener {
         }
     internal val band = Path()
     internal val pools = Path()
+    internal val markLines by lazy { MarkerLines(resources.displayMetrics.density) }
     internal var outlineRects = FloatArray(0)
     internal var outlineColor = 0
     internal val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
-    /** Rectangles under the shown page's text, in view px: four numbers and an ARGB color each. */
-    fun marks(rects: FloatArray, colors: IntArray) = marks(0, rects, colors)
-
-    /** Marks of a kept page (-1, 0, +1), so a page shows its highlights as it slides in; re-recorded only on change. */
-    fun marks(offset: Int, rects: FloatArray, colors: IntArray) {
+    /**
+     * Rectangles under a kept page's text (-1, 0, +1), in view px: four numbers and an ARGB color each, so a page shows
+     * its highlights as it slides in; re-recorded only on change. `lines` (E-ink by day): each one's line, drawn in the
+     * text color under a flat band ([MarkerLines]).
+     */
+    fun marks(offset: Int, rects: FloatArray, colors: IntArray, lines: Array<HighlightLine>? = null) {
         val i = offset + 1
         if (i !in 0..2) return
         val s = slots[i]
-        if (s.rects.contentEquals(rects) && s.colors.contentEquals(colors)) return
+        if (s.rects.contentEquals(rects) && s.colors.contentEquals(colors) && s.lines.contentEquals(lines)) return
         s.rects = rects
         s.colors = colors
+        s.lines = lines
         s.recorded = false
         invalidate()
     }
@@ -506,17 +523,18 @@ class PageView(context: Context) : View(context), PageSource.Listener {
         } else if (shift == 0f) {
             drawPage(canvas, 0, 0f, 1f)
             // At rest the Curl's stills are made, ready for a turn; another turn style lets them go.
-            if (turnStyle == STYLE_CURL) { if (scrollTurn == 0) stills() } else if (curlState?.holding == true) curlState?.release()
+            if (turnStyle == TurnAnimation.CURL) { if (scrollTurn == 0) stills() } else if (curlState?.holding == true) curlState?.release()
         } else {
             drawPage(canvas, 0, shift, 1f)
-            if (shift < 0f) drawPage(canvas, 1, shift + w, 1f) else drawPage(canvas, -1, shift - w, 1f)
+            // The page beside it on the side it moves away from: the next at the right, the left read right to left.
+            if (shift < 0f) drawPage(canvas, if (rightToLeft) -1 else 1, shift + w, 1f) else drawPage(canvas, if (rightToLeft) 1 else -1, shift - w, 1f)
         }
         // Paper again over the bands, its grain unbroken.
         if (paperAbove > 0) paperBand(canvas, 0f, paperAbove.toFloat())
         if (paperBelow > 0) paperBand(canvas, (height - paperBelow).toFloat(), height.toFloat())
         if (!flat) paper.drawVeil(canvas)
-        if (lookWaiters.isNotEmpty() && lookWhole()) post { lookReady() }
-        if (openWaiters.isNotEmpty() && source?.has(0) == true && lookWhole()) post { opened() }
+        if (lookWaiters.isNotEmpty() && lookWhole()) post(lookTimeout)
+        if (openWaiters.isNotEmpty() && source?.has(0) == true && lookWhole()) post(openTimeout)
         inkAhead()
         if (fading || (!flat && paper.fading)) postInvalidateOnAnimation()
         if (!flat) {
@@ -540,7 +558,7 @@ class PageView(context: Context) : View(context), PageSource.Listener {
             scroll.touchDown()
         }
         touchY = event.y
-        return gestures?.onTouch(event, width, height) ?: false
+        return gestures?.onTouch(event, width) ?: false
     }
 
     /** Android drops a backgrounded window's display lists: every kept page is re-recorded when next drawn. */
@@ -560,9 +578,6 @@ class PageView(context: Context) : View(context), PageSource.Listener {
     }
 
     internal companion object {
-        private const val STYLE_SLIDE = "slide"
-        private const val STYLE_NONE = "none"
-        private const val STYLE_CURL = "curl"
         /** Turns that may queue while one runs. */
         private const val MOST_QUEUED = 3
         const val TURN_MS = 180L

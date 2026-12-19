@@ -72,7 +72,6 @@ class ShelfPage(context: Context, private val screen: LibraryScreen) : FrameLayo
     var leaving: Set<String> = emptySet()
         set(value) { field = value; reload() }
     private var shown: List<BookRecord> = emptyList()
-    private var words = ""
     private var loaded = false
 
     /** The order, its direction and the view are kept in the settings; the filter for this session only. */
@@ -170,12 +169,10 @@ class ShelfPage(context: Context, private val screen: LibraryScreen) : FrameLayo
     }
 
     private fun arrange() {
-        val q = words.trim().lowercase()
         val filtered = all.filter { b ->
             b.id !in leaving &&
                 (filter == ShelfFilter.ALL || shelfState(sortable(b)) == filter) &&
-                (hiddenTypes.isEmpty() || shelfType(b.format) !in hiddenTypes) &&
-                (q.isEmpty() || b.title.lowercase().contains(q) || b.author.lowercase().contains(q))
+                (hiddenTypes.isEmpty() || shelfType(b.format) !in hiddenTypes)
         }
         shown = sortShelf(filtered, sort, ::sortable).let { if (reversed) it.reversed() else it }
         // What is picked and no longer shown is let go, so an action such as Remove never takes books out of sight.
@@ -184,12 +181,13 @@ class ShelfPage(context: Context, private val screen: LibraryScreen) : FrameLayo
         sortRow.set(if (differs.sort || differs.filter) sortWords(sort, reversed, false) else null, shown.size)
         welcome.visibility = if (loaded && all.isEmpty()) VISIBLE else GONE
         none.visibility = if (all.isNotEmpty() && shown.isEmpty()) VISIBLE else GONE
-        none.text = if (q.isNotEmpty()) Strings.Library.NO_MATCH else Strings.Library.NO_BOOKS
+        none.text = Strings.Library.NO_BOOKS
         // The list's rows touch.
         grid.gapY = if (view == ShelfView.LIST) 0 else Tokens.dp(context, BookCell.ROW_GAP)
         grid.show(shown.size, ::makeCell) { v, i ->
             (v as BookCell).also { it.list = view == ShelfView.LIST; it.picking = selecting; it.picked = shown[i].id in picked }.bind(shown[i], sort)
         }
+        screen.shelvesChanged()
     }
 
     /** The books picked, by id, in the order picked: holding a cover starts selecting, a tap then picks or unpicks. */
@@ -245,11 +243,18 @@ class ShelfPage(context: Context, private val screen: LibraryScreen) : FrameLayo
 
     fun pickedBooks(): List<BookRecord> = all.filter { it.id in picked }
 
-    /** Shows the books whose title or author hold these words. */
-    fun search(words: String) {
-        this.words = words
-        if (loaded) arrange()
+    /**
+     * The books whose title or author hold these words, in the shelf's order, whatever the filter shows (the search's page,
+     * SearchPage). Main thread.
+     */
+    fun matching(words: String): List<BookRecord> {
+        val q = words.trim().lowercase()
+        val hits = all.filter { b -> b.id !in leaving && "${b.title} ${b.author}".lowercase().contains(q) }
+        return sortShelf(hits, sort, ::sortable).let { if (reversed) it.reversed() else it }
     }
+
+    /** A cell drawn with this shelf's covers, for the search's page. */
+    fun bareCell(): BookCell = BookCell(context, covers, painter)
 
     fun choose(sort: String = this.sort, reversed: Boolean = this.reversed, view: String = this.view, filter: String = this.filter, hidden: Set<String> = this.hiddenTypes) {
         val newView = view != this.view

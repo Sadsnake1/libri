@@ -1,6 +1,6 @@
 package libri.core.reader
 
-import libri.core.util.JS_SPACE
+import libri.core.util.JS_SPACE_RUN
 import libri.core.util.jsTrim
 import libri.core.util.shortDate
 import java.util.TimeZone
@@ -15,13 +15,12 @@ class ExportedHighlight(
 )
 
 private val REFUSED = Regex("[\\\\/:*?\"<>|]+")
-private val SPACES = Regex("$JS_SPACE+")
 private val LINE_BREAK = Regex("\\r?\\n")
 
 /** A file name from a title: no characters a phone's folders refuse, never empty. */
 fun exportFileName(title: String, what: String): String {
     val printable = buildString(title.length) { for (c in title) append(if (c.code < 32) ' ' else c) }
-    val safe = jsTrim(printable.replace(REFUSED, " ").replace(SPACES, " ")).take(80)
+    val safe = jsTrim(printable.replace(REFUSED, " ").replace(JS_SPACE_RUN, " ")).take(80)
     return "${safe.ifEmpty { "Book" }} $what.md"
 }
 

@@ -15,6 +15,8 @@ import libri.app.kit.Icon
 import libri.app.kit.Key
 import libri.app.kit.Label
 import libri.app.kit.ListRow
+import libri.app.kit.PageScrollView
+import libri.app.kit.Segments
 import libri.app.kit.SheetPanel
 import libri.app.kit.SheetTabs
 import libri.app.kit.Slider
@@ -71,7 +73,9 @@ class ChaptersSheet(private val player: PlayerScreen) : Sheet() {
             clipChildren = false
             setPadding(0, Tokens.dp(context, Tokens.S3), 0, Tokens.dp(context, Tokens.S3))
         }
-        val scroll = ScrollView(context).apply {
+        // With E-ink on it turns by the page; the chapter keys under it stay, so its place is the mark in the corner.
+        val scroll = PageScrollView(context).apply {
+            cornerMark = true
             showScrollBar(this)
             addView(listBody)
         }
@@ -180,6 +184,8 @@ class ChaptersSheet(private val player: PlayerScreen) : Sheet() {
 class SleepSheet(private val player: PlayerScreen) : Sheet() {
     private lateinit var left: Label
     private val boxes = ArrayList<Pair<ChoiceCell, () -> Boolean>>()
+    /** The minutes as one toggle bar, none chosen while they are not counting. */
+    private lateinit var minutesBar: Segments
 
     override val clear: Boolean get() = true
 
@@ -189,26 +195,22 @@ class SleepSheet(private val player: PlayerScreen) : Sheet() {
         panel.body.addView(left,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = Tokens.dp(context, Tokens.S4) })
         val gap = Tokens.dp(context, Tokens.GAP)
-        val minutesRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        SLEEP_MINUTES.forEachIndexed { i, minutes ->
-            val isOn = { counting() && pickedMinutes == minutes }
-            val box = ChoiceCell(context, Strings.Player.minutesShort(minutes))
-            box.contentDescription = Strings.Speak.duration(minutes * 60_000L)
-            box.onTap {
-                val wasOn = isOn()
-                host.sheets.close()
-                if (wasOn) {
-                    pickedMinutes = null
-                    player.setSleep(0, false, Strings.Player.SLEEP_OFF)
-                } else {
-                    pickedMinutes = minutes
-                    player.setSleep(minutes, false, Strings.Player.stopsIn(minutes))
-                }
+        minutesBar = Segments(context, SLEEP_MINUTES.map { Strings.Player.minutesShort(it) }, SLEEP_MINUTES.map { Strings.Speak.duration(it * 60_000L) })
+        minutesBar.selected = shownMinutes()
+        minutesBar.onPick { i ->
+            val minutes = SLEEP_MINUTES[i]
+            // The minutes counting, tapped again, turn the timer off.
+            val wasOn = counting() && pickedMinutes == minutes
+            host.sheets.close()
+            if (wasOn) {
+                pickedMinutes = null
+                player.setSleep(0, false, Strings.Player.SLEEP_OFF)
+            } else {
+                pickedMinutes = minutes
+                player.setSleep(minutes, false, Strings.Player.stopsIn(minutes))
             }
-            boxes += box to isOn
-            minutesRow.addView(box, LinearLayout.LayoutParams(0, Tokens.dp(context, Tokens.TOUCH), 1f).apply { if (i > 0) leftMargin = gap })
         }
-        panel.body.addView(minutesRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        panel.body.addView(minutesBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         val endOn = { player.state?.sleepEndOfChapter == true }
         val end = ChoiceCell(context, Strings.Player.END_OF_CHAPTER)
         end.onTap {
@@ -254,7 +256,11 @@ class SleepSheet(private val player: PlayerScreen) : Sheet() {
         left.text = if (s != null && counting()) Strings.Player.timeLeft(formatTime(s.sleepMs)) else ""
         left.visibility = if (left.text.isEmpty()) View.GONE else View.VISIBLE
         for ((box, isOn) in boxes) box.on = isOn()
+        if (this::minutesBar.isInitialized) minutesBar.selected = shownMinutes()
     }
+
+    /** The minutes counting down, as the bar's choice; -1 for none. */
+    private fun shownMinutes(): Int = if (counting()) SLEEP_MINUTES.indexOf(pickedMinutes) else -1
 
     companion object {
         val SLEEP_MINUTES = listOf(15, 30, 45, 60)

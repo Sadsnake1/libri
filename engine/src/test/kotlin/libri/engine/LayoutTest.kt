@@ -1,8 +1,11 @@
 package libri.engine
 
+import libri.engine.book.BookSession
 import libri.engine.io.BookError
 import libri.engine.layout.ChapterLayout
+import libri.engine.layout.HitTest
 import libri.engine.layout.LayoutSpec
+import libri.engine.place.Place
 import libri.engine.render.DisplayList
 import libri.engine.render.Pen
 import org.junit.Assert.assertEquals
@@ -14,7 +17,7 @@ import org.junit.Test
 class LayoutTest {
     private fun spec(width: Float, height: Float = 100f) = LayoutSpec(width, height, 16f, "serif", "p{line-height:20px}")
 
-    private fun layout(body: String, width: Float, css: String = "p{margin:0}", height: Float = 100f): Triple<ChapterLayout, libri.engine.book.BookSession, FakeText> {
+    private fun layout(body: String, width: Float, css: String = "p{margin:0}", height: Float = 100f): Triple<ChapterLayout, BookSession, FakeText> {
         val text = FakeText()
         val session = Books.session(Books.epub(listOf(body), css), text)
         val l = ChapterLayout()
@@ -49,10 +52,10 @@ class LayoutTest {
             if (word == "Age") age = s
         }
         assertTrue(name >= 0 && age >= 0)
-        val start = libri.engine.place.Place(0, l.segNode[name], l.segFrom[name])
-        val word = libri.engine.layout.HitTest.wordAt(l, start)!!
-        assertEquals("Name", libri.engine.layout.HitTest.text(l, word.first, word.second))
-        val all = libri.engine.layout.HitTest.text(l, start, libri.engine.place.Place(0, l.segNode[age], l.segTo[age]))
+        val start = Place(0, l.segNode[name], l.segFrom[name])
+        val word = HitTest.wordAt(l, start)!!
+        assertEquals("Name", HitTest.text(l, word.first, word.second))
+        val all = HitTest.text(l, start, Place(0, l.segNode[age], l.segTo[age]))
         assertTrue("a break between the cells: $all", all.startsWith("Name") && all.endsWith("Age") && all.length > 7)
     }
 
@@ -256,6 +259,53 @@ class LayoutTest {
         // the rest over the one space.
         assertEquals("12 px free, 1.12 of it between letters", 12f - (2 * 0.64f - 0.16f), l.rowStretch[0], 0.001f)
         assertEquals(0f, l.rowStretch[1])
+    }
+
+    /** Where row r's last letter ends, its words placed as PageBuilder places them (letter spacing, spaces stretched). */
+    private fun inkEnd(l: ChapterLayout, session: BookSession, r: Int): Float {
+        val words = session.words
+        var x = l.rowX[r]
+        var end = x
+        for (s in l.rowSeg0[r] until l.rowSeg1[r]) {
+            val word = l.segWord[s]
+            if (word >= 0) {
+                val glyphs = words.g1[word] - words.g0[word]
+                x += words.advance[word] * l.segSize[s] + l.segSpacing[s] * glyphs
+                if (glyphs > 0) end = x - l.segSpacing[s]
+            }
+            if (l.segSpace[s] > 0f) x += l.segSpace[s] + l.rowStretch[r]
+        }
+        return end
+    }
+
+    @Test fun closesUpALastLineTheFitClosedUp() {
+        // "aaaa bbbb cccc" is 104 px: in 102 it is one line, its spaces and letters closed up as an inner line's would
+        // be, so its last word ends at the edge and does not run past it.
+        val (l, session, _) = layout("<p>aaaa bbbb cccc</p>", 102f, "p{margin:0;text-align:justify}")
+        assertEquals(1, l.rowCount)
+        assertTrue(l.rowStretch[0] < 0f)
+        assertEquals(102f, inkEnd(l, session, 0), 0.01f)
+        // Ragged text never closes up: the same words take two lines.
+        assertEquals(2, layout("<p>aaaa bbbb cccc</p>", 102f).first.rowCount)
+    }
+
+    @Test fun closesUpTheLastLineOfTextWithNoSpacesByItsLetters() {
+        // Forty-one Chinese letters, a break allowed between any two and no space: at every width no row's last letter
+        // ends past the edge, the paragraph's last row closed up by its letters when the fit closed it up.
+        val text = "\u4e2d".repeat(41)
+        for (width in 90..140) {
+            val (l, session, _) = layout("<p>$text</p>", width.toFloat(), "p{margin:0;text-align:justify}")
+            for (r in 0 until l.rowCount) assertTrue("width $width, row $r", inkEnd(l, session, r) <= width + 0.01f)
+        }
+    }
+
+    @Test fun endsALineInsideARunOfOneLetterPiecesWithNoBreakRatherThanPastTheEdge() {
+        // Twenty one-letter pieces, in turn bold and italic, with no break between them: one word of 160 px in 80. No
+        // piece can be cut inside, so the line ends after the last piece that fits whole.
+        val body = (0 until 20).joinToString("") { if (it % 2 == 0) "<b>a</b>" else "<i>b</i>" }
+        val (l, _, _) = layout("<p>$body</p>", 80f)
+        assertEquals(2, l.rowCount)
+        for (r in 0 until l.rowCount) assertEquals("row $r", 80f, l.rowX[r] + l.rowWidth[r], 0.01f)
     }
 
     @Test fun indentsCentersAndBreaksAtBr() {
@@ -484,5 +534,162 @@ class LayoutTest {
             assertEquals(BookError.Kind.Protected, e.kind)
         }
         Books.session(Books.epub(listOf("<p>a</p>"), extra = mapOf("META-INF/encryption.xml" to "<e><EncryptionMethod Algorithm=\"http://www.idpf.org/2008/embedding\"/></e>".toByteArray())))
+    }
+
+    // ---- keeps in the pager ----
+
+    private fun rowsOnPages(l: ChapterLayout): List<Int> = (0 until l.pageCount).map { l.pageRow[it + 1] - l.pageRow[it] }
+
+    /** Paragraphs that all ask to stay with the next (a converter's "keep with next" on body text) still fill their pages. */
+    @Test fun aRunOfKeptParagraphsFillsItsPages() {
+        val para = "<p class=\"k\">" + (1..12).joinToString(" ") { "word$it" } + "</p>"
+        val kept = layout(para.repeat(40), 200f, "p{margin:0}.k{page-break-after:avoid}", 200f).first
+        val plain = layout(para.repeat(40), 200f, height = 200f).first
+        val rows = rowsOnPages(kept)
+        assertTrue("no page of one row before the last: $rows", rows.dropLast(1).none { it == 1 })
+        assertTrue("about as many pages as without the rule (${plain.pageCount}): ${kept.pageCount}", kept.pageCount <= plain.pageCount + 2)
+    }
+
+    /** A heading of two lines at a page's top, before a picture too tall for the rest of it, stays whole on its page. */
+    @Test fun aTwoLineHeadingAtAPagesTopStaysWholeBeforeATallPicture() {
+        val body = "<h2>A heading long enough to take two lines here</h2><p><img src=\"../img/a.png\" alt=\"\"/></p><p>after words</p>"
+        val s = Books.session(Books.epub(listOf(body), "p{margin:0}h2{margin:0;font-size:1em}", mapOf("OEBPS/img/a.png" to OtherBooks.png(180, 400)), "<item id=\"i\" href=\"img/a.png\" media-type=\"image/png\"/>"))
+        val l = ChapterLayout()
+        s.layout(0, LayoutSpec(200f, 300f, 16f, "serif", "p{line-height:20px}h2{line-height:20px}"), l)
+        val heading = (0 until l.rowCount).filter { l.rowFlags[it] and ChapterLayout.KEEP_WITH_NEXT != 0 }
+        assertEquals("the heading's lines", 2, heading.size)
+        assertEquals("the heading on one page", 1, heading.map { l.pageOfRow(it) }.distinct().size)
+        assertEquals("pages: the heading, the picture, the words after: ${rowsOnPages(l)}", 3, l.pageCount)
+    }
+
+    /** Paragraphs of several lines that each ask to stay with the next leave no line alone at a page's top or foot. */
+    @Test fun keptParagraphsOfSeveralLinesLeaveNoLineAloneOnAPage() {
+        val rnd = java.util.Random(7)
+        val body = (1..120).joinToString("") { "<p class=\"k\">" + (1..(12 + rnd.nextInt(40))).joinToString(" ") { "w$it" } + "</p>" }
+        val l = ChapterLayout()
+        Books.session(Books.epub(listOf(body), "p{margin:0}.k{page-break-after:avoid}")).layout(0, LayoutSpec(335f, 748f, 16f, "serif", "p{line-height:24px}"), l)
+        assertTrue("pages: ${l.pageCount}", l.pageCount > 5)
+        for (p in 1 until l.pageCount) {
+            val top = l.rowFlags[l.pageRow[p]]
+            val foot = l.rowFlags[l.pageRow[p] - 1]
+            assertTrue("page $p opens on a paragraph's last line alone", top and ChapterLayout.LAST == 0 || top and ChapterLayout.FIRST != 0)
+            assertTrue("page ${p - 1} ends on a paragraph's first line alone", foot and ChapterLayout.FIRST == 0 || foot and ChapterLayout.LAST != 0)
+        }
+    }
+
+    /** A float early in a chapter reaches only as far down as it is tall: a part asked from far after it starts there. */
+    @Test fun aPartAskedFarAfterAnEarlyFloatStartsWhereItWasAsked() {
+        val long = "the opening words of a paragraph long enough to count as one of the chapter text"
+        val paras = (1..120).joinToString("") { "<p>$long number $it.</p>" }
+        val spec = LayoutSpec(335f, 748f, 16f, "serif", "p{line-height:1.5 !important}", "en")
+        val cap = Books.session(Books.epub(listOf("<p><span class=\"cap\">T</span>he first paragraph with a cap the book floats, $long.</p>$paras"), "p{margin:0}.cap{float:left;font-size:3em}"))
+        val picture = Books.session(Books.epub(listOf("<p>first</p><div class=\"f\"><img src=\"../img/a.png\" alt=\"\"/></div>$paras"), "p{margin:0}.f{float:left;width:60px}",
+            mapOf("OEBPS/img/a.png" to OtherBooks.png(60, 58)), "<item id=\"i\" href=\"img/a.png\" media-type=\"image/png\"/>"))
+        for ((name, s) in listOf("a floated cap" to cap, "a floated picture" to picture)) {
+            val part = ChapterLayout()
+            s.layout(0, spec, part, startParagraph = 80, stopAtHeight = 748f * 3)
+            assertEquals("$name: the part's first paragraph", 80, part.rowParagraph[0])
+        }
+        // Beside the cap's own paragraph it still stands: the part is laid out from the cap.
+        val near = ChapterLayout()
+        cap.layout(0, spec, near, startParagraph = 1, stopAtHeight = 748f)
+        assertEquals("the part beside the cap starts at it", 0, near.rowParagraph[0])
+    }
+
+    /** A subheading goes over with the picture after it, whatever the page's height. */
+    @Test fun aSubheadingIsNotLeftUnderItsPageWhenAPictureFollows() {
+        val filler = "<p>" + (1..40).joinToString(" ") { "w$it" } + "</p>"
+        val body = filler + "<h3>Heading</h3><p><img src=\"../img/a.png\" alt=\"\"/></p><p>after</p>"
+        val s = Books.session(Books.epub(listOf(body), "p{margin:0}h3{margin:0;font-size:1em}", mapOf("OEBPS/img/a.png" to OtherBooks.png(180, 150)), "<item id=\"i\" href=\"img/a.png\" media-type=\"image/png\"/>"))
+        for (height in listOf(200f, 220f, 240f, 260f, 280f, 300f)) {
+            val l = ChapterLayout()
+            s.layout(0, LayoutSpec(200f, height, 16f, "serif", "p{line-height:20px}h3{line-height:20px}"), l)
+            val heading = (0 until l.rowCount).first { l.rowFlags[it] and ChapterLayout.KEEP_WITH_NEXT != 0 }
+            val page = l.pageOfRow(heading)
+            assertTrue("page height $height: the heading is its page's last row", l.pageRow[page + 1] - 1 != heading)
+        }
+    }
+
+    // ---- no line lower than its text ----
+
+    private val long = (1..40).joinToString(" ") { "word$it" }
+
+    /** A chapter laid out at the reader's `size` under the reader's sheet `reader`. */
+    private fun layAt(body: String, css: String, reader: String, size: Float): ChapterLayout {
+        val l = ChapterLayout()
+        Books.session(Books.epub(listOf(body), css)).layout(0, LayoutSpec(335f, 748f, size, "serif", reader, "en"), l)
+        return l
+    }
+
+
+    /** A book's line height in points, on text the reader's sheet does not reach, grows with the reader's size. */
+    @Test fun aBooksFixedLineHeightIsNeverLowerThanItsText() {
+        for (size in listOf(16, 20, 26)) {
+            // The reader's sheet as the app writes it: the size on html, the line height on paragraphs only.
+            val reader = "html{font-size:${size}px !important}p,li,blockquote,dd{line-height:1.5 !important}"
+            val l = layAt("<div class=\"para\">$long $long</div>", ".para{font-size:12pt;line-height:14pt}", reader, size.toFloat())
+            val row = (0 until l.rowCount).first { l.rowSeg1[it] > l.rowSeg0[it] }
+            val text = l.segSize[l.rowSeg0[row]]
+            assertTrue("at the reader's $size: text of $text px on lines ${l.rowHeight[row]} px apart", l.rowHeight[row] >= text * 1.15f - 0.01f)
+        }
+    }
+
+    /** Guard: the reader's Line is a multiple, which no floor touches: 1.0 stays 1.0. */
+    @Test fun theReadersLineOfOneStaysAsSet() {
+        val l = layAt("<p>$long $long</p>", "p{margin:0}", "html{font-size:20px !important}p{line-height:1 !important}", 20f)
+        val row = (0 until l.rowCount).first { l.rowSeg1[it] > l.rowSeg0[it] }
+        assertEquals(20f, l.rowHeight[row], 0.01f)
+    }
+
+    /** A book's bare line height under 1 (a large heading's 0.8) is lifted to 1: its rows are no lower than its text. */
+    @Test fun aBooksBareLineHeightUnderOneSetsNoRowLowerThanItsText() {
+        val l = layAt("<h1>" + (1..14).joinToString(" ") { "word$it" } + "</h1><p>$long</p>", "h1{font-size:2em;line-height:0.8}p{margin:0}", "p{line-height:1.5 !important}", 16f)
+        val heading = (0 until l.rowCount).filter { l.rowParagraph[it] == 0 }
+        assertTrue("the heading wraps: ${heading.size} rows", heading.size > 1)
+        for (r in heading) assertTrue("row $r: text of ${l.segSize[l.rowSeg0[r]]} px on a row of ${l.rowHeight[r]} px", l.rowHeight[r] >= l.segSize[l.rowSeg0[r]] - 0.01f)
+    }
+
+    // ---- words moved off the page ----
+
+    private fun wordsIn(l: ChapterLayout): Int = (0 until l.segCount).count { l.segWord[it] >= 0 }
+
+    /** Words taken out of the flow by ems are measured at 16 px: set at every reader's size, not hidden once it grows. */
+    @Test fun wordsMovedByEmsStayOrGoAlikeAtEveryTypeSize() {
+        val body = "<p>before</p><div class=\"n\">a note</div><p>after</p>"
+        for (size in listOf(16f, 26f)) assertEquals("left -15em at the reader's $size px: the note set", 4, wordsIn(layAt(body, "p{margin:0}.n{position:absolute;left:-15em}", "", size)))
+        assertEquals("left -9999px: the note left out", 2, wordsIn(layAt(body, "p{margin:0}.n{position:absolute;left:-9999px}", "", 26f)))
+    }
+
+    /** A chapter laid out as the reader's sheet of the tests sets it, with files and manifest items of its own. */
+    private fun layWith(body: String, css: String, extra: Map<String, ByteArray> = emptyMap(), items: String = ""): ChapterLayout {
+        val l = ChapterLayout()
+        Books.session(Books.epub(listOf(body), css, extra, items)).layout(0, LayoutSpec(335f, 748f, 16f, "serif", "p{line-height:24px}", "en"), l)
+        return l
+    }
+
+    private val picture = mapOf("OEBPS/img/a.png" to OtherBooks.png(600, 800))
+    private val pictureItem = "<item id=\"i\" href=\"img/a.png\" media-type=\"image/png\"/>"
+
+    /** A title set as a picture, its words moved far off the page for screen readers: only the picture is set. */
+    @Test fun wordsMovedOffThePageAreNotDrawn() {
+        val l = layWith("<section><h1 class=\"t\">Aaaa Bbbb</h1><p class=\"t\">Cc Dddd Eeeee</p><img src=\"../img/a.png\" alt=\"\"/></section>", ".t{position:absolute;left:-999em}", picture, pictureItem)
+        assertEquals(0, wordsIn(l))
+    }
+
+    /** Guard: a mark raised with `position: relative` is still drawn. */
+    @Test fun aMarkRaisedByItsPositionIsStillDrawn() {
+        val l = layWith("<p>word<span class=\"up\">1</span> more</p>", ".up{position:relative;top:-0.4em;font-size:0.7em}")
+        assertEquals(3, wordsIn(l))
+    }
+
+    /** Guard: words placed by `position: absolute` within the page are set as before. */
+    @Test fun wordsPlacedOnThePageAreStillSet() {
+        assertEquals(2, wordsIn(layWith("<p class=\"t\">Aaaa Bbbb</p>", ".t{position:absolute;left:20px;top:-10px}")))
+    }
+
+    /** Moved up, words are off the page a page's height up, not its width (the page here is 335 by 748). */
+    @Test fun wordsMovedUpAreOffThePageByItsHeight() {
+        assertEquals("less than a page up", 2, wordsIn(layWith("<p class=\"t\">Aaaa Bbbb</p>", ".t{position:absolute;top:-500px}")))
+        assertEquals("a page up", 0, wordsIn(layWith("<p class=\"t\">Aaaa Bbbb</p>", ".t{position:absolute;top:-800px}")))
     }
 }

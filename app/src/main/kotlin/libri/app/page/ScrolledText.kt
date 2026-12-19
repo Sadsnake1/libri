@@ -7,7 +7,6 @@ import android.text.TextPaint
 import android.text.TextUtils
 import android.view.animation.DecelerateInterpolator
 import android.widget.OverScroller
-import libri.app.kit.Strings
 import libri.app.kit.Tokens
 import libri.app.kit.textPaint
 import libri.app.page.PageView.Companion.TURN_MS
@@ -95,13 +94,14 @@ internal class ScrolledText(private val view: PageView) {
     private fun startPull() {
         val title = view.source?.nextChapter(model.endSeen()) ?: ""
         val paint = hintPaint()
-        val words = Strings.Reader.nextChapter(title)
-        hint = TextUtils.ellipsize(words, TextPaint(paint), view.width * HINT_WIDE, TextUtils.TruncateAt.END).toString()
+        // Only its name, no "Next:" before it.
+        hint = TextUtils.ellipsize(title, TextPaint(paint), view.width * HINT_WIDE, TextUtils.TruncateAt.END).toString()
     }
 
-    /** "Next: …", under the chapter's last line while the finger pulls. */
+    /** The next chapter's name, under the chapter's last line while the finger pulls. */
     private var hint = ""
     private var hintPaint: Paint? = null
+    private val hintMetrics = Paint.FontMetrics()
 
     private fun hintPaint(): Paint =
         hintPaint ?: textPaint(view.context, Tokens.KEY_TEXT, 500)
@@ -256,7 +256,7 @@ internal class ScrolledText(private val view: PageView) {
         val shown = (up / (model.band * ScrolledPages.PULL_OPENS)).coerceIn(0f, 1f)
         paint.color = view.textColor
         paint.alpha = ((if (ready) 1f else HINT_FAINT) * shown * 255).toInt()
-        val fm = paint.fontMetrics
+        val fm = hintMetrics.also { paint.getFontMetrics(it) }
         canvas.save()
         canvas.clipRect(0f, scrollTop, w, bottom)
         canvas.drawText(hint, w / 2, below + room / 2 - (fm.ascent + fm.descent) / 2, paint)

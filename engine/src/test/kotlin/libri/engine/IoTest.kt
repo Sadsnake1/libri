@@ -10,19 +10,21 @@ import libri.engine.render.PictureProbe
 import libri.engine.util.Interner
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.File
 
 class IoTest {
     // A file written over in place while it is open (a sync tool writing into the same file): the source still says the
     // size it was opened at, and its size now says the file changed, so a kept book is opened afresh, not read through
     // its old package and zip directory.
     @Test fun aChannelSaysItsFileChangedSizeSinceItWasOpened() {
-        val f = java.io.File.createTempFile("libri-kept", ".epub")
+        val f = File.createTempFile("libri-kept", ".epub")
         try {
             f.writeBytes(ByteArray(1000))
             val s = ChannelSource.of(f)
@@ -161,7 +163,7 @@ class IoTest {
         assertTrue(PictureProbe.size(bmp, size)); assertEquals(600, size[0]); assertEquals(800, size[1])
         // AVIF and HEIC: ftyp, then a meta box holding ispe 1200 × 900.
         for (brand in listOf("avif", "heic")) {
-            val out = java.io.ByteArrayOutputStream()
+            val out = ByteArrayOutputStream()
             fun box(type: String, body: ByteArray) { val s = 8 + body.size; out.write(byteArrayOf((s shr 24).toByte(), (s shr 16).toByte(), (s shr 8).toByte(), s.toByte())); out.write(type.toByteArray()); out.write(body) }
             box("ftyp", (brand + "\u0000\u0000\u0000\u0000mif1").toByteArray(Charsets.ISO_8859_1))
             box("ispe", byteArrayOf(0, 0, 0, 0, 0, 0, 0x04, 0xB0.toByte(), 0, 0, 0x03, 0x84.toByte()))

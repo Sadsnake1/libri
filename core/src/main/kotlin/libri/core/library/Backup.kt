@@ -135,7 +135,7 @@ private fun readBackup(files: Files, path: String): BackupRead {
         return BackupRead(BackupRead.MISSING)
     }
     try {
-        val parsed = Json.parse(String(bytes, Charsets.UTF_8).removePrefix("﻿")) as? Map<*, *>
+        val parsed = Json.parse(String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")) as? Map<*, *>
             ?: return BackupRead(BackupRead.UNREADABLE, bytes)
         val stores = parsed["stores"]
         val format = parsed["format"] as? Number
@@ -482,7 +482,7 @@ fun withBackup(storage: Storage, backup: LibraryBackup): Storage = object : Stor
 }
 
 /** What a library file says it is (Export). */
-private const val EXPORT_KIND = "libri-library"
+internal const val EXPORT_KIND = "libri-library"
 /** A library file's stores, in this order. `covers` holds the cover files as tagged pictures. */
 private const val COVERS = "covers"
 private val EXPORT_STORES = listOf(Storage.BOOKS, COVERS, Storage.POSITIONS, Storage.BOOKMARKS, Storage.HIGHLIGHTS, Storage.SETTINGS, Storage.FOLDERS, Storage.AUDIOBOOKS)
@@ -552,7 +552,7 @@ private fun taggedPicture(value: Any?): ByteArray? {
  */
 fun importLibrary(storage: Storage, files: Files, bytes: ByteArray, seen: Seen? = null): Int {
     val parsed = try {
-        Json.parse(String(bytes, Charsets.UTF_8).removePrefix("﻿"))
+        Json.parse(String(bytes, Charsets.UTF_8).removePrefix("\uFEFF"))
     } catch (_: Json.JsonError) {
         throw notALibraryFile()
     }

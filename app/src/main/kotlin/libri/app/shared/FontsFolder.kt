@@ -173,6 +173,12 @@ class FontsFolder(private val app: App) {
         return runCatching { app.platform.files.canRead(listOf(uri)).firstOrNull() }.getOrNull() ?: true
     }
 
+    /** A folder font's label face if [labelFace] has made it already, else null; nothing is read. Any thread. */
+    fun keptLabelFace(family: String): Typeface? = labels[FOLDER_LABEL + family]
+
+    /** A shipped font's label face if [shippedFace] has made it already (or needs no file), else null. Any thread. */
+    fun keptShippedFace(font: String): Typeface? = if (font == BuiltInFont.PHONE) Typeface.DEFAULT else labels[font]
+
     /** A shipped font's upright face at 400 for its name on the page (Literata is the app's own). Off the main thread. */
     fun shippedFace(font: String): Typeface? {
         if (font == BuiltInFont.LITERATA) return app.type.serif(400)
@@ -181,7 +187,7 @@ class FontsFolder(private val app: App) {
         val path = SHIPPED_FILES[font] ?: return null
         val typeface = try {
             val builder = Font.Builder(app.assets, path)
-            if (font != BuiltInFont.LIBRON && font != BuiltInFont.READERLY) builder.setFontVariationSettings("'wght' 400")
+            if (font != BuiltInFont.READERLY) builder.setFontVariationSettings("'wght' 400")
             Typeface.CustomFallbackBuilder(FontFamily.Builder(builder.build()).build()).build()
         } catch (e: Exception) {
             return null
@@ -250,7 +256,6 @@ class FontsFolder(private val app: App) {
             BuiltInFont.SANS to "fonts/AtkinsonHyperlegibleNext.ttf",
             BuiltInFont.BASKERVILLE to "fonts/LibreBaskerville-latin.ttf",
             BuiltInFont.MERRIWEATHER to "fonts/Merriweather-latin.ttf",
-            BuiltInFont.LIBRON to "fonts/Libron-Regular.ttf",
             BuiltInFont.READERLY to "fonts/Readerly-Regular.ttf",
             BuiltInFont.LEXEND to "fonts/Lexend.ttf",
         )

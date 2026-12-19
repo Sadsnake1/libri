@@ -13,8 +13,11 @@ object Tokens {
     /** Spacing steps: 4, 8, 12, 16, 24, 32. */
     const val S2 = 4f; const val S3 = 8f; const val S4 = 12f; const val S5 = 16f; const val S6 = 24f; const val S7 = 32f
 
-    /** The side margin of a screen's rows, cards and shelf; a sheet's side pad. */
-    const val SIDE = 16f; const val SHEET_SIDE = 18f
+    /**
+     * The side margin of a screen's rows, cards and shelf, the reader's and the player's bars' too, so every bar in the app
+     * stands in the same place; a sheet's side pad.
+     */
+    const val SIDE = 10f; const val SHEET_SIDE = 18f
     /** The widest a page's column or a settings page runs, in dp, centered on a wider screen (Widest). */
     const val WIDEST = 600f
     /** The widest a sheet runs, in dp, centered over a wider screen; cards and menus are narrower of themselves. */
@@ -32,13 +35,13 @@ object Tokens {
     /** A boxed top row's box, and with Style.boxedTop the foot pill too, so the two bars match. */
     const val BOX_ROW = 56f
     /** The foot's long pill: height, side gap, air above Android's strip, inner pad, and how much higher it sits in the player. */
-    const val PILL = 66f; const val PILL_SIDE = 10f; const val PILL_GAP = 8f; const val PILL_PAD = 10f; const val PILL_RAISE = 40f
+    const val PILL = 66f; const val PILL_SIDE = SIDE; const val PILL_GAP = 8f; const val PILL_PAD = 10f; const val PILL_RAISE = 40f
 
     /** The count well in the long pill. */
     const val WELL_W = 68f; const val WELL_H = 42f
 
-    /** A screen's top row: the shelf's, the reader's, the player's. */
-    const val TOP_ROW = 64f; const val TOP_ROW_READER = 68f; const val TOP_ROW_PLAYER = 60f
+    /** Every screen's top row, the shelf's, the reader's and the player's alike. */
+    const val TOP_ROW = 68f
 
     /** Corners. Keys, wells and pills are fully round: half their height. Two are not: the page count's well in a foot pill, and the pill's end that holds it. */
     const val COUNT_WELL = 12f; const val PILL_END_BY_WELL = 22f

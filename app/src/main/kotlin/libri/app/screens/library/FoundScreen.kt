@@ -4,10 +4,10 @@ import android.content.Context
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import libri.app.kit.EmptyPlace
 import libri.app.kit.FlowRow
 import libri.app.kit.Label
+import libri.app.kit.PageScrollView
 import libri.app.kit.SearchField
 import libri.app.kit.Segments
 import libri.app.kit.Strings
@@ -162,7 +162,8 @@ class FoundScreen(
         if (items.size > 1) column.addView(all, gap(context, Tokens.S3))
         list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         column.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        val scroll = ScrollView(context).apply { showScrollBar(this); addView(Widest(context, column)) }
+        // With E-ink on it turns by the page; the foot below is the screen's own, so its place is the mark in the corner.
+        val scroll = PageScrollView(context).apply { cornerMark = true; showScrollBar(this); addView(Widest(context, column)) }
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         scrollToLines(scroll, over = { bar.airUnder }, watch = listOf(bar))
 

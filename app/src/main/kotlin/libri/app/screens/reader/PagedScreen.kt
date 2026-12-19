@@ -19,6 +19,9 @@ import libri.app.page.PageView
 import libri.app.page.PdfPages
 import libri.app.page.PicturePages
 import libri.app.page.TileCache
+import libri.app.page.byParts
+import libri.app.page.partNow
+import libri.app.page.stepPart
 import libri.app.platform.PdfDoc
 import libri.app.screens.library.LibraryScreen
 import libri.app.shell.App
@@ -34,9 +37,9 @@ import libri.core.reader.PageFit
 import libri.core.reader.PageMove
 import libri.core.reader.PageSpread
 import libri.core.reader.PositionSaver
-import libri.core.reader.ReadingPace
 import libri.core.reader.TurnAnimation
 import libri.core.reader.directionOf
+import libri.core.reader.keepsScreenOn
 import libri.core.reader.navigationOf
 import libri.core.reader.nightLightLevel
 import libri.core.reader.nightLightOf
@@ -108,7 +111,6 @@ class PagedScreen(internal val book: BookRecord, internal val visiting: Boolean 
     /** Dark or light PDF pages as View chose while the book is open; null follows the app's day or night. */
     private var darkChosen: Boolean? = null
 
-    private val pace = ReadingPace()
     internal val time by lazy { ReadingTime(app, book.id) }
     private lateinit var saver: PositionSaver
 
@@ -126,7 +128,6 @@ class PagedScreen(internal val book: BookRecord, internal val visiting: Boolean 
             doubleTap = true
             pinch = true
             longPress = isPdf
-            edgeSlide = true
         }
         bars = ReaderBars(context, this)
         bars.forPictures()
@@ -166,6 +167,8 @@ class PagedScreen(internal val book: BookRecord, internal val visiting: Boolean 
         p.onPage = { i -> onPage(i) }
         // The handles follow the selection as the page moves or zooms, placed after the frame, not inside it.
         p.onSelectionDrawn = { root.post { if (!closed) selection.placeHandles() } }
+        // E-ink: the part of a zoomed page shown, changed with the page in one paint.
+        p.onPart = { if (!closed) refreshStatus() }
         applyNavigation(p)
         p.goTo(start)
         paint()
@@ -183,7 +186,7 @@ class PagedScreen(internal val book: BookRecord, internal val visiting: Boolean 
     private val direction: String get() = directionOf(ownDirection, keptDirection, app.settings.pageDirection)
     private val rightToLeft: Boolean get() = direction == PageDirection.RTL
 
-    fun navigation(): Navigation = navigationOf(app.settings, direction, viewW > viewH, true)
+    fun navigation(): Navigation = navigationOf(app.settings, direction, viewW > viewH)
 
     private fun applyNavigation(p: PicturePages) {
         val n = navigation()
@@ -266,6 +269,8 @@ class PagedScreen(internal val book: BookRecord, internal val visiting: Boolean 
             else -> s.turnAnimation
         }
         bars.still(s.stillScreen)
+        // No brightness slide along the edges on a still screen, as in a book: an e-reader has its own light.
+        page.gestures?.edgeSlide = !s.stillScreen
         page.gestures?.swipe = s.swipeToTurn
         phoneBars()
         refreshStatus()
@@ -275,7 +280,7 @@ class PagedScreen(internal val book: BookRecord, internal val visiting: Boolean 
     fun applyControls() {
         val s = app.settings
         val sys = app.platform.system
-        sys.keepScreenOn(s.keepScreenOn)
+        sys.keepScreenOn(keepsScreenOn(s))
         sys.setOrientation(s.orientation)
         sys.setBrightness(s.brightness?.toFloat() ?: -1f)
         sys.volumeKeys(if (s.volumeKeys) { up -> onward(up == s.volumeUpForward) } else null)
@@ -316,7 +321,6 @@ class PagedScreen(internal val book: BookRecord, internal val visiting: Boolean 
         shown = i
         val share = shareOf(i)
         time.page(share, !first && moved, count)
-        if (!first && moved && !bars.shown) pace.turned(System.currentTimeMillis(), share)
         bars.chapter(chapterOf(i))
         // Counted as the slider's preview counts (pageOfShare), so the number under the finger is where it lands.
         bars.page(i, count, (i + 1.0) / count)
@@ -327,7 +331,7 @@ class PagedScreen(internal val book: BookRecord, internal val visiting: Boolean 
         saver.update(ReadingPosition(placeOf(i), share, chapterOf(i), System.currentTimeMillis()))
     }
 
-    /** `epubcfi(/6/N)`, a comic's pages counted in the stored (old) order. */
+    /** `epubcfi(/6/N)`, N counting a comic's pages in the order its saved places use (Comic.oldIndex). */
     private fun placeOf(i: Int): String = Cfi.forPage(comic?.comic?.oldIndex(i)?.takeIf { it >= 0 } ?: i)
 
     /** The page a place names (a bookmark's, a highlight's, a find's), or -1. */
@@ -340,7 +344,9 @@ class PagedScreen(internal val book: BookRecord, internal val visiting: Boolean 
     }
 
     private fun refreshStatus() {
-        if (count > 0 && shown >= 0) counter.text = Strings.Paged.counter(shown + 1, count)
+        // E-ink on a zoomed page: which part of it is shown, before the page.
+        val part = pages?.partNow()
+        if (count > 0 && shown >= 0) counter.text = if (part != null) Strings.Paged.part(part[0] + 1, part[1], shown + 1, count) else Strings.Paged.counter(shown + 1, count)
         counter.visibility = if (count > 0 && shown >= 0 && !bars.shown) View.VISIBLE else View.GONE
     }
 
@@ -353,10 +359,11 @@ class PagedScreen(internal val book: BookRecord, internal val visiting: Boolean 
 
     // ---- turning ----
 
-    /** The keys, and the tap zones other than the sides. */
+    /** The keys, and the tap zones other than the sides. With E-ink a zoomed page goes a part at a time, then turns. */
     internal fun onward(forward: Boolean) {
         if (bars.shown) showBars(false)
         val p = pages ?: return
+        if (p.byParts && p.stepPart(forward)) return
         if (p.move != PageMove.TURN) { p.step(forward); return }
         page.turn(if (forward != p.rightToLeft) 1 else -1)
     }
@@ -365,6 +372,7 @@ class PagedScreen(internal val book: BookRecord, internal val visiting: Boolean 
     internal fun sideways(way: Int) {
         if (bars.shown) showBars(false)
         val p = pages ?: return
+        if (p.byParts && p.stepPart(if (p.move == PageMove.DOWN) way > 0 else (way > 0) != p.rightToLeft)) return
         if (p.move != PageMove.TURN) { p.step(if (p.move == PageMove.ACROSS && p.rightToLeft) way < 0 else way > 0); return }
         page.turn(way)
     }
@@ -477,7 +485,7 @@ class PagedScreen(internal val book: BookRecord, internal val visiting: Boolean 
     internal fun nextStart(i: Int): Int? = starts.firstOrNull { it > i }
 
     /** A comic steps a page; a PDF steps through its outline. */
-    override fun chapterStep(way: Int) {
+    fun chapterStep(way: Int) {
         if (shown < 0) return
         if (comic != null) {
             goTo((shown + if (way > 0) 1 else -1).coerceIn(0, count - 1))
@@ -487,13 +495,12 @@ class PagedScreen(internal val book: BookRecord, internal val visiting: Boolean 
         goTo(to)
     }
 
-    override fun seeking(fraction: Double?) {
+    fun seeking(fraction: Double) {
         if (count <= 0) return
-        if (fraction == null) { onPage(shown); return }
         bars.preview(pageOfShare(fraction, count), count, fraction)
     }
 
-    override fun seek(fraction: Double) {
+    fun seek(fraction: Double) {
         if (count <= 0) return
         goTo(pageOfShare(fraction, count) - 1)
     }
@@ -522,8 +529,6 @@ class PagedScreen(internal val book: BookRecord, internal val visiting: Boolean 
     /** The page before the last jump, as a fraction of the book; null for none. */
     internal var wayBack: Double? = null
         private set
-    /** For the library, so the same book sent again is not opened twice. */
-    internal val bookNow: BookRecord get() = book
 
     // ---- the screen's life ----
 

@@ -7,22 +7,23 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.text.TextPaint
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.sin
 import libri.app.kit.Icon
 import libri.app.kit.Palette
 import libri.app.kit.Strings
 import libri.app.kit.Style
 import libri.app.kit.Surface
+import libri.app.kit.Tokens
 import libri.app.kit.libri
 import libri.core.library.FINISHED
 import libri.core.library.KindTag
 import libri.core.library.KindTint
 import libri.core.library.Sortable
 import libri.core.library.doneProgress
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.floor
-import kotlin.math.max
-import kotlin.math.sin
 
 /**
  * A cover on the grid: round corners, an outline and a soft shadow; a pill of how far along at its bottom left, and at its
@@ -50,9 +51,9 @@ class CoverFrame(private val context: Context) {
         return c[1] + c[3] + SHADOW_ROOM * density
     }
 
-    /** None while pressed down. */
+    /** None while pressed down, and none by day with E-ink on: nothing casts a shadow there. */
     fun drawShadow(canvas: Canvas, box: RectF, pressed: Boolean, p: Palette) {
-        if (pressed) return
+        if (pressed || (Tokens.still && !p.dark)) return
         shadow.color = p.surface
         shadow.setShadowLayer(SHADOW_BLUR * density, 0f, SHADOW_DROP * density, if (p.dark) 0xB0000000.toInt() else 0x59000000)
         val r = corner(box.width(), p)
@@ -128,17 +129,8 @@ class CoverFrame(private val context: Context) {
         pill(canvas, box, words, finished, p)
     }
 
-    /** The player's pill of words ("24% · 11h 43 left"), in the middle of the cover's foot. */
-    fun drawWords(canvas: Canvas, box: RectF, words: String, p: Palette) {
-        if (words.isNotEmpty()) pill(canvas, box, words, false, p, middle = true)
-    }
-
-    /** The pill's height on a cover `w` px wide, its outline included, in px. */
-    fun pillHeight(w: Float, p: Palette): Float = PILL_H * density * pillScale(w, density) + 2 * outlineWidth(p)
-
-
-    /** The pill at the cover's bottom left (or [middle]), its outline joined to the cover's; a drawn check first when [finished]. */
-    private fun pill(canvas: Canvas, box: RectF, words: String, finished: Boolean, p: Palette, middle: Boolean = false) {
+    /** The pill at the cover's bottom left, its outline joined to the cover's; a drawn check first when [finished]. */
+    private fun pill(canvas: Canvas, box: RectF, words: String, finished: Boolean, p: Palette) {
         val k = pillScale(box.width(), density)
         val s = outlineWidth(p)
         pillText.typeface = context.libri.type.ui(700)
@@ -148,13 +140,11 @@ class CoverFrame(private val context: Context) {
         val w = PILL_SIDE * density * k * 2 + icon + gap + pillText.measureText(words)
         val h = PILL_H * density * k
         val wide = minOf(box.width(), w + 2 * s)
-        val left = if (middle) box.centerX() - wide / 2 else box.left
-        val outer = RectF(left, box.bottom - h - 2 * s, left + wide, box.bottom)
+        val outer = RectF(box.left, box.bottom - h - 2 * s, box.left + wide, box.bottom)
         val r = corner(box.width(), p)
         val ri = (r - s).coerceAtLeast(0f)
-        // At the bottom left, rounded where it meets the cover's corner and at its own free corner, square along the
-        // cover's sides; in the foot's middle, square along the cover's edge and rounded at its two free corners.
-        fun corners(c: Float) = if (middle) floatArrayOf(c, c, c, c, 0f, 0f, 0f, 0f) else floatArrayOf(0f, 0f, c, c, 0f, 0f, c, c)
+        // Rounded where it meets the cover's corner and at its own free corner, square along the cover's sides.
+        fun corners(c: Float) = floatArrayOf(0f, 0f, c, c, 0f, 0f, c, c)
         bar.color = outlineColor(p)
         clip.reset()
         clip.addRoundRect(outer, corners(r), Path.Direction.CW)

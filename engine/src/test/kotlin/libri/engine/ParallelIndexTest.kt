@@ -20,7 +20,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Collections
 import java.util.Random
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -29,14 +31,14 @@ import java.util.concurrent.atomic.AtomicReference
 /** The whole book's page index, made on several threads at once: the same pages as one session laying chapters out in order. */
 class ParallelIndexTest {
     private class Kept : MadeStore {
-        val files = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+        val files = ConcurrentHashMap<String, ByteArray>()
         override fun get(kind: String, key: String): ByteArray? = files["$kind/$key"]
         override fun put(kind: String, key: String, bytes: ByteArray) { files["$kind/$key"] = bytes }
         override fun drop(bookId: String) { files.clear() }
     }
 
     private class Seen : ReaderListener {
-        val pages = java.util.Collections.synchronizedList(ArrayList<Page>())
+        val pages = Collections.synchronizedList(ArrayList<Page>())
         @Volatile var error: BookError? = null
         @Volatile var complete = CountDownLatch(1)
         var indexedCalls = 0
@@ -175,7 +177,7 @@ class ParallelIndexTest {
             assertTrue("the index completes", seen.complete.await(30, TimeUnit.SECONDS))
             seen.pages.clear()
             r.goToChapter(5, null)
-            var page: libri.engine.book.Page? = null
+            var page: Page? = null
             val until = System.currentTimeMillis() + 20_000
             while (page == null && System.currentTimeMillis() < until) {
                 page = synchronized(seen.pages) { seen.pages.lastOrNull { it.chapter == 5 } }

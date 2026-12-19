@@ -36,8 +36,11 @@ class PageCount(context: Context) : View(context) {
         invalidate()
     }
 
+    /** The words' metrics, read again at each measure and draw into this one object. */
+    private val fm = Paint.FontMetrics()
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val fm = words.fontMetrics
+        words.getFontMetrics(fm)
         val w = words.measureText(text) + pad * 2
         val h = (fm.descent - fm.ascent) + pad * 2
         setMeasuredDimension(Math.ceil(w.toDouble()).toInt(), Math.ceil(h.toDouble()).toInt())
@@ -45,7 +48,7 @@ class PageCount(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         if (text.isEmpty()) return
-        val fm = words.fontMetrics
+        words.getFontMetrics(fm)
         val x = pad
         val y = height / 2f - (fm.ascent + fm.descent) / 2f
         canvas.drawText(text, x, y, outline)

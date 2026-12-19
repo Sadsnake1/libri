@@ -36,15 +36,16 @@ internal class MoreMenu(private val screen: PlayerScreen) {
     private fun show(anchor: View, b: AudiobookRecord, pair: Pairing?, read: Boolean) {
         val finished = isFinished(sortable(b))
         val menu = Menu(anchor.context)
+        // The pair's rows together: read from here, go to where you read, unpair.
         if (pair != null) {
             menu.item(Strings.Sync.READ, Icon.PageText) { ReadAndListen.read(screen) }
             if (read) menu.item(Strings.Sync.TO_READ, Icon.Target) { ReadAndListen.toRead(screen) }
+            menu.item(Strings.Sync.UNPAIR, Icon.Unlink) { unpair(pair.audioId) }
         } else menu.item(Strings.Sync.PAIR_WITH_BOOK, Icon.Link) { screen.host.sheets.show(PairSheet.forAudio(b)) }
         menu
-            .item(Strings.Player.BOOK_DETAILS, Icon.Info) { screen.host.sheets.show(AudiobookFacts(b, screen.state)) }
+            .item(Strings.Player.AUDIOBOOK_DETAILS, Icon.Info) { screen.host.sheets.show(AudiobookFacts(b, screen.state)) }
             .item(if (finished) Strings.Listen.MARK_UNFINISHED else Strings.Listen.MARK_FINISHED, Icon.Done) { setFinished(!finished) }
             .item(Strings.Player.SHARE, Icon.Share) { shareAudioFiles(screen.host, b) }
-        if (pair != null) menu.item(Strings.Sync.UNPAIR, Icon.Unlink) { unpair(pair.audioId) }
         menu
             .item(Strings.Listen.REMOVE, Icon.Trash) { removeBook(b) }
             .show(anchor)

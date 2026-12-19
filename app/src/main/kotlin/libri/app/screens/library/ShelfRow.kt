@@ -89,7 +89,7 @@ class ShelfRow(private val context: Context) {
             d.setBounds(cx.toInt(), (y + (h - size) / 2).toInt(), cx.toInt() + size, (y + (h - size) / 2).toInt() + size)
             d.draw(canvas)
             cx += size + dp(6f)
-            canvas.drawText(Strings.Library.rowFinished(dayWords(finishedMark(item) ?: added, now)), cx, base, small)
+            canvas.drawText(Strings.Library.rowFinished(dayWords(finishedMark(item) ?: added)), cx, base, small)
             return
         }
         if (state == "not") {
@@ -117,7 +117,7 @@ class ShelfRow(private val context: Context) {
             small.typeface = context.libri.type.ui(500)
             small.color = p.muted
         }
-        val words = whenWords(opened, added, false, audio, byAdded, now) ?: return
+        val words = whenWords(opened, added, audio, byAdded, now)
         val rest = TextUtils.ellipsize(Strings.Common.andThen(words), small, x + room - cx, TextUtils.TruncateAt.END)
         canvas.drawText(rest, 0, rest.length, cx, base, small)
     }

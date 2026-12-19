@@ -11,9 +11,12 @@ import libri.app.kit.Strings
 import libri.app.kit.Tokens
 import libri.app.kit.WideKey
 import libri.app.kit.lineHeightEm
+import libri.app.platform.AudioDecode
 import libri.app.platform.Device
+import libri.app.platform.PdfDoc
 import libri.app.shell.App
 import libri.app.shell.LastExit
+import libri.app.shell.Timings
 import libri.core.Unnamed
 import libri.core.Updates
 import libri.core.reader.themeOf
@@ -62,7 +65,8 @@ class ReportPage : SettingsPage(Strings.Settings.REPORT_PROBLEM) {
         val shader = if (Device.kitShaded) w.REPORT_SHADER_ON else w.reportShaderOff(Device.kitProblem)
         return w.reportPhone(info?.versionName ?: "?", Build.VERSION.RELEASE, Build.MODEL, m.widthPixels, m.heightPixels, hz,
             Runtime.getRuntime().availableProcessors(), memory.totalMem / 1073741824.0) + "\n" +
-            w.reportPhoneMore(info?.longVersionCode ?: 0, Build.MANUFACTURER, Build.VERSION.SDK_INT, m.densityDpi, am?.memoryClass ?: 0, shader)
+            w.reportPhoneMore(info?.longVersionCode ?: 0, Build.MANUFACTURER, Build.VERSION.SDK_INT, m.densityDpi, am?.memoryClass ?: 0, shader) + "\n" +
+            w.reportPaths(PdfDoc.sExtension(), PdfDoc.way(), AudioDecode.ownWay)
     }
 
     private fun report(app: App, phone: String): String {
@@ -79,6 +83,8 @@ class ReportPage : SettingsPage(Strings.Settings.REPORT_PROBLEM) {
             w.reportLook(now.dark, t.paper, t.paperScale, t.ink, t.inkStrength, t.textOpacity) + "\n" +
             w.reportTurns(s.turnAnimation, s.scrollText, s.statusBarWhileReading))
         fold(w.REPORT_STEPS, app.crash.recent().lines().takeLast(STEPS).joinToString("\n").ifBlank { w.REPORT_NONE })
+        fold(w.REPORT_TIMES, Timings.lines().joinToString("\n").ifBlank { w.REPORT_NONE })
+        fold(w.REPORT_FRAMES, Timings.frameLines().joinToString("\n").ifBlank { w.REPORT_NONE })
         app.crash.last()?.let { fold(w.REPORT_CRASH, it) }
         LastExit.line?.let { fold(w.LAST_CLOSE, it) }
         val sync = app.sync.log.all().take(SYNC_ENTRIES)

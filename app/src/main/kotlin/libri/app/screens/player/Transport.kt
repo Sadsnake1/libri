@@ -20,7 +20,6 @@ import libri.app.kit.Style
 import libri.app.kit.Surface
 import libri.app.kit.Tokens
 import libri.app.kit.libri
-import libri.app.kit.pressFill
 import kotlin.math.ceil
 
 /**
@@ -292,7 +291,8 @@ internal class Transport(context: Context) : View(context) {
         surface.draw(canvas, w - edge - sideW, cy - sideH / 2, sideW, sideH, r, lift, if (down == 1) 0f else 1f, p, density)
         val px = (w - side) / 2
         surface.drawRound(canvas, px, cy - side / 2, side, lift, if (down == 2) 0f else 1f, p, density)
-        shade.color = if (down == 2) pressFill(p) else p.ink
+        // A press colors nothing: the key sinks under it.
+        shade.color = p.ink
         canvas.drawCircle(w / 2f, cy, side / 2, shade)
         // Each sign in the middle of what shows of its key.
         drawSign(canvas, if (game) jump else minus, (edge + playFrom) / 2, cy, p.ink)

@@ -2,6 +2,7 @@ package libri.app.screens.reader
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Paint
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -100,6 +101,7 @@ class BrightnessHint(private val app: App, private val root: FrameLayout) {
             set(value) { if (field != value) { field = value; sunk = value; invalidate() } }
         private val text = textPaint(context, Tokens.KEY_TEXT, 600)
         private val word = Strings.Reader.AUTO
+        private val fm = Paint.FontMetrics()
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             measureShape((text.measureText(word) + Tokens.dpf(context, 28f)).toInt(), Tokens.dp(context, 36f), widthMeasureSpec, heightMeasureSpec)
@@ -107,7 +109,7 @@ class BrightnessHint(private val app: App, private val root: FrameLayout) {
 
         override fun drawContent(canvas: Canvas, p: Palette) {
             text.color = if (on) p.accent else p.ink
-            val fm = text.fontMetrics
+            text.getFontMetrics(fm)
             canvas.drawText(word, shape.centerX() - text.measureText(word) / 2, shape.centerY() - (fm.ascent + fm.descent) / 2, text)
         }
     }

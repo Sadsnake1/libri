@@ -24,13 +24,15 @@ internal class TableLayout(
     private val measures: HashMap<Int, Long>,
     /** How many tables this one stands inside (0 for a table in the chapter itself). */
     private val depth: Int,
+    /** What the chapter's links point at, for the notes its cells hide (Layouter's own). */
+    private val pointedAt: Lazy<Set<String>>,
 ) {
     private val measuring = ChapterLayout()
-    private val measure = Layouter(dom, styler, fonts, paragraph, pictures, spec, measuring).also { it.measuring = true; it.measures = measures; it.tableDepth = depth + 1 }
+    private val measure = Layouter(dom, styler, fonts, paragraph, pictures, spec, measuring, pointedAt).also { it.measuring = true; it.measures = measures; it.tableDepth = depth + 1 }
 
     // Lazy: a table met while measuring never needs them.
     private val scratch by lazy(LazyThreadSafetyMode.NONE) { ChapterLayout() }
-    private val cells by lazy(LazyThreadSafetyMode.NONE) { Layouter(dom, styler, fonts, paragraph, pictures, spec, scratch).also { it.measures = measures; it.tableDepth = depth + 1; it.least = 1f } }
+    private val cells by lazy(LazyThreadSafetyMode.NONE) { Layouter(dom, styler, fonts, paragraph, pictures, spec, scratch, pointedAt).also { it.measures = measures; it.tableDepth = depth + 1; it.least = 1f } }
     private val border = dom.names.intern("border")
     private val cellpadding = dom.names.intern("cellpadding")
     private val align = dom.names.intern("align")
@@ -165,10 +167,10 @@ internal class TableLayout(
                     val bh = rowTop[minOf(rows, cellRow[i] + rowSpan[i])] - rowTop[cellRow[i]]
                     val background = if (cs.background != 0) cs.background else rowStyles[cellRow[i]].background
                     if (background ushr 24 != 0) rule(out, cellNode[i], bx, by, bw, bh, background, paragraphIndex, flags())
-                    val lineTop = if (cs.borderTop > 0f) cs.borderTop else if (lines) 1f else 0f
-                    val lineBottom = if (cs.borderBottom > 0f) cs.borderBottom else if (lines) 1f else 0f
-                    val lineLeft = if (cs.borderLeft > 0f) cs.borderLeft else if (lines) 1f else 0f
-                    val lineRight = if (cs.borderRight > 0f) cs.borderRight else if (lines) 1f else 0f
+                    val lineTop = sideLine(cs.borderTop, lines)
+                    val lineBottom = sideLine(cs.borderBottom, lines)
+                    val lineLeft = sideLine(cs.borderLeft, lines)
+                    val lineRight = sideLine(cs.borderRight, lines)
                     if (lineTop > 0f) rule(out, cellNode[i], bx, by, bw, minOf(lineTop, MOST), cs.borderTopColor, paragraphIndex, flags())
                     if (lineBottom > 0f) rule(out, cellNode[i], bx, by + bh - minOf(lineBottom, MOST), bw, minOf(lineBottom, MOST), cs.borderBottomColor, paragraphIndex, flags())
                     if (lineLeft > 0f) rule(out, cellNode[i], bx, by, minOf(lineLeft, MOST), bh, cs.borderLeftColor, paragraphIndex, flags())
@@ -185,6 +187,9 @@ internal class TableLayout(
         if (st.borderBottom > 0f || lines) rule(out, lastNode(table), left, cursor - 1f, tableWidth, minOf(maxOf(st.borderBottom, 1f), MOST), st.borderBottomColor, paragraphIndex, ChapterLayout.BAND or ChapterLayout.BAND_START)
         return cursor - top
     }
+
+    /** A cell side's line, in px: its own border, else a px when the table has `border` lines, else none. */
+    private fun sideLine(border: Float, lines: Boolean): Float = if (border > 0f) border else if (lines) 1f else 0f
 
     /** The narrowest and widest table `table` can be, into [least] and [most], from its cells' measures alone. */
     fun measured(table: Int, st: Style, width: Float) {

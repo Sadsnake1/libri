@@ -1,5 +1,6 @@
 package libri.engine
 
+import com.sun.management.ThreadMXBean
 import libri.engine.book.Page
 import libri.engine.book.Reader
 import libri.engine.book.ReaderListener
@@ -22,12 +23,13 @@ import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
+import java.lang.management.ManagementFactory
 
 /**
  * Faults a book can cause, each as the book that shows it: a table that never finishes laying out, a MOBI that unpacks
  * without end, headers that lie, a page laid out alone that is not the chapter's page, a bad chapter that closes the book.
  */
-class ReviewTest {
+class RiskyBooksTest {
     private class Seen : ReaderListener {
         val pages = ArrayList<Page>()
         var error: BookError? = null
@@ -211,7 +213,7 @@ class ReviewTest {
         try { Zip(ArraySource(zip)).read("a.css"); fail("400 MB taken") } catch (e: BookError) { assertEquals(BookError.Kind.TooLarge, e.kind) }
         say(60 * 1024 * 1024)
         val z = Zip(ArraySource(zip))
-        val threads = java.lang.management.ManagementFactory.getThreadMXBean() as? com.sun.management.ThreadMXBean
+        val threads = ManagementFactory.getThreadMXBean() as? ThreadMXBean
         assumeTrue("this JVM does not count a thread's allocations", threads != null && threads.isThreadAllocatedMemorySupported)
         threads!!
         val me = Thread.currentThread().id // threadId() is Java 19; Android has only id

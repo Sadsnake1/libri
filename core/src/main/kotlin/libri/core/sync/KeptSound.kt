@@ -156,6 +156,7 @@ class KeptSound(
     private fun dropKept() {
         keeping = false
         have.clear()
+        // A file that fails to close loses nothing: it is deleted next.
         runCatching { kept?.close() }
         kept = null
         keep?.delete()

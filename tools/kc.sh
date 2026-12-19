@@ -81,7 +81,12 @@ case "$1" in
     # shellcheck disable=SC2086
     "$JAVA" -Djava.awt.headless=true -cp "$(cp "$STD" $OUT/main $OUT/test "$JUNIT_JAR" "$HAMCREST_JAR")" org.junit.runner.JUnitCore $CLASSES 2>&1 | grep -v "^Picked up"
     ;;
-  desk) shift; "$JAVA" -Djava.awt.headless=true -cp "$(cp "$STD" $OUT/main)" libri.desk.DeskKt "$@" 2>&1 | grep -v "^Picked up" ;;
+  desk)
+    # The tool's own exit status is kept through the filter (a sweep that finds a row wider than the page ends with 1).
+    # Under set -e a failing command would end the braces before its status is written: 0 first, the status on failure.
+    shift; status_file=$(mktemp); echo 0 > "$status_file"
+    { "$JAVA" -Djava.awt.headless=true -cp "$(cp "$STD" $OUT/main)" libri.desk.DeskKt "$@" 2>&1 || echo $? > "$status_file"; } | grep -v "^Picked up"
+    status=$(cat "$status_file"); rm -f "$status_file"; exit "$status" ;;
   app) exec ./gradlew -q :app:testDebugUnitTest ;;
   *) echo "usage: tools/kc.sh build | test | app | desk <args>"; exit 2 ;;
 esac

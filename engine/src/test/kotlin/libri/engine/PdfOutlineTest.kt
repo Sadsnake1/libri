@@ -1,11 +1,15 @@
 package libri.engine
 
+import com.sun.management.ThreadMXBean
 import libri.engine.book.ContentsEntry
 import libri.engine.io.ArraySource
 import libri.engine.pages.PdfOutline
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
+import java.lang.management.ManagementFactory
+import java.util.zip.Deflater
 
 /** A PDF's outline: titles, nesting, every way an entry names its page, and files that are broken or go round. PDFs built here. */
 class PdfOutlineTest {
@@ -99,7 +103,7 @@ class PdfOutlineTest {
         val out = ByteArrayOutputStream()
         fun w(s: String) = out.write(s.toByteArray(Charsets.ISO_8859_1))
         w("%PDF-1.5\n1 0 obj << /Type /Catalog /Pages 2 0 R /Outlines 3 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [] /Count 0 >> endobj\n")
-        val deflater = java.util.zip.Deflater()
+        val deflater = Deflater()
         deflater.setInput(ByteArray(64))
         deflater.finish()
         val packed = ByteArray(256)
@@ -108,12 +112,12 @@ class PdfOutlineTest {
         w("4 0 obj << /Type /XRef /Size 5 /W [1 4 2] /Root 1 0 R /Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 250000000 >> /Length $n >> stream\n")
         out.write(packed, 0, n)
         w("\nendstream endobj\nstartxref\n$xrefAt\n%%EOF\n")
-        val threads = java.lang.management.ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+        val threads = ManagementFactory.getThreadMXBean() as ThreadMXBean
         val id = Thread.currentThread().id
         val before = threads.getThreadAllocatedBytes(id)
         assertEquals(emptyList<ContentsEntry>(), read(out.toByteArray()))
         val took = threads.getThreadAllocatedBytes(id) - before
-        org.junit.Assert.assertTrue("reading it took $took bytes", took < 20_000_000L)
+        assertTrue("reading it took $took bytes", took < 20_000_000L)
     }
 
     private fun read(bytes: ByteArray): List<ContentsEntry> = PdfOutline.read(ArraySource(bytes))

@@ -2,6 +2,9 @@ package libri.core.reader
 
 import libri.core.util.Record
 
+/** The night light's strength (0 to 100) the first time it is turned on. */
+const val FIRST_WARMTH = 40
+
 /** The night light's settings: one set for light themes, one for dark; the colors on screen pick the set in use. */
 data class NightLight(
     val on: Boolean,

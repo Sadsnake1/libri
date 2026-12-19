@@ -11,11 +11,11 @@ import libri.core.library.dayWords
 import libri.core.model.AudioTrack
 import libri.core.model.AudiobookRecord
 import libri.core.platform.PlayerState
-import libri.core.stats.shortLeft
+import libri.core.stats.formatDuration
 import kotlin.math.floor
 
 /**
- * Book details from the player's three dots: title, author, reader, files, length, how far heard, when added, and where
+ * Audiobook details from the player's three dots: title, author, reader, files, length, how far heard, when added, and where
  * its files are. `state` is the player's, for how far heard now.
  */
 internal class AudiobookFacts(private val book: AudiobookRecord, private val state: PlayerState?) : Sheet() {
@@ -29,9 +29,9 @@ internal class AudiobookFacts(private val book: AudiobookRecord, private val sta
         val where = book.source.file?.name ?: listOfNotNull(book.source.folder?.name, book.source.dir).joinToString("/")
         panel.facts(who, listOfNotNull(
             Strings.Player.files(tracks.size),
-            if (total > 0) Strings.Player.length(shortLeft(total)) else null,
+            if (total > 0) Strings.Player.length(formatDuration(total)) else null,
             Strings.Player.heardPercent(floor(fraction.coerceIn(0.0, 1.0) * 100).toInt()),
-            Strings.Common.added(dayWords(book.added, System.currentTimeMillis())),
+            Strings.Common.added(dayWords(book.added)),
         ), listOfNotNull(where.ifEmpty { null }))
         return panel
     }

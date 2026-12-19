@@ -4,7 +4,6 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
-import kotlin.math.floor
 
 /**
  * Libri, the bookmark, with the face for a rating. Drawn in its own 432 x 410 box (x from 40), so the same shapes draw on

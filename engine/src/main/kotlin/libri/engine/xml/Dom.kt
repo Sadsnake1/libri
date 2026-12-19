@@ -45,6 +45,14 @@ class Dom(@JvmField val names: Interner, capacity: Int = 256) {
     @JvmField var classes = IntArray(32)
     @JvmField var classCount = 0
 
+    /**
+     * Noted by the parser as it decodes the text, so no later pass need read it all again: the no-break spaces put in the
+     * pool (attribute values' too, so never fewer than the text holds), and whether a right-to-left letter may be among
+     * its chars. A tree no parser made reads "not counted" (-1) and "may be": every later look still runs on it.
+     */
+    @JvmField var noBreaks = -1
+    @JvmField var mayHoldRtl = true
+
     init {
         kind[0] = ELEMENT
         tag[0] = Name.DOCUMENT
@@ -131,6 +139,14 @@ class Dom(@JvmField val names: Interner, capacity: Int = 256) {
             if (kind[c] == ELEMENT && tag[c] == name) return c
             c = next[c]
         }
+        return -1
+    }
+
+    /** The first element whose id is `id`, or -1. */
+    fun elementWithId(id: String): Int {
+        val number = names.find(id)
+        if (number < 0) return -1
+        for (node in 1 until size) if (kind[node] == ELEMENT && idOf[node] == number) return node
         return -1
     }
 

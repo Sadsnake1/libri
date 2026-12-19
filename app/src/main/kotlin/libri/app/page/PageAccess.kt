@@ -40,7 +40,7 @@ internal class PageAccess(private val view: PageView) : AccessibilityNodeProvide
         if (turned) {
             val label = view.source?.pageLabel().orEmpty()
             if (label.isNotEmpty()) {
-                @Suppress("DEPRECATION") // still read by TalkBack on 15 and 16; the page's own label also changes with it
+                @Suppress("DEPRECATION") // still read by TalkBack, Android 13 to 16; the page's own label also changes with it
                 view.announceForAccessibility(label)
             }
             send(HOST, AccessibilityEvent.TYPE_VIEW_SCROLLED)
@@ -88,6 +88,7 @@ internal class PageAccess(private val view: PageView) : AccessibilityNodeProvide
         info.addAction(if (focused == virtualViewId) AccessibilityAction.ACTION_CLEAR_ACCESSIBILITY_FOCUS else AccessibilityAction.ACTION_ACCESSIBILITY_FOCUS)
         boundsOf(piece)
         info.setBoundsInScreen(bounds)
+        // A node's place in the window is told from Android 14; on 13 a service has its place on the screen.
         if (Build.VERSION.SDK_INT >= 34) {
             val inWindow = Rect(bounds)
             view.rootView.getLocationOnScreen(location)

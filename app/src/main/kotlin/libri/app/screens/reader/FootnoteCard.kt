@@ -18,7 +18,8 @@ import libri.engine.book.Footnote
 
 /**
  * A note in a card by its mark, above it when there is room, else below; the page does not dim. It covers the whole
- * screen to catch a tap outside, which closes it.
+ * screen to catch a tap outside, which closes it. The card is the dictionary's: as wide, centered, its
+ * text as the entry's, scrolling as high.
  */
 class FootnoteCard(
     context: Context,
@@ -35,11 +36,11 @@ class FootnoteCard(
     init {
         // The link key at the foot brings its own room under it.
         card.setPadding(Tokens.dp(context, PageCard.SIDE), Tokens.dp(context, PageCard.TOP), Tokens.dp(context, PageCard.SIDE), Tokens.dp(context, 2f))
-        val words = Label(context, Tokens.KEY_TEXT).apply {
+        val words = Label(context, Tokens.BODY).apply {
             text = note.text
-            lineHeightEm(1.5f)
+            lineHeightEm(1.4f)
         }
-        val most = { minOf((resources.displayMetrics.heightPixels * 0.4f).toInt(), Tokens.dp(context, 320f)) }
+        val most = { (resources.displayMetrics.heightPixels * DictionarySheet.TALLEST).toInt() }
         card.addView(ScrollBox(context, most).apply { addView(words) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         val goTo = TextAction(context, Strings.Note.GO).apply {
             onTap {
@@ -48,7 +49,8 @@ class FootnoteCard(
             }
         }
         card.addView(goTo, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { gravity = Gravity.END })
-        val w = minOf(resources.displayMetrics.widthPixels - Tokens.dp(context, 24f), Tokens.dp(context, 380f)) + 2 * card.room
+        // The card's own width: its shadow's room is added by the card itself (Room.grow), and its margins pulled in by it.
+        val w = DictionarySheet.textWidth(context) + 2 * Tokens.dp(context, PageCard.SIDE)
         addView(card, LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START))
         card.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> place() }
     }
@@ -64,9 +66,9 @@ class FootnoteCard(
         val s = safe()
         val aboveTop = near[1] - gap - h
         val y = if (aboveTop >= s[0] + edge) aboveTop else minOf(near[3] + gap, height - s[1] - h - edge).coerceAtLeast(s[0] + edge)
-        val middle = (near[0] + near[2]) / 2
-        card.translationX = (middle - w / 2f).coerceIn(edge, maxOf(edge, width - w - edge)) - r
-        card.translationY = y - r
+        // The card's margins already stand it back by its room, so its shape stands where it is moved to.
+        card.translationX = (width - w) / 2f
+        card.translationY = y
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {

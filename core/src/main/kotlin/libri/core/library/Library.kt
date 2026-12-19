@@ -21,6 +21,7 @@ import libri.core.stats.parseReview
 import libri.core.stats.reviewFields
 import libri.core.util.Hash
 import libri.core.util.JS_SPACE
+import libri.core.util.JS_SPACE_RUN
 import libri.core.util.jsTrim
 import libri.core.util.keepUnknown
 import libri.core.util.keyedQueue
@@ -51,16 +52,13 @@ data class ImportReport(
 )
 
 class RefreshReport(
-    val added: Int,
-    val skipped: Int,
-    val failed: List<ImportFailure>,
-    /** With `addNew` false: the new book files found, to be picked from. */
+    /** The new book files found, to be picked from. */
     val fresh: List<FolderFile>,
     /** Books marked missing, found again or relinked: the shelf needs reading again only when some were. */
     val changed: Int,
     /** Folders that could not be read; their books stay on the shelf as they are. */
     val unreadable: List<FolderRef> = emptyList(),
-    /** With `addNew` false: files of books taken off the shelf still in their folders, to be put back. */
+    /** Files of books taken off the shelf still in their folders, to be put back. */
     val removedFiles: List<FolderFile> = emptyList(),
 )
 
@@ -69,6 +67,9 @@ class FolderScan(val fresh: List<FileRef>, val known: Int)
 
 /** The caller closes `file`. */
 class OpenedBook(val book: BookRecord, val file: FileChannel, val position: ReadingPosition?)
+
+/** The steps of opening a book ([Library.open]), told as each is done: for the opening's timeline. */
+enum class OpenStep { RECORD, FILE, PLACE }
 
 typealias ProgressCallback = (done: Int, total: Int, name: String) -> Unit
 
@@ -131,7 +132,6 @@ private val JUNK_PDF_TITLE = Regex(
 )
 private val EXTENSION = Regex("\\.[a-zA-Z0-9]{2,5}\\z")
 private val UNDERSCORES = Regex("_+")
-private val SPACES = Regex("$JS_SPACE+")
 
 /**
  * A download name in Anna's Archive's pattern ("Title -- Author -- … -- Anna's Archive": three or more parts, or that
@@ -152,7 +152,7 @@ fun junkPdfTitle(title: String): Boolean {
 
 /** No extension, underscores as spaces. */
 fun fileTitle(name: String): String =
-    jsTrim(name.replaceFirst(EXTENSION, "").replace(UNDERSCORES, " ").replace(SPACES, " ")).ifEmpty { name }
+    jsTrim(name.replaceFirst(EXTENSION, "").replace(UNDERSCORES, " ").replace(JS_SPACE_RUN, " ")).ifEmpty { name }
 
 /** One set by hand as typed, the book's own tidied, a PDF's junk one its file's name. */
 private fun shownTitle(stored: Any?, edited: Boolean, format: String, fileName: String): String {
@@ -215,13 +215,14 @@ fun parseBook(v: Any?): BookRecord? {
         finishedAt = longOrNull(b, "finishedAt"),
         edited = edited,
         readingDirection = (b["readingDirection"] as? String)?.takeIf { it == "ltr" || it == "rtl" },
+        languageChecked = b["languageChecked"] == true,
     )
 }
 
 /** The book fields this version writes or drops on purpose; any other a later version wrote is kept (keepUnknown). */
 private val BOOK_FIELDS = setOf(
     "id", "file", "format", "title", "author", "language", "added", "opened", "progress", "chapter", "folderId", "hasCover",
-    "coverSet", "missing", "removed", "finished", "review", "finishedAt", "edited", "readingDirection",
+    "coverSet", "missing", "removed", "finished", "review", "finishedAt", "edited", "readingDirection", "languageChecked",
     // Retired: older versions' fields, dropped at the next write.
     "direction", "pageDirection", "series", "seriesIndex", "collection",
 )
@@ -250,6 +251,7 @@ private fun bookFields(book: BookRecord): LinkedHashMap<String, Any?> {
     book.finishedAt?.let { m["finishedAt"] = it }
     if (book.edited) m["edited"] = true
     book.readingDirection?.let { m["readingDirection"] = it }
+    if (book.languageChecked) m["languageChecked"] = true
     return m
 }
 
@@ -390,8 +392,12 @@ class Library(
     }
 
     /** The text's language, when the book names it wrong (TextLanguage in the engine). */
+    /** The language book `id`'s text bears out, checked at its first opening: kept, and taken as it is from then on. */
     fun setLanguage(id: String, language: String) {
-        updateBook(id) { book -> if (book.language == language) null else bookFields(book).apply { put("language", language) } }
+        updateBook(id) { book ->
+            if (book.language == language && book.languageChecked) null
+            else bookFields(book).apply { put("language", language); put("languageChecked", true) }
+        }
     }
 
     /** Null drops it. */
@@ -403,6 +409,9 @@ class Library(
             next
         }
     }
+
+    /** How many bookmarks and highlights book `id` has, in that order: what [purge] deletes with it. */
+    fun marksOf(id: String): Pair<Int, Int> = storage.all(Storage.BOOKMARKS, "$id:").size to storage.all(Storage.HIGHLIGHTS, "$id:").size
 
     /**
      * Takes a book off the shelf and forgets its place, bookmarks, highlights and progress. A `removed` mark stays, so a
@@ -471,7 +480,7 @@ class Library(
     }
 
     /** Imports picked files a few at a time, in pick order on the shelf. Known, audio and unknown files are skipped. */
-    fun add(refs: List<FileRef>, folderId: String?, onProgress: ProgressCallback? = null, skipKnownFailures: Boolean = false): ImportReport {
+    fun add(refs: List<FileRef>, folderId: String?, onProgress: ProgressCallback? = null): ImportReport {
         val failedImports = storedMap(FAILED_KEY)
         var failedChanged = false
         val stoppedOnce = storedMap(STOPPED_KEY)
@@ -502,14 +511,6 @@ class Library(
         val now = now()
         onProgress?.invoke(0, refs.size, refs.firstOrNull()?.name ?: "")
         runPool(refs, IMPORT_CONCURRENCY, background) { ref, i ->
-            val knownFailure = synchronized(lock) { failedImports[ref.id] == fileStamp(ref) }
-            if (skipKnownFailures && knownFailure) {
-                synchronized(lock) {
-                    skipped++
-                    done++
-                }
-                return@runPool
-            }
             var failure: ImportFailure? = null
             var wasAdded = false
             try {
@@ -810,25 +811,20 @@ class Library(
     }
 
     /**
-     * Rescans remembered folders: new books are imported, books whose files are gone are marked missing (everything
-     * kept, found again when the file is back), and a file renamed or moved within its folder (one missing book, one new
-     * file of the same size and kind) keeps its book. Books picked alone whose file is gone go missing too. An
-     * unreadable folder, or one that comes back empty where it had books, is left as it is.
-     *
-     * With `addNew` false new books are listed in `fresh` instead of imported.
+     * Rescans remembered folders: new books are listed in `fresh`, to be picked from, books whose files are gone are
+     * marked missing (everything kept, found again when the file is back), and a file renamed or moved within its folder
+     * (one missing book, one new file of the same size and kind) keeps its book. Books picked alone whose file is gone go
+     * missing too. An unreadable folder, or one that comes back empty where it had books, is left as it is.
      */
-    fun refreshFolders(onProgress: ProgressCallback? = null, addNew: Boolean = true): RefreshReport {
-        var added = 0
+    fun refreshFolders(): RefreshReport {
         var changed = 0
-        var skipped = 0
-        val failed = ArrayList<ImportFailure>()
         val unreadable = ArrayList<FolderRef>()
         val listed = ArrayList<FolderFile>()
         val removedListed = ArrayList<FolderFile>()
         val books = allBooks()
         val known = books.map { it.id }.toSet()
         // Failed before and unchanged since: not offered again, as a rescan does not try them again.
-        val failedBefore = if (addNew) emptyMap() else storedMap(FAILED_KEY)
+        val failedBefore = storedMap(FAILED_KEY)
         for (folder in folders().map { it.folder }) {
             // Named in the report; its books stay on the shelf, never taken for missing.
             fun cannotRead() { unreadable += folder }
@@ -836,8 +832,7 @@ class Library(
             if (!readable) { cannotRead(); continue }
             val refs = try {
                 files.scan(folder, BOOK_EXTENSIONS)
-            } catch (error: Exception) {
-                failed.add(ImportFailure(folder.name, errorText(error)))
+            } catch (_: Exception) {
                 cannotRead()
                 continue
             }
@@ -862,25 +857,18 @@ class Library(
                     fresh.remove(file)
                 } else if (setMissing(b, true)) changed++
             }
-            if (!addNew) {
-                // Books taken off the shelf whose files are still here: listed apart, to be put back if wanted.
-                val refById = refs.associateBy { it.id }
-                for (b in inFolder) if (b.removed && !b.missing) refById[b.id]?.let { removedListed.add(FolderFile(it, folder)) }
-                for (ref in fresh) {
-                    if (failedBefore[ref.id] == fileStamp(ref)) continue
-                    // A book the library has under another address is found again, not offered.
-                    val again = findAgain(ref)
-                    if (again == null) { listed.add(FolderFile(ref, folder)); continue }
-                    relink(again, ref)
-                    updateBook(ref.id) { b -> bookFields(b).apply { put("folderId", folder.id); remove("missing"); remove("removed") } }
-                    changed++
-                }
-                continue
+            // Books taken off the shelf whose files are still here: listed apart, to be put back if wanted.
+            val refById = refs.associateBy { it.id }
+            for (b in inFolder) if (b.removed && !b.missing) refById[b.id]?.let { removedListed.add(FolderFile(it, folder)) }
+            for (ref in fresh) {
+                if (failedBefore[ref.id] == fileStamp(ref)) continue
+                // A book the library has under another address is found again, not offered.
+                val again = findAgain(ref)
+                if (again == null) { listed.add(FolderFile(ref, folder)); continue }
+                relink(again, ref)
+                updateBook(ref.id) { b -> bookFields(b).apply { put("folderId", folder.id); remove("missing"); remove("removed") } }
+                changed++
             }
-            val report = add(fresh.toList(), folder.id, onProgress, true)
-            added += report.added
-            skipped += report.skipped
-            failed.addAll(report.failed)
         }
         // Books picked alone: in one call where possible, else one by one.
         val alone = books.filter { it.folderId == null }
@@ -889,7 +877,7 @@ class Library(
             val canRead = readable?.getOrNull(i) ?: try { files.canRead(listOf(b.file.uri)).firstOrNull() ?: true } catch (_: Exception) { true }
             if (setMissing(b, !canRead)) changed++
         }
-        return RefreshReport(added, skipped, failed, listed, changed, unreadable, removedListed)
+        return RefreshReport(listed, changed, unreadable, removedListed)
     }
 
     /** Book id to the file it was renamed or moved to: one-to-one matches by size and kind only, never a guess. */
@@ -959,22 +947,34 @@ class Library(
     }
 
     /** Opens a book's file (nothing is read here) with its saved position. */
-    fun open(id: String): OpenedBook {
+    /**
+     * A book's record (read once), its file opened and its saved place, each step `told` as it is done. Nothing is
+     * written: its opened time waits for its first page ([markOpened]).
+     */
+    fun open(id: String, told: (OpenStep) -> Unit = {}): OpenedBook {
         val book = book(id) ?: throw IOException(GONE)
+        told(OpenStep.RECORD)
         val file = files.open(book.file.uri) ?: throw IOException(NOT_OPENED)
-        return OpenedBook(book, file, reopen(id))
+        told(OpenStep.FILE)
+        val position = parsePosition(storage.get(Storage.POSITIONS, id))
+        told(OpenStep.PLACE)
+        return OpenedBook(book, file, position)
     }
 
-    /** [open] for a book whose file the app still holds: its saved place, with its opened time set. */
-    fun reopen(id: String): ReadingPosition? {
+    /** [open] for a book whose file the app still holds: its saved place, nothing written. */
+    fun reopen(id: String, told: (OpenStep) -> Unit = {}): ReadingPosition? {
         if (book(id) == null) throw IOException(GONE)
-        val position = parsePosition(storage.get(Storage.POSITIONS, id))
+        told(OpenStep.RECORD)
+        return parsePosition(storage.get(Storage.POSITIONS, id)).also { told(OpenStep.PLACE) }
+    }
+
+    /** A book's opened time set, for the shelf's order: once its first page shows, off the opening's way. */
+    fun markOpened(id: String) {
         try {
             updateBook(id) { current -> bookFields(current).apply { put("opened", now()) } }
         } catch (error: Exception) {
             System.err.println("Opened time not saved: $error")
         }
-        return position
     }
 
     /** As [open] reads it, setting nothing. */

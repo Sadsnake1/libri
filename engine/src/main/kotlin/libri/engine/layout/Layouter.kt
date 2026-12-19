@@ -1,5 +1,6 @@
 package libri.engine.layout
 
+import libri.engine.book.HiddenNotes
 import libri.engine.css.Key
 import libri.engine.css.Style
 import libri.engine.css.Styler
@@ -26,6 +27,11 @@ class Layouter(
     private val pictures: PictureSizes?,
     @JvmField internal val spec: LayoutSpec,
     @JvmField internal val out: ChapterLayout,
+    /**
+     * What the file's links point at inside it ([HiddenNotes.fragments]), for the notes it hides (HiddenNotes.showHidden):
+     * read when a hidden note first asks, once for the chapter and the layouters of its tables.
+     */
+    private val pointedAt: Lazy<Set<String>>,
     /** Whether this is the book's first file, where a picture before any words is the cover ([picture]). */
     private val firstFile: Boolean = false,
 ) {
@@ -73,6 +79,9 @@ class Layouter(
     private var pictureLine = false
     @JvmField internal val markChars = CharArray(24)
 
+    /** The fragments (null: the file's start) the book's own contents name in this file ([namedAtStart]). */
+    @JvmField internal var contentsAt: List<String?> = emptyList()
+
     /** The paragraph Libri's own drop cap opens ([LayoutSpec.dropCaps]); -1 for none, or once made. */
     @JvmField internal var capParagraph = -1
     /** A picture initial took the room under Libri's opening: its paragraph does not take it again. */
@@ -81,6 +90,9 @@ class Layouter(
     @JvmField internal var openingWords = 0
     /** The letters of the word those words have reached so far (a full stop after three or fewer is an abbreviation's). */
     @JvmField internal var openingLetters = 0
+
+    /** Whether this file holds running text, where alone Libri's opening is made ([holdsRunningText]). */
+    private var runningText = false
 
     /** Libri's chapter opening: may begin where a page does ([OPEN_MAY]), sets its title lines ([OPEN_IN]), then ends ([OPEN_NONE]). */
     @JvmField internal var opening = OPEN_NONE
@@ -93,6 +105,11 @@ class Layouter(
     // The block whose inline content is being gathered: where a picture met inside a line goes.
     @JvmField internal var blockNode = 0
     @JvmField internal var blockStyle: Style? = null
+    /** Whether the block being set is verse, or inside verse, in Libri's way ([verseWidth]). */
+    private var verseBlock = false
+    /** Blocks' lines of verse in em by node and face ([verseEms]), kept by the session for the chapter; null: measured each time. */
+    @JvmField internal var verseLines: HashMap<Long, FloatArray>? = null
+    private var verseBuf = CharArray(64)
     @JvmField internal var blockX = 0f
     @JvmField internal var blockWidth = 0f
     /** The last node inside [blockNode]: when it lies before [startNode], none of the block's paragraphs is the part's first. */
@@ -132,9 +149,16 @@ class Layouter(
     fun run(body: Int, bodyStyle: Style) {
         if (startNode >= 0) startParagraph = Int.MAX_VALUE
         if (stopNode >= 0) { stopReach = stopAtHeight; stopAtHeight = Float.MAX_VALUE }
-        if (spec.libriSetting) opening = OPEN_MAY
-        if (spec.dropCaps) capParagraph = capParagraphIn(body)
+        // Libri's opening only in a file of running text: a title page, a list of contents or a page of short lines keeps
+        // the book's own spacing.
+        runningText = spec.libriSetting && holdsRunningText(body)
+        if (runningText) opening = OPEN_MAY
+        // A file the book's own contents name at its start opens a chapter even with no title line; any other file does
+        // only under a title line (block's opening), so a converter's split of a long chapter gets no cap.
+        if (spec.dropCaps && namedAtStart(body)) capParagraph = capAtTop(body)
         block(body, bodyStyle, 0f, spec.width, 0)
+        // A rule as the chapter's last thing is no scene break: nothing follows it.
+        if (spec.libriSetting && !stopped && out.rowCount > 0 && out.rowFlags[out.rowCount - 1] and ChapterLayout.SCENE != 0) dropLastRow()
         if (floatBottom > y) y = floatBottom
         out.height = y
         out.paragraphs = paragraphIndex
@@ -152,14 +176,117 @@ class Layouter(
         return y
     }
 
-    /** The share of its own side insets a block keeps: less than 1 in Libri's way where all would pass [INDENT_MOST] of the width. */
-    private fun indentShare(st: Style, x: Float, width: Float): Float {
+    /**
+     * The share of its own side insets a block keeps: less than 1 in Libri's way where all would pass [INDENT_MOST] of the
+     * width, or, for verse ([verseWidth], `verse` its widest line), where they would turn its lines over.
+     */
+    private fun indentShare(st: Style, x: Float, width: Float, verse: Float): Float {
         if (!spec.libriSetting || measuring || tableDepth > 0) return 1f
         val own = maxOf(0f, st.marginLeft) + maxOf(0f, st.marginRight) + maxOf(0f, st.paddingLeft) + maxOf(0f, st.paddingRight)
         if (own <= 0f) return 1f
         val round = maxOf(0f, x) + maxOf(0f, spec.width - (x + width))
         val left = spec.width * INDENT_MOST - round
-        return if (own <= left) 1f else maxOf(0f, left) / own
+        var share = if (own <= left) 1f else maxOf(0f, left) / own
+        // A margin meant to set verse in from a wide page's edge leaves a phone's lines turned over: it gives way to them.
+        if (verse > 0f) share = minOf(share, maxOf(0f, width - verse * VERSE_SLACK) / own)
+        return share
+    }
+
+    /** Whether a block has side insets of its own, or two `<br>` among its children: the blocks worth asking [verseWidth]. */
+    private fun mayBeVerse(node: Int, st: Style): Boolean {
+        if (st.marginLeft > 0f || st.marginRight > 0f || st.paddingLeft > 0f || st.paddingRight > 0f) return true
+        var breaks = 0
+        var c = dom.first[node]
+        while (c != 0) {
+            if (dom.isElement(c) && dom.tag[c] == Name.BR && ++breaks >= 2) return true
+            c = dom.next[c]
+        }
+        return false
+    }
+
+    /**
+     * The widest line of a block of verse that fits `width`, in px (a hair when none does); 0 when the block is not verse.
+     * Verse is lines ended by `<br>` (two at least, blocks inside ending lines too), three in four of them no longer than
+     * [VERSE_TURNS] widths: on a phone a line of verse may turn over, but prose whose paragraphs are parted by `<br>` runs
+     * on for lines. The lines are measured once a chapter and face ([verseLines]), in em, so a new type size or page
+     * width only multiplies them.
+     */
+    private fun verseWidth(node: Int, st: Style, width: Float): Float {
+        val face = faceOf(st)
+        val key = (node.toLong() shl 24) or face.toLong()
+        val cache = verseLines
+        val ems = cache?.get(key) ?: verseEms(node, face).also { cache?.put(key, it) }
+        if (ems.isEmpty()) return 0f
+        var short = 0
+        var widest = 0f
+        for (em in ems) {
+            val line = em * st.size
+            if (line <= width * VERSE_TURNS) short++
+            if (line <= width) widest = maxOf(widest, line)
+        }
+        return if (short * 4 >= ems.size * 3) maxOf(widest, 0.01f) else 0f
+    }
+
+    /**
+     * A block's lines, ended by `<br>` and by the blocks inside it, in em of `face`: its words measured as the paragraph
+     * will shape them, a space between each (italics inside near enough). Empty when it is not verse: fewer than two
+     * `<br>`, a table inside, or more than [VERSE_CHARS] characters.
+     */
+    private fun verseEms(node: Int, face: Int): FloatArray {
+        verseBuf[0] = ' '
+        val space = paragraph.width(paragraph.word(face, verseBuf, 1), 1f)
+        var lines = FloatArray(16)
+        var count = 0
+        var breaks = 0
+        var line = 0f
+        var words = 0
+        var chars = 0
+        fun endLine() {
+            if (words > 0) {
+                if (count == lines.size) lines = lines.copyOf(count * 2)
+                lines[count++] = line
+            }
+            line = 0f
+            words = 0
+        }
+        val text = dom.chars
+        var n = dom.first[node]
+        while (n != 0) {
+            var down = false
+            if (dom.isText(n)) {
+                var i = dom.a0[n]
+                val end = dom.a1[n]
+                chars += end - i
+                if (chars > VERSE_CHARS) return NOT_VERSE
+                while (i < end) {
+                    while (i < end && text[i].isWhitespace()) i++
+                    val start = i
+                    while (i < end && !text[i].isWhitespace()) i++
+                    if (i == start) continue
+                    if (i - start > verseBuf.size) verseBuf = CharArray((i - start) * 2)
+                    text.copyInto(verseBuf, 0, start, i)
+                    line += (if (words > 0) space else 0f) + paragraph.width(paragraph.word(face, verseBuf, i - start), 1f)
+                    words++
+                }
+            } else if (dom.isElement(n)) {
+                val tag = dom.tag[n]
+                if (tag == Name.TABLE) return NOT_VERSE
+                if (tag == Name.BR) { breaks++; endLine() }
+                else {
+                    if (tag in VERSE_BLOCKS) endLine()
+                    down = dom.first[n] != 0
+                }
+            }
+            if (down) { n = dom.first[n]; continue }
+            // On in document order, staying under `node`; a block left ends its line.
+            while (n != 0 && n != node && dom.next[n] == 0) {
+                n = dom.parent[n]
+                if (n != node && dom.isElement(n) && dom.tag[n] in VERSE_BLOCKS) endLine()
+            }
+            n = if (n == node || n == 0) 0 else dom.next[n]
+        }
+        endLine()
+        return if (breaks >= 2 && count > 0) lines.copyOf(count) else NOT_VERSE
     }
 
     /** `number`: a list item's place in its list. */
@@ -168,12 +295,16 @@ class Layouter(
         halt.why().let { if (it != Halt.GO) throw LayoutStopped(it == Halt.TOO_LONG) }
         if (st.breakBefore == Key.ALWAYS && out.rowCount > 0) breakNext = true
         // Where the book begins a page, a chapter's opening may begin (also in a part laid out alone, with no rows before).
-        if (spec.libriSetting && st.breakBefore == Key.ALWAYS && dom.tag[node] != Name.BODY) { opening = OPEN_MAY; openingLines = 0 }
+        if (runningText && st.breakBefore == Key.ALWAYS && dom.tag[node] != Name.BODY) { opening = OPEN_MAY; openingLines = 0 }
         // The first paragraph under an opening takes the drop cap.
         if (opening == OPEN_IN && spec.dropCaps && dom.tag[node] == Name.P && st.align != Key.CENTER && lettersIn(node, TITLE_LINE + 1) > TITLE_LINE) capParagraph = node
         clear(st.clear)
         pendingMargin = maxOf(pendingMargin, st.marginTop)
-        val k = indentShare(st, x, width)
+        // Verse in Libri's way: its insets give way to its lines (indentShare), and it and the blocks inside it are set ragged.
+        val wasVerse = verseBlock
+        val verse = if (!verseBlock && spec.libriSetting && !measuring && tableDepth == 0 && mayBeVerse(node, st)) verseWidth(node, st, width) else 0f
+        if (verse > 0f) verseBlock = true
+        val k = indentShare(st, x, width, verse)
         val marginLeft = st.marginLeft * k
         val marginRight = st.marginRight * k
         val paddingLeft = st.paddingLeft * k
@@ -212,6 +343,8 @@ class Layouter(
                 text(child, st)
             } else {
                 val cs = styler.style(dom, child, st, innerWidth)
+                // A note the book hides, kept apart from its mark, shown (HiddenNotes.showHidden).
+                if (cs.display == Key.NONE && HiddenNotes.showHidden(dom, child, pointedAt)) cs.display = Key.BLOCK
                 val tag = dom.tag[child]
                 when {
                     cs.display == Key.NONE -> {}
@@ -223,7 +356,14 @@ class Layouter(
                     (tag == Name.IMG || tag == Name.IMAGE) && cs.float == Key.NONE && (!paragraph.isEmpty || wordsNext(child, st, innerWidth)) && inlinePicture(child, cs) -> {}
                     tag == Name.IMG || tag == Name.IMAGE -> { flush(node, st, innerX, innerWidth); opening = OPEN_NONE; picture(child, cs, innerX, innerWidth); pictureLine = true }
                     tag == Name.SVG -> { flush(node, st, innerX, innerWidth); opening = OPEN_NONE; svg(child, cs, innerX, innerWidth) }
-                    tag == Name.HR -> { flush(node, st, innerX, innerWidth); opening = OPEN_NONE; if (spec.libriSetting) sceneBreak(child, innerX, innerWidth) else rule(child, cs, innerX, innerWidth) }
+                    tag == Name.HR -> {
+                        flush(node, st, innerX, innerWidth)
+                        // A rule under the title being set is part of the title: it draws nothing, and the opening goes on.
+                        if (!(spec.libriSetting && opening == OPEN_IN)) {
+                            opening = OPEN_NONE
+                            if (spec.libriSetting) sceneBreak(child, innerX, innerWidth) else rule(child, cs, innerX, innerWidth)
+                        }
+                    }
                     // A paragraph of only asterisks, dots or a dinkus is Libri's break too.
                     spec.libriSetting && cs.display == Key.BLOCK && breakMarks(child) -> { flush(node, st, innerX, innerWidth); opening = OPEN_NONE; sceneBreak(child, innerX, innerWidth); paragraph.begin() }
                     // Only a <table> is laid out as one: a div shown as a table has no rows or cells, and is a block.
@@ -251,6 +391,7 @@ class Layouter(
         flush(node, st, innerX, innerWidth)
         leftInsets = wasLeft; rightInsets = wasRight
         blockNode = wasNode; blockStyle = wasStyle; blockX = wasX; blockWidth = wasWidth; blockEnd = wasEnd
+        verseBlock = wasVerse
         if (st.display == Key.LIST_ITEM) { markLength = 0; markIndent = 0f } // an item with no line of its own shows no marker
         if (st.paddingBottom > 0f) { y += pendingMargin + st.paddingBottom; pendingMargin = 0f }
         if (lined && st.borderBottom > 0f && !stopped) border(lastNodeOf(node), boxX, boxWidth, st.borderBottom, st.borderBottomColor, st.borderBottomDouble)
@@ -270,7 +411,7 @@ class Layouter(
             return
         }
         if (caps && st.float != Key.NONE && dropCap(node, st)) return
-        if (tag == Name.IMG || tag == Name.IMAGE || tag == Name.SVG) {
+        if (Name.isPicture(tag)) {
             // On a row of its own between the line's words, or its alt text in the line when it cannot be shown.
             val st0 = blockStyle ?: return
             if (tag != Name.SVG && !shown(node)) { altText(node, st); return }
@@ -294,6 +435,7 @@ class Layouter(
                 text(child, st)
             } else {
                 val cs = styler.style(dom, child, st, width)
+                if (cs.display == Key.NONE && HiddenNotes.showHidden(dom, child, pointedAt)) cs.display = Key.BLOCK
                 val around = blockStyle
                 val ctag = dom.tag[child]
                 when {
@@ -341,9 +483,23 @@ class Layouter(
         val wasOpen = opening
         val opened = !blank && !title && wasOpen == OPEN_IN
         if (title) { opening = OPEN_IN; openingLines++ } else if (!blank) opening = OPEN_NONE
-        if (before(index, paragraph.lastNode)) { paragraph.begin(); markLength = 0; markIndent = 0f; afterCap = false; afterBreak = false; return }
-        // Blank lines round an opening's title are left out, as a paragraph passed over is.
-        if (blank && !paragraph.isBlank && wasOpen != OPEN_NONE) { paragraph.begin(); markLength = 0; markIndent = 0f; afterCap = false; afterBreak = false; return }
+        // A paragraph before the part asked for is passed over; so are blank lines round an opening's title.
+        val walked = before(index, paragraph.lastNode)
+        val roundTitle = blank && !paragraph.isBlank && wasOpen != OPEN_NONE
+        if (walked || roundTitle) {
+            if (!roundTitle) {
+                // Walked past, it still gives a scene break after it its line, as when it is set.
+                val wm = fonts.metrics(faceOf(st))
+                textLine = st.lineHeight(wm.ascent, wm.descent, wm.lineGap)
+                // A paragraph is a line at least: a float passed over reaches no further down than it is tall.
+                if (floatBefore >= 0 && index > floatBefore && !blank) {
+                    floatBeforeLeft -= st.size
+                    if (floatBeforeLeft <= 0f) floatBefore = -1
+                }
+            }
+            paragraph.begin(); markLength = 0; markIndent = 0f; afterCap = false; afterBreak = false
+            return
+        }
         val partStart = index == startParagraph && startParagraph > 0
         if (partStart) { y = 0f; pendingMargin = 0f }
         setting(paragraph.lastNode)
@@ -364,7 +520,10 @@ class Layouter(
         textLine = lineHeight
         afterCap = false
         openingWords = 0
-        val align = if (!measuring) alignOf(st) else if (rtl) Key.RIGHT else Key.LEFT
+        val align = if (measuring) { if (rtl) Key.RIGHT else Key.LEFT }
+            // Verse is never justified: a line turned over would be stretched to the width.
+            else if (verseBlock && st.align == Key.JUSTIFY) { if (rtl) Key.RIGHT else Key.LEFT }
+            else alignOf(st)
         // A heading in Libri's way: its lines near the same length.
         val balance = spec.libriSetting && !measuring && dom.tag[node] in Name.H1..Name.H6
         val below = paragraph.layout(out, x, y + pendingMargin, width, lineHeight, baseline, st.size, indent, align, st.wordSpacing, index, node, breakNext, balance)
@@ -373,9 +532,11 @@ class Layouter(
             y = below
             pendingMargin = 0f
             breakNext = false
-            // A heading, or a block asking not to be parted from what follows, is never a page's last line.
+            // A heading goes over with what follows it, all its lines; a block asking not to be parted from what follows,
+            // its last line (a converter's "keep with next" on body text would set a line to a page otherwise).
             val tag = dom.tag[node]
-            if ((tag in Name.H1..Name.H6) || st.breakAfter == Key.AVOID) for (r in rowsBefore until out.rowCount) out.rowFlags[r] = out.rowFlags[r] or ChapterLayout.KEEP_WITH_NEXT
+            if (tag in Name.H1..Name.H6) for (r in rowsBefore until out.rowCount) out.rowFlags[r] = out.rowFlags[r] or ChapterLayout.KEEP_WITH_NEXT
+            else if (st.breakAfter == Key.AVOID) out.rowFlags[out.rowCount - 1] = out.rowFlags[out.rowCount - 1] or ChapterLayout.KEEP_WITH_NEXT
             if (markLength > 0) {
                 val word = paragraph.word(markFace, markChars, markLength)
                 val w = paragraph.width(word, markSize)
@@ -461,10 +622,14 @@ class Layouter(
     }
 
     /** A float passed over before [startParagraph]: the last such may reach down beside it. */
-    internal fun passedFloat(index: Int, side: Int) {
+    internal fun passedFloat(index: Int, side: Int, tall: Float) {
         floatBefore = index
         floatBeforeSide = side
+        floatBeforeLeft = tall
     }
+
+    /** How much of a float passed over still reaches down, in px: each paragraph passed after it takes its text size off. */
+    private var floatBeforeLeft = 0f
 
     /** Moves below a floating picture: for `clear`, and before anything that cannot stand beside one (a picture, a rule, a table). */
     internal fun clear(side: Int) {
@@ -551,7 +716,7 @@ class Layouter(
         }
         y += pendingMargin
         pendingMargin = 0f
-        if (!box(node, fx, w, h, 0, advance = false)) { passedFloat(paragraphIndex - 1, st.float); return }
+        if (!box(node, fx, w, h, 0, advance = false)) { passedFloat(paragraphIndex - 1, st.float, h + maxOf(st.marginBottom, gap * 0.5f)); return }
         val top = y // after the box: a part laid out from this picture starts it at 0
         floatSide = st.float
         if (st.float == Key.LEFT) { floatX0 = x; floatX1 = fx + w + maxOf(st.marginRight, gap) } else { floatX0 = fx - maxOf(st.marginLeft, gap); floatX1 = x + width }
@@ -685,7 +850,7 @@ class Layouter(
         val memo = measures ?: HashMap<Int, Long>().also { measures = it }
         if (measuring) {
             val packed = memo.getOrPut(node) {
-                val t = tables ?: TableLayout(dom, styler, fonts, paragraph, pictures, spec, memo, tableDepth).also { tables = it }
+                val t = tables ?: TableLayout(dom, styler, fonts, paragraph, pictures, spec, memo, tableDepth, pointedAt).also { tables = it }
                 t.measured(node, st, boxWidth)
                 (t.least.toRawBits().toLong() shl 32) or (t.most.toRawBits().toLong() and 0xFFFFFFFFL)
             }
@@ -698,7 +863,7 @@ class Layouter(
         setting(lastNodeOf(node))
         y += pendingMargin
         pendingMargin = 0f
-        val t = tables ?: TableLayout(dom, styler, fonts, paragraph, pictures, spec, memo, tableDepth).also { tables = it }
+        val t = tables ?: TableLayout(dom, styler, fonts, paragraph, pictures, spec, memo, tableDepth, pointedAt).also { tables = it }
         y += t.layout(node, st, boxX, boxWidth, y, out, index, breakNext)
         breakNext = false
         pendingMargin = st.marginBottom
@@ -819,6 +984,16 @@ class Layouter(
         const val OPENING_INNER = 0.5f
         /** In Libri's way, the most of the text's width all of a block's indents may take together. */
         const val INDENT_MOST = 0.25f
+        /** Verse's widest line is taken this much wider, for the italics and the spaces measured near enough ([verseWidth]). */
+        const val VERSE_SLACK = 1.04f
+        /** A line of verse is at most this many widths long: turned over once on a phone, where prose runs on for lines. */
+        const val VERSE_TURNS = 1.6f
+        /** The most characters a block may hold to be asked whether it is verse: a long poem's part, not a whole book's. */
+        const val VERSE_CHARS = 40_000
+        /** What [verseEms] gives for a block that is not verse. */
+        private val NOT_VERSE = FloatArray(0)
+        /** The blocks that end a line of verse where they begin and end. */
+        private val VERSE_BLOCKS = intArrayOf(Name.P, Name.DIV, Name.BLOCKQUOTE, Name.LI).also { it.sort() }
         /** Libri's opening: none, one may begin, its title being set ([opening]); its title lines at most; a centered title line's letters at most. */
         const val OPEN_NONE = 0
         const val OPEN_MAY = 1

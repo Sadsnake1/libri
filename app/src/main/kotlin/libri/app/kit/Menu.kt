@@ -14,7 +14,6 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.PopupWindow
-import android.widget.ScrollView
 import libri.app.shell.MainActivity
 
 /**
@@ -48,13 +47,15 @@ class Menu(private val context: Context, private val overPage: Boolean = false) 
                 for (i in 1 until childCount) Surface.shared.separator(canvas, 0f, getChildAt(i).top.toFloat(), 0f, p, d, across = true, toX = width.toFloat())
             }
         }.apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false }
-        val scroll = ScrollView(context).apply {
+        val scroll = PageScrollView(context).apply {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
             clipChildren = false
             addView(rows)
         }
         panel.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        // With E-ink on, a menu longer than the screen turns by the page, its foot under it.
+        panel.addView(scroll.foot(), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         val holder = popupHolder(context, panel)
         val popup = PopupWindow(holder, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, true)
         if (Tokens.calm) popup.animationStyle = 0

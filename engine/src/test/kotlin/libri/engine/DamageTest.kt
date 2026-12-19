@@ -5,6 +5,7 @@ import libri.engine.layout.ChapterLayout
 import libri.engine.layout.LayoutSpec
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Random
 
 /**
  * A damaged book must never take the app down. Whatever is wrong with a file, the engine either
@@ -26,7 +27,7 @@ class DamageTest {
     }
 
     @Test(timeout = 120_000) fun aCutOrScrambledBookIsOpenedOrRefusedNeverACrash() {
-        val random = java.util.Random(7)
+        val random = Random(7)
         var opened = 0
         var refused = 0
         repeat(600) { round ->

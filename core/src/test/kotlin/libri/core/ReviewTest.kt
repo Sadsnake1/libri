@@ -1,12 +1,17 @@
 package libri.core
 
+import libri.core.model.Review
 import libri.core.stats.REVIEW_LINE_MAX
+import libri.core.stats.RateSaves
 import libri.core.stats.halfStars
 import libri.core.stats.parseReview
+import libri.core.stats.reviewToSave
 import libri.core.stats.starsLabel
 import libri.core.stats.tapStar
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** test/review.test.ts ("reviews"). */
@@ -39,5 +44,50 @@ class ReviewTest {
         assertNull(parseReview(mapOf("stars" to 0, "line" to "  ")))
         assertNull(parseReview(null))
         assertNull(parseReview("4 stars"))
+    }
+
+    /** What a Rate page saves as it closes or as Libri is left, by what was saved before and what it shows. */
+    @Test fun aRatePageSavesNewStarsOrANewDayAndNothingElse() {
+        val day = 1_765_000_000_000L
+        val next = day + 86_400_000L
+        fun r(stars: Double, on: Long) = Review(stars, on, "")
+        // last saved, shown now, saved?
+        val table = listOf(
+            Triple(null, r(0.0, day), false),     // no stars, nothing before: nothing
+            Triple(null, r(3.0, day), true),      // first stars
+            Triple(r(3.0, day), r(3.0, day), false), // as saved: nothing (a close after a save on leaving)
+            Triple(r(3.0, day), r(4.5, day), true),  // other stars
+            Triple(r(3.0, day), r(3.0, next), true), // another day
+            Triple(r(3.0, day), r(0.0, day), false), // stars taken off: not a removal
+        )
+        for ((last, now, saves) in table) {
+            val got = reviewToSave(last, now)
+            if (saves) assertEquals("${last?.stars} to ${now.stars}", now, got) else assertNull("${last?.stars} to ${now.stars}", got)
+        }
+    }
+
+    /** Rate one by one: a failed save leaves a page as its last save that worked, rated if one did. */
+    @Test fun aFailedSaveOnRateOneByOneKeepsTheEarlierSaveThatWorked() {
+        val day = 1_765_000_000_000L
+        val saves = RateSaves()
+        val three = saves.toSave(0, Review(3.0, day, ""))!!
+        saves.answered(0, three, worked = true)
+        val four = saves.toSave(0, Review(4.0, day, ""))!!
+        saves.answered(0, four, worked = false)
+        assertTrue("its three stars are stored", saves.rated(0))
+        assertNull("three stars again: as stored, nothing to save", saves.toSave(0, Review(3.0, day, "")))
+        assertEquals(4.0, saves.toSave(0, Review(4.0, day, ""))!!.stars, 0.0)
+
+        val first = saves.toSave(1, Review(2.0, day, ""))!!
+        saves.answered(1, first, worked = false)
+        assertFalse("nothing of it stored", saves.rated(1))
+
+        // A later save on its way when an earlier one fails keeps its place.
+        val a = saves.toSave(2, Review(2.0, day, ""))!!
+        val b = saves.toSave(2, Review(5.0, day, ""))!!
+        saves.answered(2, a, worked = false)
+        assertNull("five stars are on their way", saves.toSave(2, Review(5.0, day, "")))
+        saves.answered(2, b, worked = true)
+        assertTrue(saves.rated(2))
     }
 }

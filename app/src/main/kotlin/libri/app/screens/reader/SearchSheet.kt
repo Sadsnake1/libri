@@ -42,6 +42,8 @@ interface SearchHost {
     fun titleOf(hit: SearchHit): String
     /** Goes to a find, its words outlined on its page. */
     fun goToFound(hit: SearchHit)
+    /** Whether the last search found nothing because the book's text could not be read (a PDF's fonts with no letters). */
+    val textUnread: Boolean get() = false
 }
 
 private class TextSearch(private val screen: ReaderScreen) : SearchHost {
@@ -149,7 +151,7 @@ class SearchSheet(private val screen: SearchHost) : Sheet() {
     private fun sayCount() {
         val n = state.hits.size
         status.text = when {
-            n == 0 -> Strings.Search.NONE
+            n == 0 -> if (screen.textUnread) Strings.Search.UNREAD else Strings.Search.NONE
             state.total > n || n >= Reader.SEARCH_LIMIT -> Strings.Search.capped(Reader.SEARCH_LIMIT)
             else -> Strings.Search.found(state.total.coerceAtLeast(n))
         }

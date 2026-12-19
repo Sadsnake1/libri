@@ -9,141 +9,148 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * A search match or text selection on a PDF page, read from the file's content streams: where it starts in [PdfText.text],
- * its rectangles in shown page points (`left, top, right, bottom`), and for a selection its words.
+ * A search's match or a selection on a PDF page, read by [PdfText]: where it starts in the page's text, its rectangles
+ * (left, top, right, bottom in points from the shown page's top left), and for a selection its words.
  */
 class PdfPageHit(val start: Int, val boxes: FloatArray, val text: String = "")
 
 /**
- * A PDF's page text, search, selection and plain-text web links, read directly from the file's content streams and font
- * dictionaries (ISO 32000-1, sections 8.3 and 9.2 to 9.10) for Android versions without PDFium's text APIs. Broken parts
- * are passed over, never an error. One thread at a time.
+ * A PDF's page text read from the file itself, for the phones whose PDF code gives none: a page's words and where each
+ * letter lies, a search in them, the words under a touch, and the web addresses written in them. Read from the page's
+ * content streams and fonts (ISO 32000-1, 8.3 and 9.2 to 9.10). A broken part gives no text of its own, never an error.
+ * The page read last is kept. One thread at a time.
  */
 class PdfText(private val source: ByteSource) {
     private var file: PdfFile? = null
     private var shut = false
+    /** The fonts read, by their dictionary; let go with the file's objects ([PdfFile.trim]), which read new dictionaries. */
     private val fonts = IdentityHashMap<PdfDict, FontSpec>()
-    private var lastIndex = -1
-    private var lastLayout: PageLayout? = null
+    private var keptIndex = -1
+    private var kept: PageText? = null
 
-    fun text(page: Int): String = layoutOf(page).text
+    fun text(page: Int): String = pageText(page).text
 
-    fun matches(page: Int, query: String): List<PdfPageHit> {
-        if (query.isEmpty()) return emptyList()
-        return layoutOf(page).matches(query)
-    }
+    /**
+     * Whether a page shows glyphs and gives no words: a font with no way back to its letters (no Unicode map), so its
+     * text is unread rather than absent, and a search in it finds nothing for that reason.
+     */
+    fun unread(page: Int): Boolean = pageText(page).unread
 
-    fun select(page: Int, x0: Float, y0: Float, x1: Float, y1: Float): PdfPageHit? =
-        layoutOf(page).select(x0, y0, x1, y1)
+    /** Every match of `query` on a page, in the page's order, case ignored. */
+    fun matches(page: Int, query: String): List<PdfPageHit> = if (query.isEmpty()) emptyList() else pageText(page).matches(query)
 
-    fun links(page: Int): List<PdfPageLink> = layoutOf(page).webLinks()
+    /** The words between two points of a page (points from the shown page's top left), or the word at a point. */
+    fun select(page: Int, x0: Float, y0: Float, x1: Float, y1: Float): PdfPageHit? = pageText(page).select(x0, y0, x1, y1)
 
+    /** The web and mail addresses written in a page's text, one link for each line an address lies on. */
+    fun links(page: Int): List<PdfPageLink> = pageText(page).webLinks()
+
+    /** The file, opened once; null when it cannot be read or is protected, and then never tried again. */
     private fun open(): PdfFile? {
         file?.let { return it }
         if (shut) return null
+        // Whatever fails while the file is opened, it has no text: the page then shows without search or selection.
         val f = try { PdfFile(source).takeIf { !it.encrypted } } catch (_: Throwable) { null }
         if (f == null) { shut = true; return null }
         file = f
         return f
     }
 
-    private fun layoutOf(index: Int): PageLayout {
-        if (index == lastIndex) lastLayout?.let { return it }
-        val f = open() ?: return EMPTY_LAYOUT
+    private fun pageText(index: Int): PageText {
+        if (index == keptIndex) kept?.let { return it }
+        val f = open() ?: return NO_TEXT
         if (f.objectsKept > PdfFile.MOST_OBJECTS) {
             f.trim()
             fonts.clear()
         }
-        val built = try {
-            readPage(f, index)
-        } catch (_: Throwable) {
-            EMPTY_LAYOUT
-        }
-        lastIndex = index
-        lastLayout = built
-        return built
+        // A page that cannot be read, whatever the reason, has no text.
+        val made = try { readPage(f, index) } catch (_: Throwable) { NO_TEXT }
+        keptIndex = index
+        kept = made
+        return made
     }
 
-    private fun readPage(f: PdfFile, index: Int): PageLayout {
+    private fun readPage(f: PdfFile, index: Int): PageText {
         val page = f.page(index)
-        val box = pageBox(f, page) ?: return EMPTY_LAYOUT
+        val box = f.shownBox(page) ?: return NO_TEXT
         val unit = f.number(page.dict["UserUnit"])?.takeIf { it > 0.0 } ?: 1.0
-        val turn = ((page.rotate % 360) + 360) % 360 / 90 * 90
-        val content = contentBytes(f, page.dict["Contents"]) ?: return EMPTY_LAYOUT
-        if (content.isEmpty()) return EMPTY_LAYOUT
-        val collector = GlyphCollector(box, turn, unit)
-        StreamWalker(f, fonts, collector).walk(content, page.resources, IDENTITY, 0)
-        return collector.build()
+        val content = contentOf(f, page.dict["Contents"]) ?: return NO_TEXT
+        if (content.isEmpty()) return NO_TEXT
+        val glyphs = GlyphCollector(box, page.turn, unit)
+        StreamWalker(f, fonts, glyphs).walk(content, page.resources, IDENTITY.copyOf(), 0)
+        return glyphs.build()
     }
 
-    private fun pageBox(f: PdfFile, page: PdfFile.Page): DoubleArray? {
-        val media = rectOf(f, page.mediaBox) ?: return null
-        val crop = rectOf(f, page.cropBox) ?: return media
-        val out = doubleArrayOf(maxOf(media[0], crop[0]), maxOf(media[1], crop[1]), minOf(media[2], crop[2]), minOf(media[3], crop[3]))
-        return if (out[2] > out[0] && out[3] > out[1]) out else null
-    }
-
-    private fun rectOf(f: PdfFile, a: List<Any?>?): DoubleArray? {
-        if (a == null || a.size != 4) return null
-        val v = DoubleArray(4) { f.number(a[it]) ?: return null }
-        return doubleArrayOf(minOf(v[0], v[2]), minOf(v[1], v[3]), maxOf(v[0], v[2]), maxOf(v[1], v[3]))
-    }
-
-    companion object {
-        private val IDENTITY = doubleArrayOf(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
-        private val EMPTY_LAYOUT = PageLayout("", FloatArray(0), IntArray(0), emptyList())
-        internal const val MAX_CONTENT = 8 * 1024 * 1024
-        internal const val MAX_OPERATORS = 300_000
-        internal const val MAX_CHARS = 250_000
-
-        internal fun contentBytes(f: PdfFile, contents: Any?): ByteArray? {
-            val c = guarded { f.resolve(contents) } ?: return ByteArray(0)
-            val parts = when (c) {
-                is PdfStream -> listOf(c)
-                is List<*> -> c.mapNotNull { guarded { f.stream(it) } }
-                else -> return null
-            }
-            if (parts.isEmpty()) return ByteArray(0)
-            val out = ByteArrayOutputStream()
-            for (s in parts) {
-                val bytes = guarded { f.decoded(s, MAX_CONTENT) } ?: continue
-                if (out.size() + bytes.size + 1 > MAX_CONTENT) break
-                out.write(bytes)
-                out.write(' '.code)
-            }
-            return out.toByteArray()
+    /** A page's content, its streams joined, as much as [MAX_CONTENT] holds; a stream that cannot be read is left out. */
+    private fun contentOf(f: PdfFile, contents: Any?): ByteArray? {
+        val c = guarded { f.resolve(contents) } ?: return ByteArray(0)
+        val parts = when (c) {
+            is PdfStream -> listOf(c)
+            is List<*> -> c.mapNotNull { guarded { f.stream(it) } }
+            else -> return null
         }
-
-        /** `m` then `n` (row-vector affine 3x3 matrix `[a b c d e f]`). */
-        internal fun mul(m: DoubleArray, n: DoubleArray): DoubleArray = doubleArrayOf(
-            m[0] * n[0] + m[1] * n[2],
-            m[0] * n[1] + m[1] * n[3],
-            m[2] * n[0] + m[3] * n[2],
-            m[2] * n[1] + m[3] * n[3],
-            m[4] * n[0] + m[5] * n[2] + n[4],
-            m[4] * n[1] + m[5] * n[3] + n[5],
-        )
+        if (parts.isEmpty()) return ByteArray(0)
+        val out = ByteArrayOutputStream()
+        for (s in parts) {
+            val bytes = guarded { f.decoded(s, MAX_CONTENT) } ?: continue
+            if (out.size() + bytes.size + 1 > MAX_CONTENT) break
+            out.write(bytes)
+            out.write(' '.code)
+        }
+        return out.toByteArray()
     }
 }
 
+/** The most a page's content may hold, streams joined. */
+private const val MAX_CONTENT = 8 * 1024 * 1024
+/** The operators read on a page at most, its forms' included. */
+private const val MAX_OPERATORS = 300_000
+/** The chars a page's text holds at most. */
+private const val MAX_CHARS = 250_000
+/** Forms drawn within forms, at most. */
+private const val MAX_FORM_DEPTH = 6
+
+private val NO_TEXT = PageText("", FloatArray(0), IntArray(0), emptyList())
+
+/** A page whose glyphs gave no letters. */
+private val UNREAD_TEXT = PageText("", FloatArray(0), IntArray(0), emptyList(), unread = true)
+
+/** The transform that changes nothing. Never changed itself: copied into a matrix that is. */
+private val IDENTITY = doubleArrayOf(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+
+/** `m` moved by (dx, dy) in its own space, in place: [multiply] of that move and `m`, without a new array. */
+private fun moveBy(m: DoubleArray, dx: Double, dy: Double) {
+    val e = dx * m[0] + dy * m[2] + m[4]
+    val f = dx * m[1] + dy * m[3] + m[5]
+    m[4] = e
+    m[5] = f
+}
+
+/** One line of a page's text: its chars `start until end`, and the box round them. */
 private class LineSpan(val start: Int, val end: Int, val left: Float, val top: Float, val right: Float, val bottom: Float)
 
-private class PageLayout(
+/**
+ * A page's text as read: its chars, each char's box (four numbers: left, top, right, bottom on the shown page) and the
+ * line it is on (a '\n' that ends a line is on that line), and the lines.
+ */
+private class PageText(
     val text: String,
     private val boxes: FloatArray,
     private val linesOf: IntArray,
     private val lines: List<LineSpan>,
+    /** Glyphs were shown and none gave a letter ([PdfText.unread]). */
+    val unread: Boolean = false,
 ) {
     fun matches(query: String): List<PdfPageHit> {
-        val qLen = query.length
-        if (qLen == 0 || text.length < qLen) return emptyList()
+        if (text.length < query.length) return emptyList()
         val out = ArrayList<PdfPageHit>()
         var i = 0
-        val limit = text.length - qLen
+        val limit = text.length - query.length
         while (i <= limit) {
-            if (matchesAt(i, query)) {
-                out += PdfPageHit(i, boxesOf(i, i + qLen))
-                i += qLen
+            val end = matchEnd(i, query)
+            if (end >= 0) {
+                out += PdfPageHit(i, boxesOf(i, end))
+                i = end
             } else {
                 i++
             }
@@ -151,19 +158,37 @@ private class PageLayout(
         return out
     }
 
-    private fun matchesAt(at: Int, query: String): Boolean {
+    /**
+     * Where `query` ends when it matches at `at`, or -1; a space and a line break match each other. A word hyphenated at
+     * a line's end matches whole, the hyphen and the line break passed over ("Con-" / "gress" for "congress"), as the
+     * phone's own PDF search does from Android 15.
+     */
+    private fun matchEnd(at: Int, query: String): Int {
+        var t = at
         for (k in query.indices) {
-            val a = text[at + k]
             val b = query[k]
-            if (a.equals(b, ignoreCase = true)) continue
-            if ((b == ' ' || b == '\n') && (a == ' ' || a == '\n')) continue
-            return false
+            if (k > 0 && t < text.length && text[t] == '-' && b != '-') t = pastLineEnd(t + 1) ?: t
+            if (t >= text.length) return -1
+            val a = text[t]
+            if (a.equals(b, ignoreCase = true) || (b == ' ' || b == '\n') && (a == ' ' || a == '\n')) { t++; continue }
+            return -1
         }
-        return true
+        return t
+    }
+
+    /** Past a line break at `from` (spaces round it allowed) and the spaces after it; null when no line ends there. */
+    private fun pastLineEnd(from: Int): Int? {
+        var t = from
+        while (t < text.length && text[t] == ' ') t++
+        if (t >= text.length || text[t] != '\n') return null
+        t++
+        while (t < text.length && text[t] == ' ') t++
+        return t
     }
 
     fun select(x0: Float, y0: Float, x1: Float, y1: Float): PdfPageHit? {
         if (text.isEmpty() || lines.isEmpty()) return null
+        // Both points (all but) the same: the word at that point, within its line.
         if (hypot(x1 - x0, y1 - y0) <= 1.5f) {
             val hit = wordCharNear(x0, y0) ?: return null
             var a = hit
@@ -192,7 +217,8 @@ private class PageLayout(
     fun webLinks(): List<PdfPageLink> {
         if (text.length < 8) return emptyList()
         val out = ArrayList<PdfPageLink>()
-        for (m in WEB_URL.findAll(text)) {
+        for (m in WEB_ADDRESS.findAll(text)) {
+            // Punctuation after an address ends the sentence round it.
             var end = m.range.last + 1
             while (end > m.range.first && text[end - 1] in ".,;:!?)']\"") end--
             val url = text.substring(m.range.first, end)
@@ -200,13 +226,14 @@ private class PageLayout(
             val rects = boxesOf(m.range.first, end)
             var k = 0
             while (k + 3 < rects.size) {
-                out += PdfPageLink(floatArrayOf(rects[k], rects[k + 1], rects[k + 2], rects[k + 3]), -1, url)
+                out += PdfPageLink(rects.copyOfRange(k, k + 4), -1, url)
                 k += 4
             }
         }
         return out
     }
 
+    /** The char nearest a point, spaces aside, within about a letter's height of it; up and down count three times. */
     private fun wordCharNear(x: Float, y: Float): Int? {
         var best = -1
         var bestDist = Float.MAX_VALUE
@@ -229,6 +256,7 @@ private class PageLayout(
         return if (best >= 0) best else null
     }
 
+    /** The char nearest a point on the line nearest it (up and down weigh sixteen times across), for a selection's ends. */
     private fun charNear(x: Float, y: Float): Int {
         var bestLine: LineSpan? = null
         var bestScore = Float.MAX_VALUE
@@ -260,6 +288,7 @@ private class PageLayout(
 
     private fun isWord(c: Char): Boolean = c.isLetterOrDigit() || c == '_'
 
+    /** Whether the char at `i` is part of a word: a letter or digit, or an apostrophe or hyphen between two. */
     private fun continuesWord(i: Int): Boolean {
         val c = text[i]
         if (isWord(c)) return true
@@ -267,10 +296,11 @@ private class PageLayout(
         return i > 0 && i + 1 < text.length && isWord(text[i - 1]) && isWord(text[i + 1])
     }
 
-    fun boxesOf(from: Int, to: Int): FloatArray {
-        val rects = ArrayList<FloatArray>()
-        var curLine = -1
-        var cur: FloatArray? = null
+    /** The rectangles round chars `from until to`, one for each line they are on (four numbers each). */
+    private fun boxesOf(from: Int, to: Int): FloatArray {
+        var out = FloatArray(16)
+        var n = 0
+        var line = -1
         for (k in from until to) {
             if (text[k] == '\n') continue
             val l = boxes[k * 4]
@@ -278,38 +308,41 @@ private class PageLayout(
             val r = boxes[k * 4 + 2]
             val b = boxes[k * 4 + 3]
             if (r <= l && b <= t) continue
-            val line = linesOf[k]
-            if (cur == null || line != curLine) {
-                cur = floatArrayOf(l, t, max(r, l + 0.5f), max(b, t + 0.5f))
-                rects += cur
-                curLine = line
+            if (n == 0 || linesOf[k] != line) {
+                if (n + 4 > out.size) out = out.copyOf(out.size * 2)
+                out[n] = l
+                out[n + 1] = t
+                out[n + 2] = max(r, l + 0.5f)
+                out[n + 3] = max(b, t + 0.5f)
+                n += 4
+                line = linesOf[k]
             } else {
-                cur[0] = min(cur[0], l)
-                cur[1] = min(cur[1], t)
-                cur[2] = max(cur[2], r)
-                cur[3] = max(cur[3], b)
+                out[n - 4] = min(out[n - 4], l)
+                out[n - 3] = min(out[n - 3], t)
+                out[n - 2] = max(out[n - 2], r)
+                out[n - 1] = max(out[n - 1], b)
             }
         }
-        val out = FloatArray(rects.size * 4)
-        for ((i, r) in rects.withIndex()) {
-            out[i * 4] = r[0]
-            out[i * 4 + 1] = r[1]
-            out[i * 4 + 2] = r[2]
-            out[i * 4 + 3] = r[3]
-        }
-        return out
+        return out.copyOf(n)
     }
 
     private companion object {
-        val WEB_URL = Regex("""(?:https?://|mailto:)[^\s<>()"'\[\]]+""", RegexOption.IGNORE_CASE)
+        val WEB_ADDRESS = Regex("""(?:https?://|mailto:)[^\s<>()"'\[\]]+""", RegexOption.IGNORE_CASE)
     }
 }
 
-private class GlyphCollector(private val crop: DoubleArray, private val turn: Int, private val unit: Double) {
-    private val sb = StringBuilder()
+/**
+ * Gathers the glyphs a page shows, in the order shown, into its text: a char where each glyph's letters lie, a line
+ * break where the next glyph is not on the line of the last, a space where it stands apart from it. Positions are on
+ * the shown page: the `crop` box (left, bottom, right, top in the page's space), turned by `turn`, times `unit`.
+ */
+private class GlyphCollector(private val crop: DoubleArray, private val turn: Int, unit: Double) {
+    private val scale = unit.toFloat()
+    private val text = StringBuilder()
     private var boxes = FloatArray(1024)
     private var linesOf = IntArray(256)
     private var lineId = 0
+    /** The last char kept: where the line runs on from, which way it runs, its height and box. */
     private var hasPrev = false
     private var prevEndX = 0f
     private var prevEndY = 0f
@@ -319,49 +352,61 @@ private class GlyphCollector(private val crop: DoubleArray, private val turn: In
     private var prevT = 0f
     private var prevR = 0f
     private var prevB = 0f
+    /** A glyph's box, and one letter's of it, on the shown page (left, top, right, bottom). */
+    private val glyphBox = FloatArray(4)
+    private val letterBox = FloatArray(4)
+    /** Points of a glyph on the shown page, x and y each: the middle of its start, of its end, of its foot, of its top. */
+    private val points = FloatArray(8)
 
+    /**
+     * A glyph that shows `str`, the box `x0, y0` to `x1, y1` of its own space put on the page by `m`; each of its letters
+     * gets an even share of its width.
+     */
     fun emit(str: String, x0: Double, y0: Double, x1: Double, y1: Double, m: DoubleArray) {
-        if (str.isEmpty() || sb.length >= PdfText.MAX_CHARS) return
-        val quad = shownQuad(x0, y0, x1, y1, m) ?: return
+        if (str.isEmpty() || text.length >= MAX_CHARS) return
+        if (!shownBox(x0, y0, x1, y1, m, glyphBox)) return
+        val midX = (x0 + x1) * 0.5
         val midY = (y0 + y1) * 0.5
-        val p0 = shownPoint(x0, midY, m) ?: return
-        val p1 = shownPoint(x1, midY, m) ?: return
-        val q0 = shownPoint((x0 + x1) * 0.5, y0, m) ?: return
-        val q1 = shownPoint((x0 + x1) * 0.5, y1, m) ?: return
-        val h = max(1f, hypot(q1[0] - q0[0], q1[1] - q0[1]))
-        var dx = p1[0] - p0[0]
-        var dy = p1[1] - p0[1]
-        var advLen = hypot(dx, dy)
+        if (!shownPoint(x0, midY, m, 0) || !shownPoint(x1, midY, m, 2)) return
+        if (!shownPoint(midX, y0, m, 4) || !shownPoint(midX, y1, m, 6)) return
+        val startX = points[0]
+        val startY = points[1]
+        val h = max(1f, hypot(points[6] - points[4], points[7] - points[5]))
+        val dx = points[2] - startX
+        val dy = points[3] - startY
+        val advLen = hypot(dx, dy)
         val dirX: Float
         val dirY: Float
         if (advLen > 1e-3f) {
             dirX = dx / advLen
             dirY = dy / advLen
         } else {
-            val b0 = shownPoint(0.0, 0.0, m) ?: return
-            val b1 = shownPoint(1.0, 0.0, m) ?: return
-            val bl = hypot(b1[0] - b0[0], b1[1] - b0[1]).coerceAtLeast(1e-4f)
-            dirX = (b1[0] - b0[0]) / bl
-            dirY = (b1[1] - b0[1]) / bl
-            advLen = 0f
+            // A glyph of no width: the way its space's x runs on the page.
+            if (!shownPoint(0.0, 0.0, m, 4) || !shownPoint(1.0, 0.0, m, 6)) return
+            val bl = hypot(points[6] - points[4], points[7] - points[5]).coerceAtLeast(1e-4f)
+            dirX = (points[6] - points[4]) / bl
+            dirY = (points[7] - points[5]) / bl
         }
         if (hasPrev) {
             val refH = min(h, prevH)
-            val vx = p0[0] - prevEndX
-            val vy = p0[1] - prevEndY
+            val vx = startX - prevEndX
+            val vy = startY - prevEndY
             val along = vx * dirX + vy * dirY
             val across = abs(-vx * dirY + vy * dirX)
+            // The same line: running the same way, off it by under about half a letter, back by under two thirds of one.
             val sameDir = dirX * prevDirX + dirY * prevDirY > 0.7f
             val sameLine = sameDir && across <= 0.55f * refH && along >= -0.65f * refH
             if (!sameLine) {
-                if (sb.isNotEmpty() && sb[sb.length - 1] != '\n') {
-                    while (sb.isNotEmpty() && sb[sb.length - 1] == ' ') popChar()
-                    if (sb.isNotEmpty() && sb[sb.length - 1] != '\n') {
+                if (text.isNotEmpty() && text[text.length - 1] != '\n') {
+                    while (text.isNotEmpty() && text[text.length - 1] == ' ') popChar()
+                    if (text.isNotEmpty() && text[text.length - 1] != '\n') {
                         pushChar('\n', prevR, prevT, prevR, prevB, lineId)
                         lineId++
                     }
                 }
-            } else if (along > 0.16f * refH && sb.isNotEmpty() && !sb[sb.length - 1].isWhitespace() && !str[0].isWhitespace()) {
+            } else if (along > 0.16f * refH && text.isNotEmpty() && !text[text.length - 1].isWhitespace() && !str[0].isWhitespace()) {
+                // A gap of over a sixth of a letter's height between two letters is a space; its box is the gap, half a
+                // letter wide at most.
                 val span = min(along, 0.55f * refH)
                 val sx1 = prevEndX + dirX * span
                 val sy1 = prevEndY + dirY * span
@@ -371,22 +416,22 @@ private class GlyphCollector(private val crop: DoubleArray, private val turn: In
                 val sl = min(min(prevEndX + nx, prevEndX - nx), min(sx1 + nx, sx1 - nx))
                 val sr = max(max(prevEndX + nx, prevEndX - nx), max(sx1 + nx, sx1 - nx))
                 val st = min(min(prevEndY + ny, prevEndY - ny), min(sy1 + ny, sy1 - ny))
-                val sb0 = max(max(prevEndY + ny, prevEndY - ny), max(sy1 + ny, sy1 - ny))
-                pushChar(' ', sl, st, max(sl + 0.2f, sr), max(st + 0.2f, sb0), lineId)
+                val sb = max(max(prevEndY + ny, prevEndY - ny), max(sy1 + ny, sy1 - ny))
+                pushChar(' ', sl, st, max(sl + 0.2f, sr), max(st + 0.2f, sb), lineId)
             }
         }
         val count = str.length
         val stepX = (x1 - x0) / count
         for (i in 0 until count) {
-            if (sb.length >= PdfText.MAX_CHARS) break
+            if (text.length >= MAX_CHARS) break
             val ch = str[i]
-            val sub = if (count == 1) quad else shownQuad(x0 + stepX * i, y0, x0 + stepX * (i + 1), y1, m) ?: quad
-            val cl = sub[0]
-            val ct = sub[1]
-            val cr = max(cl + 0.2f, sub[2])
-            val cb = max(ct + 0.2f, sub[3])
+            val box = if (count == 1 || !shownBox(x0 + stepX * i, y0, x0 + stepX * (i + 1), y1, m, letterBox)) glyphBox else letterBox
+            val cl = box[0]
+            val ct = box[1]
+            val cr = max(cl + 0.2f, box[2])
+            val cb = max(ct + 0.2f, box[3])
             if (ch == '\r' || ch == '\n') {
-                if (sb.isNotEmpty() && sb[sb.length - 1] != '\n') {
+                if (text.isNotEmpty() && text[text.length - 1] != '\n') {
                     pushChar('\n', cl, ct, cl, cb, lineId)
                     lineId++
                 }
@@ -394,9 +439,10 @@ private class GlyphCollector(private val crop: DoubleArray, private val turn: In
             }
             val norm = if (ch < ' ' || ch == '\u00A0') ' ' else ch
             val endFrac = (i + 1).toFloat() / count
-            val cxEnd = p0[0] + dx * endFrac
-            val cyEnd = p0[1] + dy * endFrac
-            if (norm == ' ' && sb.isNotEmpty() && (sb[sb.length - 1] == ' ' || sb[sb.length - 1] == '\n')) {
+            val cxEnd = startX + dx * endFrac
+            val cyEnd = startY + dy * endFrac
+            // A space after a space or a line break is not kept; the line runs on past it.
+            if (norm == ' ' && text.isNotEmpty() && (text[text.length - 1] == ' ' || text[text.length - 1] == '\n')) {
                 prevEndX = cxEnd
                 prevEndY = cyEnd
                 prevR = max(prevR, cr)
@@ -416,12 +462,12 @@ private class GlyphCollector(private val crop: DoubleArray, private val turn: In
     }
 
     private fun pushChar(ch: Char, l: Float, t: Float, r: Float, b: Float, line: Int) {
-        val idx = sb.length
+        val idx = text.length
         if (idx >= linesOf.size) {
             linesOf = linesOf.copyOf(linesOf.size * 2)
             boxes = boxes.copyOf(linesOf.size * 4)
         }
-        sb.append(ch)
+        text.append(ch)
         linesOf[idx] = line
         boxes[idx * 4] = l
         boxes[idx * 4 + 1] = t
@@ -430,37 +476,40 @@ private class GlyphCollector(private val crop: DoubleArray, private val turn: In
     }
 
     private fun popChar() {
-        if (sb.isNotEmpty()) sb.setLength(sb.length - 1)
+        if (text.isNotEmpty()) text.setLength(text.length - 1)
     }
 
-    private fun shownPoint(x: Double, y: Double, m: DoubleArray): FloatArray? {
+    /** The point `x, y` of a glyph's space put on the page by `m`, into [points] at `at`; false when beyond numbers. */
+    private fun shownPoint(x: Double, y: Double, m: DoubleArray, at: Int): Boolean {
         val ux = x * m[0] + y * m[2] + m[4]
         val uy = x * m[1] + y * m[3] + m[5]
-        if (!ux.isFinite() || !uy.isFinite()) return null
-        val bx0 = crop[0]
-        val by0 = crop[1]
-        val bx1 = crop[2]
-        val by1 = crop[3]
-        val u = unit.toFloat()
-        return when (turn) {
-            90 -> floatArrayOf(((uy - by0) * u).toFloat(), ((ux - bx0) * u).toFloat())
-            180 -> floatArrayOf(((bx1 - ux) * u).toFloat(), ((uy - by0) * u).toFloat())
-            270 -> floatArrayOf(((by1 - uy) * u).toFloat(), ((bx1 - ux) * u).toFloat())
-            else -> floatArrayOf(((ux - bx0) * u).toFloat(), ((by1 - uy) * u).toFloat())
+        if (!ux.isFinite() || !uy.isFinite()) return false
+        val u = scale
+        when (turn) {
+            90 -> { points[at] = ((uy - crop[1]) * u).toFloat(); points[at + 1] = ((ux - crop[0]) * u).toFloat() }
+            180 -> { points[at] = ((crop[2] - ux) * u).toFloat(); points[at + 1] = ((uy - crop[1]) * u).toFloat() }
+            270 -> { points[at] = ((crop[3] - uy) * u).toFloat(); points[at + 1] = ((crop[2] - ux) * u).toFloat() }
+            else -> { points[at] = ((ux - crop[0]) * u).toFloat(); points[at + 1] = ((crop[3] - uy) * u).toFloat() }
         }
+        return true
     }
 
-    private fun shownQuad(x0: Double, y0: Double, x1: Double, y1: Double, m: DoubleArray): FloatArray? {
+    /**
+     * The box round `x0, y0` to `x1, y1` of a glyph's space put on the page by `m`, into `into`; false when it is beyond
+     * numbers or its middle lies outside the crop box (by more than four points).
+     */
+    private fun shownBox(x0: Double, y0: Double, x1: Double, y1: Double, m: DoubleArray, into: FloatArray): Boolean {
         var uxMin = Double.POSITIVE_INFINITY
         var uyMin = Double.POSITIVE_INFINITY
         var uxMax = Double.NEGATIVE_INFINITY
         var uyMax = Double.NEGATIVE_INFINITY
-        val xs = doubleArrayOf(x0, x1, x1, x0)
-        val ys = doubleArrayOf(y0, y0, y1, y1)
+        // The corners in turn: x0 y0, x1 y0, x1 y1, x0 y1.
         for (i in 0..3) {
-            val ux = xs[i] * m[0] + ys[i] * m[2] + m[4]
-            val uy = xs[i] * m[1] + ys[i] * m[3] + m[5]
-            if (!ux.isFinite() || !uy.isFinite()) return null
+            val x = if (i == 0 || i == 3) x0 else x1
+            val y = if (i < 2) y0 else y1
+            val ux = x * m[0] + y * m[2] + m[4]
+            val uy = x * m[1] + y * m[3] + m[5]
+            if (!ux.isFinite() || !uy.isFinite()) return false
             if (ux < uxMin) uxMin = ux
             if (uy < uyMin) uyMin = uy
             if (ux > uxMax) uxMax = ux
@@ -468,24 +517,35 @@ private class GlyphCollector(private val crop: DoubleArray, private val turn: In
         }
         val cx = (uxMin + uxMax) * 0.5
         val cy = (uyMin + uyMax) * 0.5
-        if (cx < crop[0] - 4.0 || cx > crop[2] + 4.0 || cy < crop[1] - 4.0 || cy > crop[3] + 4.0) return null
-        val bx0 = crop[0]
-        val by0 = crop[1]
-        val bx1 = crop[2]
-        val by1 = crop[3]
-        val u = unit.toFloat()
-        return when (turn) {
-            90 -> floatArrayOf(((uyMin - by0) * u).toFloat(), ((uxMin - bx0) * u).toFloat(), ((uyMax - by0) * u).toFloat(), ((uxMax - bx0) * u).toFloat())
-            180 -> floatArrayOf(((bx1 - uxMax) * u).toFloat(), ((uyMin - by0) * u).toFloat(), ((bx1 - uxMin) * u).toFloat(), ((uyMax - by0) * u).toFloat())
-            270 -> floatArrayOf(((by1 - uyMax) * u).toFloat(), ((bx1 - uxMax) * u).toFloat(), ((by1 - uyMin) * u).toFloat(), ((bx1 - uxMin) * u).toFloat())
-            else -> floatArrayOf(((uxMin - bx0) * u).toFloat(), ((by1 - uyMax) * u).toFloat(), ((uxMax - bx0) * u).toFloat(), ((by1 - uyMin) * u).toFloat())
+        if (cx < crop[0] - 4.0 || cx > crop[2] + 4.0 || cy < crop[1] - 4.0 || cy > crop[3] + 4.0) return false
+        val left = crop[0]
+        val bottom = crop[1]
+        val right = crop[2]
+        val top = crop[3]
+        val u = scale
+        when (turn) {
+            90 -> put(into, (uyMin - bottom) * u, (uxMin - left) * u, (uyMax - bottom) * u, (uxMax - left) * u)
+            180 -> put(into, (right - uxMax) * u, (uyMin - bottom) * u, (right - uxMin) * u, (uyMax - bottom) * u)
+            270 -> put(into, (top - uyMax) * u, (right - uxMax) * u, (top - uyMin) * u, (right - uxMin) * u)
+            else -> put(into, (uxMin - left) * u, (top - uyMax) * u, (uxMax - left) * u, (top - uyMin) * u)
         }
+        return true
     }
 
-    fun build(): PageLayout {
-        while (sb.isNotEmpty() && sb[sb.length - 1].isWhitespace()) popChar()
-        val n = sb.length
-        if (n == 0) return PageLayout("", FloatArray(0), IntArray(0), emptyList())
+    private fun put(into: FloatArray, l: Double, t: Double, r: Double, b: Double) {
+        into[0] = l.toFloat()
+        into[1] = t.toFloat()
+        into[2] = r.toFloat()
+        into[3] = b.toFloat()
+    }
+
+    /** Glyphs shown that gave no letter. */
+    var unmapped = 0
+
+    fun build(): PageText {
+        while (text.isNotEmpty() && text[text.length - 1].isWhitespace()) popChar()
+        val n = text.length
+        if (n == 0) return if (unmapped > 0) UNREAD_TEXT else NO_TEXT
         val finalBoxes = boxes.copyOf(n * 4)
         val finalLines = linesOf.copyOf(n)
         val spans = ArrayList<LineSpan>()
@@ -498,7 +558,7 @@ private class GlyphCollector(private val crop: DoubleArray, private val turn: In
             var r = -Float.MAX_VALUE
             var b = -Float.MAX_VALUE
             while (end < n && finalLines[end] == id) {
-                if (sb[end] != '\n') {
+                if (text[end] != '\n') {
                     l = min(l, finalBoxes[end * 4])
                     t = min(t, finalBoxes[end * 4 + 1])
                     r = max(r, finalBoxes[end * 4 + 2])
@@ -509,16 +569,22 @@ private class GlyphCollector(private val crop: DoubleArray, private val turn: In
             if (l <= r && t <= b) spans += LineSpan(start, end, l, t, r, b)
             start = end
         }
-        return PageLayout(sb.toString(), finalBoxes, finalLines, spans)
+        return PageText(text.toString(), finalBoxes, finalLines, spans)
     }
 }
 
+/**
+ * Reads a content stream's operators (and its forms') for the text they show: the graphics and text state each glyph
+ * is shown in, handed with the glyph to `out`. What cannot be read is passed over.
+ */
 private class StreamWalker(
     private val f: PdfFile,
     private val fontCache: IdentityHashMap<PdfDict, FontSpec>,
     private val out: GlyphCollector,
 ) {
     private var steps = 0
+    /** A glyph's matrix (the text's then the page's), made again for each glyph. */
+    private val glyphMatrix = DoubleArray(6)
 
     private class State(
         var ctm: DoubleArray,
@@ -533,130 +599,117 @@ private class StreamWalker(
         fun copy(): State = State(ctm.copyOf(), font, fontSize, charSpace, wordSpace, hScale, leading, rise)
     }
 
-    fun walk(content: ByteArray, resources: PdfDict?, initialCtm: DoubleArray, formDepth: Int) {
-        if (formDepth > 6) return
+    fun walk(content: ByteArray, resources: PdfDict?, ctm: DoubleArray, formDepth: Int) {
+        if (formDepth > MAX_FORM_DEPTH) return
         val fontsDict = guarded { f.dict(resources?.get("Font")) }
         val xobjects = guarded { f.dict(resources?.get("XObject")) }
         val bytes = ArrayBytes(content)
         val lx = PdfLexer(bytes, 0)
-        val ops = ArrayList<Any?>()
-        var state = State(initialCtm)
-        val stack = ArrayList<State>()
-        var tm = doubleArrayOf(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
-        var tlm = doubleArrayOf(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
-        while (++steps <= PdfText.MAX_OPERATORS) {
+        val operands = ArrayList<Any?>()
+        var state = State(ctm)
+        val saved = ArrayList<State>()
+        // The text matrix and the text line matrix.
+        val tm = IDENTITY.copyOf()
+        val tlm = IDENTITY.copyOf()
+        while (++steps <= MAX_OPERATORS) {
             val token = guarded { lx.next() } ?: break
             if (token === PdfLexer.END) break
             if (token !is PdfWord) {
-                ops.add(token)
-                if (ops.size > 128) ops.removeAt(0)
+                operands.add(token)
+                if (operands.size > 128) operands.removeAt(0)
                 continue
             }
             when (token.word) {
-                "q" -> if (stack.size < 48) stack.add(state.copy())
-                "Q" -> if (stack.isNotEmpty()) state = stack.removeAt(stack.size - 1)
-                "cm" -> if (ops.size >= 6) {
-                    val m = mat6(ops)
-                    if (m != null) state.ctm = PdfText.mul(m, state.ctm)
-                }
+                "q" -> if (saved.size < 48) saved.add(state.copy())
+                "Q" -> if (saved.isNotEmpty()) state = saved.removeAt(saved.size - 1)
+                "cm" -> lastMatrix(operands)?.let { state.ctm = multiply(it, state.ctm) }
                 "BT" -> {
-                    tm = doubleArrayOf(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
-                    tlm = doubleArrayOf(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+                    IDENTITY.copyInto(tm)
+                    IDENTITY.copyInto(tlm)
                 }
-                "Tf" -> if (ops.size >= 2) {
-                    val name = (ops[ops.size - 2] as? PdfName)?.name
-                    val sz = (ops[ops.size - 1] as? Number)?.toDouble()
-                    if (sz != null) state.fontSize = sz
+                "Tf" -> if (operands.size >= 2) {
+                    val name = (operands[operands.size - 2] as? PdfName)?.name
+                    val size = (operands[operands.size - 1] as? Number)?.toDouble()
+                    if (size != null) state.fontSize = size
                     if (name != null) {
                         val fd = guarded { f.dict(fontsDict?.get(name)) }
                         state.font = if (fd != null) fontCache.getOrPut(fd) { FontSpec.from(f, fd) } else null
                     }
                 }
-                "Tc" -> num1(ops)?.let { state.charSpace = it }
-                "Tw" -> num1(ops)?.let { state.wordSpace = it }
-                "Tz" -> num1(ops)?.let { state.hScale = it / 100.0 }
-                "TL" -> num1(ops)?.let { state.leading = it }
-                "Ts" -> num1(ops)?.let { state.rise = it }
-                "Tm" -> if (ops.size >= 6) {
-                    val m = mat6(ops)
-                    if (m != null) {
-                        tlm = m
-                        tm = m.copyOf()
-                    }
+                "Tc" -> lastNumber(operands)?.let { state.charSpace = it }
+                "Tw" -> lastNumber(operands)?.let { state.wordSpace = it }
+                "Tz" -> lastNumber(operands)?.let { state.hScale = it / 100.0 }
+                "TL" -> lastNumber(operands)?.let { state.leading = it }
+                "Ts" -> lastNumber(operands)?.let { state.rise = it }
+                "Tm" -> lastMatrix(operands)?.let {
+                    it.copyInto(tlm)
+                    it.copyInto(tm)
                 }
-                "Td" -> if (ops.size >= 2) {
-                    val tx = (ops[ops.size - 2] as? Number)?.toDouble()
-                    val ty = (ops[ops.size - 1] as? Number)?.toDouble()
+                "Td", "TD" -> if (operands.size >= 2) {
+                    val tx = (operands[operands.size - 2] as? Number)?.toDouble()
+                    val ty = (operands[operands.size - 1] as? Number)?.toDouble()
                     if (tx != null && ty != null) {
-                        tlm = PdfText.mul(doubleArrayOf(1.0, 0.0, 0.0, 1.0, tx, ty), tlm)
-                        tm = tlm.copyOf()
+                        if (token.word == "TD") state.leading = -ty
+                        moveBy(tlm, tx, ty)
+                        tlm.copyInto(tm)
                     }
                 }
-                "TD" -> if (ops.size >= 2) {
-                    val tx = (ops[ops.size - 2] as? Number)?.toDouble()
-                    val ty = (ops[ops.size - 1] as? Number)?.toDouble()
-                    if (tx != null && ty != null) {
-                        state.leading = -ty
-                        tlm = PdfText.mul(doubleArrayOf(1.0, 0.0, 0.0, 1.0, tx, ty), tlm)
-                        tm = tlm.copyOf()
+                "T*" -> nextLine(tm, tlm, state.leading)
+                "Tj" -> (operands.lastOrNull() as? PdfString)?.let { showString(it.bytes, state, tm) }
+                "'" -> (operands.lastOrNull() as? PdfString)?.let {
+                    nextLine(tm, tlm, state.leading)
+                    showString(it.bytes, state, tm)
+                }
+                "\"" -> if (operands.size >= 3) {
+                    (operands[operands.size - 3] as? Number)?.toDouble()?.let { state.wordSpace = it }
+                    (operands[operands.size - 2] as? Number)?.toDouble()?.let { state.charSpace = it }
+                    (operands[operands.size - 1] as? PdfString)?.let {
+                        nextLine(tm, tlm, state.leading)
+                        showString(it.bytes, state, tm)
                     }
                 }
-                "T*" -> {
-                    tlm = PdfText.mul(doubleArrayOf(1.0, 0.0, 0.0, 1.0, 0.0, -state.leading), tlm)
-                    tm = tlm.copyOf()
-                }
-                "Tj" -> (ops.lastOrNull() as? PdfString)?.let { tm = showString(it.bytes, state, tm) }
-                "'" -> (ops.lastOrNull() as? PdfString)?.let {
-                    tlm = PdfText.mul(doubleArrayOf(1.0, 0.0, 0.0, 1.0, 0.0, -state.leading), tlm)
-                    tm = showString(it.bytes, state, tlm.copyOf())
-                }
-                "\"" -> if (ops.size >= 3) {
-                    (ops[ops.size - 3] as? Number)?.toDouble()?.let { state.wordSpace = it }
-                    (ops[ops.size - 2] as? Number)?.toDouble()?.let { state.charSpace = it }
-                    (ops[ops.size - 1] as? PdfString)?.let {
-                        tlm = PdfText.mul(doubleArrayOf(1.0, 0.0, 0.0, 1.0, 0.0, -state.leading), tlm)
-                        tm = showString(it.bytes, state, tlm.copyOf())
-                    }
-                }
-                "TJ" -> (ops.lastOrNull() as? List<*>)?.let { arr ->
-                    var cur = tm
-                    for (item in arr) {
+                "TJ" -> (operands.lastOrNull() as? List<*>)?.let { items ->
+                    for (item in items) {
                         when (item) {
-                            is PdfString -> cur = showString(item.bytes, state, cur)
+                            is PdfString -> showString(item.bytes, state, tm)
+                            // A number moves the next glyph back by thousandths of the font's size.
                             is Number -> {
                                 val shift = -item.toDouble() * 0.001 * state.fontSize
-                                val dx = if (state.font?.vertical == true) 0.0 else shift * state.hScale
-                                val dy = if (state.font?.vertical == true) shift else 0.0
-                                cur = PdfText.mul(doubleArrayOf(1.0, 0.0, 0.0, 1.0, dx, dy), cur)
+                                if (state.font?.vertical == true) moveBy(tm, 0.0, shift) else moveBy(tm, shift * state.hScale, 0.0)
                             }
                         }
                     }
-                    tm = cur
                 }
                 "Do" -> {
-                    val name = (ops.lastOrNull() as? PdfName)?.name
+                    val name = (operands.lastOrNull() as? PdfName)?.name
                     val xo = if (name != null) guarded { f.stream(xobjects?.get(name)) } else null
                     if (xo != null && guarded { f.name(xo.dict["Subtype"]) } == "Form") {
-                        val formBytes = guarded { f.decoded(xo, PdfText.MAX_CONTENT) }
+                        val formBytes = guarded { f.decoded(xo, MAX_CONTENT) }
                         if (formBytes != null && formBytes.isNotEmpty()) {
-                            val formMat = guarded { f.array(xo.dict["Matrix"]) }?.let { matList(it) } ?: doubleArrayOf(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
-                            val formRes = guarded { f.dict(xo.dict["Resources"]) } ?: resources
-                            walk(formBytes, formRes, PdfText.mul(formMat, state.ctm), formDepth + 1)
+                            val formMatrix = guarded { f.array(xo.dict["Matrix"]) }?.let { matrixOf(it) } ?: IDENTITY
+                            val formResources = guarded { f.dict(xo.dict["Resources"]) } ?: resources
+                            walk(formBytes, formResources, multiply(formMatrix, state.ctm), formDepth + 1)
                         }
                     }
                 }
                 "BI" -> skipInlineImage(bytes, lx)
             }
-            ops.clear()
+            operands.clear()
         }
     }
 
-    private fun showString(raw: ByteArray, state: State, tm0: DoubleArray): DoubleArray {
+    /** The text line matrix moved down a line (by the leading), and the text matrix set to it. */
+    private fun nextLine(tm: DoubleArray, tlm: DoubleArray, leading: Double) {
+        moveBy(tlm, 0.0, -leading)
+        tlm.copyInto(tm)
+    }
+
+    /** Shows `raw`'s glyphs from the text matrix `tm`, which each glyph moves on (in place). */
+    private fun showString(raw: ByteArray, state: State, tm: DoubleArray) {
         val font = state.font ?: FontSpec.DEFAULT
-        var cur = tm0
+        val ctm = state.ctm
+        if (!(tm[0] * ctm[0] + tm[1] * ctm[2]).isFinite()) return
         var p = 0
-        val total = PdfText.mul(cur, state.ctm)
-        if (!total[0].isFinite()) return cur
         while (p < raw.size) {
             val step = font.readCode(raw, p)
             val code = step ushr 8
@@ -665,29 +718,27 @@ private class StreamWalker(
             val unicode = font.decode(code)
             val w0 = font.widthOf(code)
             val fs = state.fontSize
+            val wordSpace = if (code == 32 && len == 1) state.wordSpace else 0.0
             if (font.vertical) {
-                val dy = w0 * fs + state.charSpace + (if (code == 32 && len == 1) state.wordSpace else 0.0)
+                val dy = w0 * fs + state.charSpace + wordSpace
                 if (unicode.isNotEmpty()) {
-                    val m = PdfText.mul(cur, state.ctm)
-                    out.emit(unicode, -0.5 * fs, w0 * fs, 0.5 * fs, 0.0, m)
-                }
-                cur = PdfText.mul(doubleArrayOf(1.0, 0.0, 0.0, 1.0, 0.0, dy), cur)
+                    multiplyInto(tm, ctm, glyphMatrix)
+                    out.emit(unicode, -0.5 * fs, w0 * fs, 0.5 * fs, 0.0, glyphMatrix)
+                } else out.unmapped++
+                moveBy(tm, 0.0, dy)
             } else {
                 val glyphW = w0 * fs * state.hScale
-                val adv = (w0 * fs + state.charSpace + (if (code == 32 && len == 1) state.wordSpace else 0.0)) * state.hScale
+                val adv = (w0 * fs + state.charSpace + wordSpace) * state.hScale
                 if (unicode.isNotEmpty()) {
-                    val m = PdfText.mul(cur, state.ctm)
-                    val y0 = state.rise + font.descent * fs
-                    val y1 = state.rise + font.ascent * fs
-                    out.emit(unicode, 0.0, y0, glyphW, y1, m)
-                }
-                cur = PdfText.mul(doubleArrayOf(1.0, 0.0, 0.0, 1.0, adv, 0.0), cur)
+                    multiplyInto(tm, ctm, glyphMatrix)
+                    out.emit(unicode, 0.0, state.rise + font.descent * fs, glyphW, state.rise + font.ascent * fs, glyphMatrix)
+                } else out.unmapped++
+                moveBy(tm, adv, 0.0)
             }
         }
-        return cur
     }
 
-    /** Skips from `BI` past `ID <image bytes> EI` so binary image data cannot confuse the content lexer. */
+    /** Skips from `BI` past `ID <image bytes> EI`, so an image's bytes are not read as operators. */
     private fun skipInlineImage(bytes: PdfBytes, lx: PdfLexer) {
         while (true) {
             val t = guarded { lx.next() } ?: return
@@ -709,16 +760,19 @@ private class StreamWalker(
         lx.pos = limit
     }
 
-    private fun num1(ops: List<Any?>): Double? = (ops.lastOrNull() as? Number)?.toDouble()
+    private fun lastNumber(operands: List<Any?>): Double? = (operands.lastOrNull() as? Number)?.toDouble()
 
-    private fun mat6(ops: List<Any?>): DoubleArray? {
-        val base = ops.size - 6
+    /** The last six operands as a matrix, or null unless all six are numbers. */
+    private fun lastMatrix(operands: List<Any?>): DoubleArray? {
+        if (operands.size < 6) return null
+        val base = operands.size - 6
         val m = DoubleArray(6)
-        for (i in 0..5) m[i] = (ops[base + i] as? Number)?.toDouble() ?: return null
+        for (i in 0..5) m[i] = (operands[base + i] as? Number)?.toDouble() ?: return null
         return m
     }
 
-    private fun matList(list: List<Any?>): DoubleArray? {
+    /** A form's /Matrix, or null unless it holds six numbers. */
+    private fun matrixOf(list: List<Any?>): DoubleArray? {
         if (list.size != 6) return null
         val m = DoubleArray(6)
         for (i in 0..5) m[i] = (f.resolve(list[i]) as? Number)?.toDouble() ?: return null
@@ -726,26 +780,38 @@ private class StreamWalker(
     }
 }
 
+/** A font's values by character code, looked up without boxing a code: the codes sorted, each value at its code's place. */
+private class CodeTable<T : Any>(from: Map<Int, T>) {
+    private val codes: IntArray = from.keys.toIntArray().apply { sort() }
+    private val values: List<T> = codes.map { from.getValue(it) }
+
+    operator fun get(code: Int): T? {
+        val i = codes.binarySearch(code)
+        return if (i >= 0) values[i] else null
+    }
+}
+
 /** A PDF font's code lengths, character mapping (/ToUnicode or /Encoding) and glyph metrics in em units. */
 private class FontSpec(
     private val twoByte: Boolean,
+    /** The code space: each range its length in bytes, its first code and its last. */
     private val ranges: List<IntArray>,
-    private val toUnicode: Map<Int, String>?,
+    private val toUnicode: CodeTable<String>?,
     private val encoding: Array<String?>?,
-    private val widths: Map<Int, Double>,
+    private val widths: CodeTable<Double>,
     private val defaultWidth: Double,
     val ascent: Double,
     val descent: Double,
     val vertical: Boolean,
 ) {
-    /** Packed `(code shl 8) or byteLength`. */
+    /** The code at `at` and how many bytes it takes: `(code shl 8) or length`. */
     fun readCode(b: ByteArray, at: Int): Int {
         val b0 = b[at].toInt() and 0xFF
         if (ranges.isNotEmpty()) {
             var acc = 0
             for (len in 1..min(4, b.size - at)) {
                 acc = (acc shl 8) or (b[at + len - 1].toInt() and 0xFF)
-                if (ranges.any { it[0] == len && acc in it[1]..it[2] }) return (acc shl 8) or len
+                if (inRanges(len, acc)) return (acc shl 8) or len
             }
         }
         if (twoByte && at + 1 < b.size) {
@@ -753,6 +819,14 @@ private class FontSpec(
             return (c shl 8) or 2
         }
         return (b0 shl 8) or 1
+    }
+
+    private fun inRanges(length: Int, code: Int): Boolean {
+        for (i in 0 until ranges.size) {
+            val r = ranges[i]
+            if (r[0] == length && code >= r[1] && code <= r[2]) return true
+        }
+        return false
     }
 
     fun decode(code: Int): String {
@@ -765,7 +839,7 @@ private class FontSpec(
     fun widthOf(code: Int): Double = widths[code] ?: if (vertical) -1.0 else defaultWidth
 
     companion object {
-        val DEFAULT = FontSpec(false, emptyList(), null, null, emptyMap(), 0.55, 0.78, -0.22, false)
+        val DEFAULT = FontSpec(false, emptyList(), null, null, CodeTable(emptyMap()), 0.55, 0.78, -0.22, false)
 
         fun from(f: PdfFile, dict: PdfDict): FontSpec {
             val subtype = guarded { f.name(dict["Subtype"]) } ?: ""
@@ -774,11 +848,11 @@ private class FontSpec(
             val vertical = encName == "Identity-V" || encName?.endsWith("-V") == true
             val isType0 = subtype == "Type0"
             val cmapStream = guarded { f.stream(dict["ToUnicode"]) }
-            val parsedCmap = cmapStream?.let { guarded { parseToUnicode(f.decoded(it, PdfText.MAX_CONTENT)) } }
+            val parsedCmap = cmapStream?.let { guarded { parseToUnicode(f.decoded(it, MAX_CONTENT)) } }
             var ranges = parsedCmap?.first.orEmpty()
             if (ranges.isEmpty() && isType0) {
                 val encStream = guarded { f.stream(encObj) }
-                if (encStream != null) ranges = guarded { parseCodespace(f.decoded(encStream, PdfText.MAX_CONTENT)) }.orEmpty()
+                if (encStream != null) ranges = guarded { parseToUnicode(f.decoded(encStream, MAX_CONTENT)).first }.orEmpty()
             }
             val twoByte = isType0 && (encName == null || encName.startsWith("Identity-") || ranges.any { it[0] == 2 })
             val encoding = if (!isType0) buildEncoding(f, encObj) else null
@@ -796,6 +870,7 @@ private class FontSpec(
                     readDescriptorMetrics(f, fd)?.let { asc = it[0]; desc = it[1] }
                 }
             } else {
+                // A Type 3 font's glyph space is its own (/FontMatrix); every other font's is a thousandth of the text's.
                 val scale = if (subtype == "Type3") {
                     guarded { f.array(dict["FontMatrix"]) }?.firstOrNull()?.let { f.number(it) }?.takeIf { it > 0.0 } ?: 0.001
                 } else 0.001
@@ -811,13 +886,16 @@ private class FontSpec(
                     }
                 }
             }
-            return FontSpec(twoByte, ranges, parsedCmap?.second, encoding, widths, defW, asc, desc, vertical)
+            val toUnicode = parsedCmap?.second?.let { CodeTable(it) }
+            return FontSpec(twoByte, ranges, toUnicode, encoding, CodeTable(widths), defW, asc, desc, vertical)
         }
 
+        /** A font descriptor's ascent and descent in em units, kept to sizes letters have. */
         private fun readDescriptorMetrics(f: PdfFile, fd: PdfDict?): DoubleArray? {
             if (fd == null) return null
             val rawAsc = guarded { f.number(fd["Ascent"]) }
             val rawDesc = guarded { f.number(fd["Descent"]) }
+            // Given in thousandths, as the specification says, or (in some files) in em units already.
             var a = if (rawAsc != null && rawAsc != 0.0) (if (abs(rawAsc) > 5.0) rawAsc * 0.001 else rawAsc) else 0.78
             var d = if (rawDesc != null && rawDesc != 0.0) (if (abs(rawDesc) > 5.0) rawDesc * 0.001 else rawDesc) else -0.22
             if (d > 0.0) d = -d
@@ -825,6 +903,7 @@ private class FontSpec(
             return doubleArrayOf(a.coerceIn(0.3, 1.4), d.coerceIn(-0.6, -0.05))
         }
 
+        /** A CID font's /W: `first [w1 w2 ...]` or `first last w`, into `into` in em units. */
         private fun readCidWidths(f: PdfFile, wArr: List<Any?>?, into: HashMap<Int, Double>) {
             if (wArr == null) return
             var i = 0
@@ -850,8 +929,7 @@ private class FontSpec(
             }
         }
 
-        private fun parseCodespace(data: ByteArray): List<IntArray> = parseToUnicode(data).first
-
+        /** A CMap's code space ranges (length, first, last) and its characters by code (bfchar and bfrange). */
         private fun parseToUnicode(data: ByteArray): Pair<List<IntArray>, Map<Int, String>> {
             val ranges = ArrayList<IntArray>()
             val map = HashMap<Int, String>()
@@ -884,6 +962,7 @@ private class FontSpec(
                         val lo = codeOf(loObj.bytes)
                         val hi = min(lo + 4096, codeOf(hiObj.bytes))
                         if (target is PdfString) {
+                            // One string: the range's codes count on from it, its last char stepping.
                             val base = utf16Be(target.bytes)
                             if (base.length == 1) {
                                 val c0 = base[0].code
@@ -911,6 +990,7 @@ private class FontSpec(
             return v
         }
 
+        /** A CMap's string as chars (UTF-16, high byte first; one byte alone is a char of its own), nulls left out. */
         private fun utf16Be(b: ByteArray): String {
             if (b.isEmpty()) return ""
             if (b.size == 1) return ((b[0].toInt() and 0xFF).toChar()).toString()
@@ -921,6 +1001,7 @@ private class FontSpec(
             return String(chars).replace("\u0000", "")
         }
 
+        /** A simple font's chars by code: its base encoding (WinAnsi unless MacRoman), its /Differences over it. */
         private fun buildEncoding(f: PdfFile, encObj: Any?): Array<String?> {
             val resolved = guarded { f.resolve(encObj) }
             val baseName = when (resolved) {
@@ -928,19 +1009,13 @@ private class FontSpec(
                 is PdfDict -> guarded { f.name(resolved["BaseEncoding"]) }
                 else -> null
             }
-            val table = Array<String?>(256) { code ->
-                when (baseName) {
-                    "MacRomanEncoding" -> MAC_ROMAN[code]
-                    else -> WIN_ANSI[code]
-                }
-            }
+            val table = Array(256) { code -> if (baseName == "MacRomanEncoding") MAC_ROMAN[code] else WIN_ANSI[code] }
             if (resolved is PdfDict) {
                 val diffs = guarded { f.array(resolved["Differences"]) }
                 if (diffs != null) {
                     var code = 0
                     for (item in diffs) {
-                        val v = guarded { f.resolve(item) }
-                        when (v) {
+                        when (val v = guarded { f.resolve(item) }) {
                             is Number -> code = v.toInt()
                             is PdfName -> {
                                 if (code in 0..255) glyphToUnicode(v.name)?.let { table[code] = it }
@@ -953,6 +1028,10 @@ private class FontSpec(
             return table
         }
 
+        /**
+         * A glyph's name as chars: one letter, a known name, uniXXXX (one char or more) or uXXXX to uXXXXXX; a suffix
+         * after a dot is dropped.
+         */
         private fun glyphToUnicode(raw: String): String? {
             val name = raw.substringBefore('.')
             if (name.length == 1) return name
@@ -974,6 +1053,7 @@ private class FontSpec(
             return null
         }
 
+        /** Windows-1252 from 0x80 to 0x9F; a zero where it has no char. */
         private val WIN_1252 = charArrayOf(
             '\u20AC', '\u0000', '\u201A', '\u0192', '\u201E', '\u2026', '\u2020', '\u2021',
             '\u02C6', '\u2030', '\u0160', '\u2039', '\u0152', '\u0000', '\u017D', '\u0000',
@@ -989,6 +1069,7 @@ private class FontSpec(
             }
         }
 
+        /** Mac OS Roman from 0x80 to 0xFF. */
         private val MAC_ROMAN_HIGH = (
             "ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü†°¢£§•¶ß®©™´¨≠ÆØ∞±≤≥¥µ∂∑∏π∫ªºΩæø" +
                 "¿¡¬√ƒ≈∆«»…\u00A0ÀÃÕŒœ–—“”‘’÷◊ÿŸ⁄€‹›ﬁﬂ‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔ\uF8FFÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ"
@@ -1002,6 +1083,7 @@ private class FontSpec(
             }
         }
 
+        /** The glyph names of the standard Latin fonts that are more than one letter, with their chars. */
         private val GLYPHS: Map<String, String> = mapOf(
             "space" to " ", "nbspace" to "\u00A0", "exclam" to "!", "quotedbl" to "\"", "numbersign" to "#",
             "dollar" to "$", "percent" to "%", "ampersand" to "&", "quotesingle" to "'", "parenleft" to "(",

@@ -122,6 +122,9 @@ object Name {
 
     private val ALL = arrayOf("#document", "html", "head", "body", "title", "meta", "link", "style", "script", "p", "div", "span", "a", "i", "em", "b", "strong", "br", "img", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "ul", "ol", "li", "section", "article", "header", "footer", "nav", "aside", "figure", "figcaption", "hr", "pre", "table", "tbody", "thead", "tfoot", "tr", "td", "th", "dl", "dt", "dd", "sup", "sub", "small", "cite", "code", "svg", "image", "template", "address", "center", "form", "main", "var", "dfn", "u", "s", "big", "q", "abbr", "ruby", "rt", "rp", "caption", "col", "colgroup", "audio", "video", "source", "object", "iframe", "math", "class", "id", "href", "src", "rel", "type", "lang", "dir", "alt", "width", "height", "name", "value", "start", "media", "content", "charset", "colspan", "rowspan", "xml:lang", "epub:type", "xlink:href", "http-equiv", "full-path", "idref", "linear", "properties", "media-type", "libri:closes-br")
 
+    /** Whether `tag` is a picture's: `img`, SVG's `image`, or `svg`. */
+    fun isPicture(tag: Int): Boolean = tag == IMG || tag == IMAGE || tag == SVG
+
     /** A fresh interner holding the known names at their fixed numbers. */
     fun interner(): Interner {
         val names = Interner(1024)

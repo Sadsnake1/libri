@@ -100,7 +100,7 @@ private fun ascii(bytes: ByteArray, start: Int, length: Int): String {
 
 private fun startsWith(bytes: ByteArray, text: String, at: Int = 0): Boolean = ascii(bytes, at, text.length) == text
 
-/** `%PDF-` anywhere in the first 1024 bytes, as PDF readers accept it. */
+/** `%PDF-` anywhere in the first SNIFF_BYTES, as PDF readers accept it. */
 private fun isPdf(head: ByteArray): Boolean = ascii(head, 0, SNIFF_BYTES).contains("%PDF-")
 
 private fun isZip(head: ByteArray): Boolean = startsWith(head, "PK\u0003\u0004")

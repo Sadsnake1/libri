@@ -6,6 +6,7 @@ import java.awt.Graphics2D
 import java.awt.RenderingHints
 import java.awt.font.FontRenderContext
 import java.awt.geom.Point2D
+import java.awt.geom.Rectangle2D
 
 /** Draws a page's display list on a Java image: the desk tool's stand-in for Android's canvas. */
 class AwtPen(private val g: Graphics2D, private val text: AwtText, private val scale: Float, private val ink: Color) : Pen {
@@ -35,6 +36,6 @@ class AwtPen(private val g: Graphics2D, private val text: AwtText, private val s
 
     override fun rule(left: Float, top: Float, right: Float, bottom: Float, color: Int) {
         g.color = if (color == 0) ink else Color(color, true)
-        g.fill(java.awt.geom.Rectangle2D.Float(left * scale, top * scale, (right - left) * scale, maxOf(1f, (bottom - top) * scale)))
+        g.fill(Rectangle2D.Float(left * scale, top * scale, (right - left) * scale, maxOf(1f, (bottom - top) * scale)))
     }
 }

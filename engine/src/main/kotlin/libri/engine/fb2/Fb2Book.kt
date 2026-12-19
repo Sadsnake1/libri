@@ -140,6 +140,9 @@ class Fb2Book(file: ByteArray, private val names: Interner) : TextBook {
     /** Each chapter by its title, with the titled sections inside it one level deeper each, in the book's order. */
     override fun contents(): List<ContentsEntry> = contentsList
 
+    /** FB2's contents are its own sections. */
+    override val contentsOwn: Boolean get() = true
+
     // ---- reading the file ----
 
     /** The file's bytes without its `<binary>`s, for a one-byte encoding: the base64 stays in `file` ([binaryData]). */
@@ -159,19 +162,22 @@ class Fb2Book(file: ByteArray, private val names: Interner) : TextBook {
             val close = if (empty) open + 1 else indexOf(file, n, open, BINARY_CLOSE).let { if (it < 0) n else it }
             val tag = String(file, at, open - at + 1, charset).toCharArray()
             val id = attribute(tag, 0, tag.size, "id")
-            if (id != null) {
-                val k = binaryIds.size
-                binaryIds.add(id)
-                if (k >= binaryFrom.size) { binaryFrom = binaryFrom.copyOf(k * 2); binaryTo = binaryTo.copyOf(k * 2) }
-                binaryFrom[k] = open + 1
-                binaryTo[k] = close
-            }
+            if (id != null) keepBinary(id, open + 1, close)
             from = if (empty) open + 1 else minOf(n, close + BINARY_CLOSE.size)
             at = indexOf(file, n, from, BINARY_OPEN)
         }
         if (from < n) { System.arraycopy(file, from, out, m, n - from); m += n - from }
         binaryData = file
         return out.copyOf(m)
+    }
+
+    /** Notes that picture `id`'s base64 stands at [from, to) of [binaryData]. */
+    private fun keepBinary(id: String, from: Int, to: Int) {
+        val k = binaryIds.size
+        binaryIds.add(id)
+        if (k >= binaryFrom.size) { binaryFrom = binaryFrom.copyOf(k * 2); binaryTo = binaryTo.copyOf(k * 2) }
+        binaryFrom[k] = from
+        binaryTo[k] = to
     }
 
     /** Where `what` first stands in b[from, n), or -1. */
@@ -201,12 +207,9 @@ class Fb2Book(file: ByteArray, private val names: Interner) : TextBook {
             val close = if (empty) open + 1 else indexOf(s, n, open, "</binary>").let { if (it < 0) n else it }
             val id = attribute(s, at, open, "id")
             if (id != null) {
-                val k = binaryIds.size
-                binaryIds.add(id)
-                if (k >= binaryFrom.size) { binaryFrom = binaryFrom.copyOf(k * 2); binaryTo = binaryTo.copyOf(k * 2) }
-                binaryFrom[k] = data.size()
+                val start = data.size()
                 for (i in open + 1 until close) { val c = s[i]; if (c > ' ') data.write(c.code) }
-                binaryTo[k] = data.size()
+                keepBinary(id, start, data.size())
             }
             from = if (empty) open + 1 else minOf(n, close + 9)
             at = indexOf(s, n, from, "<binary")

@@ -17,7 +17,7 @@ import org.junit.Test
 
 /** Every bundled font for the book CSS tests: each a family named by its key, but those `given` (test/helpers/book-fonts.ts). */
 private fun bookFonts(given: Map<String, BookFont> = emptyMap()): BookFonts =
-    listOf(BuiltInFont.LITERATA, BuiltInFont.SANS, BuiltInFont.BASKERVILLE, BuiltInFont.MERRIWEATHER, BuiltInFont.LIBRON)
+    listOf(BuiltInFont.LITERATA, BuiltInFont.SANS, BuiltInFont.BASKERVILLE, BuiltInFont.MERRIWEATHER, BuiltInFont.READERLY)
         .associateWith { BookFont(it) } + given
 
 /**
@@ -28,7 +28,7 @@ private fun bookFonts(given: Map<String, BookFont> = emptyMap()): BookFonts =
  * test/scrolled-text.test.ts, whose settings cases are SettingsCasesTest's and AppearanceTest's): the page view sets them.
  */
 class ReaderCssTest {
-    private val fonts = bookFonts(mapOf(BuiltInFont.LITERATA to BookFont("Literata Variable"), BuiltInFont.SANS to BookFont("Inter Variable"), BuiltInFont.LIBRON to BookFont("Libron")))
+    private val fonts = bookFonts(mapOf(BuiltInFont.LITERATA to BookFont("Literata Variable"), BuiltInFont.SANS to BookFont("Inter Variable"), BuiltInFont.READERLY to BookFont("Readerly")))
 
     // test/reader-core.test.ts: describe('reader settings')
 
@@ -81,11 +81,11 @@ class ReaderCssTest {
     }
 
     @Test fun setsTheShippedFontsInTheirOwnFacesOnlyTheOneInUse() {
-        // A font in a regular and a bold (Libron): only its family, and the body keeps the reader's own weight.
-        val libron = bookCss(DEFAULT_SETTINGS.copy(font = BuiltInFont.LIBRON), bookFonts(mapOf(BuiltInFont.LIBRON to BookFont("Libron"))))
-        assertTrue(libron.contains("font-family: \"Libron\", Georgia, serif !important"))
-        assertFalse(libron.contains("literata"))
-        assertTrue(libron.contains("body { font-weight: ${DEFAULT_SETTINGS.fontWeight.toInt()}; }"))
+        // A font in a regular and a bold (Readerly): only its family, and the body keeps the reader's own weight.
+        val readerly = bookCss(DEFAULT_SETTINGS.copy(font = BuiltInFont.READERLY), bookFonts(mapOf(BuiltInFont.READERLY to BookFont("Readerly"))))
+        assertTrue(readerly.contains("font-family: \"Readerly\", Georgia, serif !important"))
+        assertFalse(readerly.contains("literata"))
+        assertTrue(readerly.contains("body { font-weight: ${DEFAULT_SETTINGS.fontWeight.toInt()}; }"))
     }
 
     @Test fun theReadersFontTakesEveryElementButCode() {

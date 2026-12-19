@@ -213,18 +213,11 @@ object HitTest {
                 if (d <= reach && d < bestDistance && wanted(l.rowNode[row])) { best = -1 - row; bestDistance = d }
                 continue
             }
-            val stretch = l.rowStretch[row]
-            var left = l.rowX[row]
-            val xs = placed(l, words, row)
-            for (s in l.rowSeg0[row] until l.rowSeg1[row]) {
-                val w = width(l, words, s)
-                val at = if (xs != null) l.rowX[row] + xs[s - l.rowSeg0[row]] else left
+            eachPlaced(l, words, row) { s, at, w ->
                 if (w > 0f) {
                     val d = maxOf(dy, distance(x, at, at + w))
                     if (d <= reach && d < bestDistance && wanted(l.segNode[s])) { best = s; bestDistance = d }
                 }
-                left += w
-                if (l.segSpace[s] > 0f) left += l.segSpace[s] + stretch
             }
         }
         return best
@@ -248,16 +241,7 @@ object HitTest {
                 if (wanted(l.rowNode[row])) add(l.rowX[row], top, l.rowX[row] + l.rowWidth[row], bottom)
                 continue
             }
-            val stretch = l.rowStretch[row]
-            var left = l.rowX[row]
-            val xs = placed(l, words, row)
-            for (s in l.rowSeg0[row] until l.rowSeg1[row]) {
-                val w = width(l, words, s)
-                val at = if (xs != null) l.rowX[row] + xs[s - l.rowSeg0[row]] else left
-                if (w > 0f && wanted(l.segNode[s])) add(at, top, at + w, bottom)
-                left += w
-                if (l.segSpace[s] > 0f) left += l.segSpace[s] + stretch
-            }
+            eachPlaced(l, words, row) { s, at, w -> if (w > 0f && wanted(l.segNode[s])) add(at, top, at + w, bottom) }
         }
         return if (n == 0) EMPTY else out.copyOf(n)
     }
@@ -300,6 +284,19 @@ object HitTest {
 
     /** How much farther a rule counts than the words beside it, when a point is on both. */
     private const val RULE_FARTHER = 10_000f
+
+    /** Calls `each` with each segment of row `row`, the x it stands at on the page and its width, in px. */
+    private inline fun eachPlaced(l: ChapterLayout, words: WordCache, row: Int, each: (s: Int, at: Float, w: Float) -> Unit) {
+        val stretch = l.rowStretch[row]
+        var left = l.rowX[row]
+        val xs = placed(l, words, row)
+        for (s in l.rowSeg0[row] until l.rowSeg1[row]) {
+            val w = width(l, words, s)
+            each(s, if (xs != null) l.rowX[row] + xs[s - l.rowSeg0[row]] else left, w)
+            left += w
+            if (l.segSpace[s] > 0f) left += l.segSpace[s] + stretch
+        }
+    }
 
     /** Where the words of a bidi row stand ([Bidi.positions]), or null for a plain row. */
     private fun placed(l: ChapterLayout, words: WordCache, row: Int): FloatArray? =

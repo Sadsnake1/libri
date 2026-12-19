@@ -36,6 +36,7 @@ import libri.core.audio.Arrive
 import libri.core.audio.Chapter
 import libri.core.audio.ReadsFiles
 import libri.core.audio.arrival
+import libri.core.audio.audioCoverName
 import libri.core.audio.chapterEnd
 import libri.core.audio.chapterLine
 import libri.core.audio.chaptersOf
@@ -52,7 +53,7 @@ import libri.core.model.AudiobookRecord
 import libri.core.platform.PlayerState
 import libri.core.platform.SavedPosition
 import libri.core.stats.audioLeft
-import libri.core.stats.shortLeft
+import libri.core.stats.formatDuration
 import libri.core.util.keepTogether
 
 /**
@@ -61,6 +62,9 @@ import libri.core.util.keepTogether
  * state of its own, so it can close and open again while audio plays.
  */
 class PlayerScreen(private val audiobook: AudiobookRecord, arriving: SavedPosition? = null) : Screen() {
+    /** It opens as a book does, at once with no fade. */
+    override val arrivesAtOnce: Boolean get() = true
+
     internal val id = audiobook.id
     /** Where a jump from the paired book lands once the player has said what it holds; null to open where it was left. */
     private var arriveAt: SavedPosition? = arriving
@@ -149,7 +153,7 @@ class PlayerScreen(private val audiobook: AudiobookRecord, arriving: SavedPositi
         val p = context.libri.palette
         root.setBackgroundColor(p.surface)
 
-        top = TopRow(context, Tokens.TOP_ROW_PLAYER)
+        top = TopRow(context, Tokens.TOP_ROW)
         top.back(Strings.Player.BACK) { host.screens.back() }
         top.title(titleOnce(audiobook.title), if (audiobook.narrator.isNotEmpty()) Strings.Player.readBy(audiobook.narrator) else audiobook.author)
         bookmarkKey = top.action(Icon.Bookmark, Strings.Player.BOOKMARK_LONG) { marks.toggle() }
@@ -169,6 +173,7 @@ class PlayerScreen(private val audiobook: AudiobookRecord, arriving: SavedPositi
             if (best > s.runLibriRunBest) app.saveSettings(s.copy(runLibriRunBest = best))
         })
         game.onBack = { closeGame() }
+        game.cardOver = { host.docking && dockArea() === cover }
         game.alpha = 0f
         // Clipped to the cover's shape: the holders let shadows out, so the game's lines would run past its sides.
         game.outlineProvider = object : ViewOutlineProvider() {
@@ -230,7 +235,7 @@ class PlayerScreen(private val audiobook: AudiobookRecord, arriving: SavedPositi
 
         // The deck's boxes as far in from the sides as the top bar's and the foot bar's.
         val side = Tokens.dp(context, Tokens.PILL_SIDE)
-        body = PlayerBody(context, deck, game, jumps.makePill(context)) { cover.pillTall }.apply { setPadding(side, Tokens.dp(context, Tokens.S5), side, 0) }
+        body = PlayerBody(context, deck, game, jumps.makePill(context)).apply { setPadding(side, Tokens.dp(context, Tokens.S5), side, 0) }
         root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         // How far through shows on the cover's pill; with no cover (a very short screen), in the chapter line.
         body.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> chapterCell.drawsThrough = deck.coverSide == 0 }
@@ -266,7 +271,7 @@ class PlayerScreen(private val audiobook: AudiobookRecord, arriving: SavedPositi
                 heard = s
                 playerReady = true
                 if (decided) {
-                    // In standby, another book's reports are not ours.
+                    // In standby, another book's reports are not this screen's.
                     if (s.id == id) {
                         standby = false
                         takeState(s)
@@ -426,7 +431,7 @@ class PlayerScreen(private val audiobook: AudiobookRecord, arriving: SavedPositi
 
     private fun loadCover(context: Context) {
         if (!audiobook.hasCover) return
-        app.pictures.cover("audio%3A$id", context.resources.displayMetrics.widthPixels) { bitmap ->
+        app.pictures.cover(audioCoverName(id), context.resources.displayMetrics.widthPixels) { bitmap ->
             if (destroyed || bitmap == null) return@cover
             cover.bitmap = bitmap
             game.miniCover = bitmap
@@ -657,7 +662,8 @@ class PlayerScreen(private val audiobook: AudiobookRecord, arriving: SavedPositi
         // Heard to its end, "Finished", so the player does not look stuck at its last second.
         if (heardToEnd(s)) chapterCell.through(Strings.Player.FINISHED, Strings.Player.FINISHED)
         else throughBook(s, b)?.let { (share, left) -> chapterCell.through(Strings.Player.throughBook(share, left), share) }
-        cover.pill = chapterCell.throughWords
+        // How far through, between the times, faint and with no frame.
+        times.middle = chapterCell.throughWords
         val current = chapterNow()
         // The chapter's name: "Chapter 6" where it has none, or only what a file's machine-made name left.
         val title = current?.chapter?.let { c -> c.title.trim().takeUnless { isFileNameLeftover(it, b.tracks.getOrNull(c.index)?.name ?: "") } } ?: ""
@@ -698,15 +704,18 @@ class PlayerScreen(private val audiobook: AudiobookRecord, arriving: SavedPositi
         app.threads.store { app.audiobooks.saveProgress(id, s.index, s.positionMs, s.durationMs) }
     }
 
-    /** How far through the whole audiobook ("45.2%") and the time left at this speed; null while a length is not known. */
+    /**
+     * How far through the whole audiobook in whole percent, as the shelf says it ("45%", 1% at least once
+     * begun), and the time left at this speed; null while a length is not known.
+     */
     private fun throughBook(s: PlayerState, b: AudiobookRecord): Pair<String, String>? {
         val lengths = lengthsNow(s, b)
         val left = audioLeft(lengths, s.index, s.positionMs) ?: return null
         val total = lengths.sumOf { max(0L, it) }
         if (total <= 0) return null
         val fraction = 1 - left.toDouble() / total
-        val percent = "%.1f%%".format(Locale.US, floor(fraction * 1000) / 10)
-        return percent to keepTogether(shortLeft((left / max(0.1f, s.speed)).toLong()))
+        val percent = "${max(if (fraction > 0) 1 else 0, floor(fraction * 100).toInt())}%"
+        return percent to keepTogether(formatDuration((left / max(0.1f, s.speed)).toLong()))
     }
 
     internal companion object {

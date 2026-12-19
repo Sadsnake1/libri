@@ -14,7 +14,6 @@ import libri.app.ink.neverDarkened
 import libri.app.kit.Tokens
 import libri.app.page.PageView.Companion.AHEAD
 import libri.app.page.PageView.Companion.TURN_MS
-import libri.app.page.PageView.Companion.WAIT_MS
 import kotlin.math.abs
 import kotlin.math.sin
 
@@ -39,20 +38,36 @@ internal fun PageView.drawCurl(canvas: Canvas, c: PageCurl) {
     val content = if (scrolled) turns.shownContent else s.content
     // The flat part from the still only when it is current; the bend may use an older one.
     val stamp = if (scrolled) content else stillStamp(turning, s, inkedOf(turning), inking)
+    // Read right to left, the Curl's geometry is drawn mirrored (its stills are mirrored as made); live pages are not.
     if (c.hasPicture(s, content, stamp, width, height)) {
         drawPage(canvas, turning + 1, 0f, 1f)
+        canvas.save()
+        mirrorCurl(canvas)
         c.drawFlat(canvas, s, content, stamp, width, height)
+        canvas.restore()
     } else {
         canvas.save()
+        mirrorCurl(canvas)
         c.clip(canvas, false, width, height)
+        mirrorCurl(canvas)
         drawPage(canvas, turning + 1, 0f, 1f)
         canvas.restore()
         canvas.save()
+        mirrorCurl(canvas)
         c.clip(canvas, true, width, height)
+        mirrorCurl(canvas)
         drawPage(canvas, turning, 0f, 1f)
         canvas.restore()
     }
+    canvas.save()
+    mirrorCurl(canvas)
     c.draw(canvas, s, content, width, height, pageColor(), darkPage())
+    canvas.restore()
+}
+
+/** Read right to left, turns `canvas` over left for right about the page's middle (twice is as before); else nothing. */
+internal fun PageView.mirrorCurl(canvas: Canvas) {
+    if (rightToLeft) canvas.scale(-1f, 1f, width / 2f, 0f)
 }
 
 /** Makes the Curl's stills of the kept pages that changed; with `waitInk`, a page to be inked waits for its ink. */
@@ -70,7 +85,7 @@ internal fun PageView.stills(waitInk: Boolean = true, only: Int? = null) {
         val picture = inkedOf(offset)
         if (inked && picture == null && !s.failed && waitInk) continue
         val stamp = stillStamp(offset, s, picture, inked)
-        if (c.wants(s, stamp, width, height)) c.make(s, stamp, s.content, pageColor(), width, height) { pc -> drawStill(pc, offset, picture) }
+        if (c.wants(s, stamp, width, height)) c.make(s, stamp, s.content, pageColor(), width, height) { pc -> mirrorCurl(pc); drawStill(pc, offset, picture) }
     }
 }
 
@@ -88,6 +103,7 @@ internal fun PageView.stillStamp(offset: Int, s: KeptPage, picture: Bitmap?, ink
     stamp = stamp * 31 + pageColor()
     stamp = stamp * 31 + (if (flat) 0 else System.identityHashCode(paper.drawn))
     stamp = stamp * 31 + (if (inked) 1 else 0)
+    stamp = stamp * 31 + (if (rightToLeft) 1 else 0)
     return stamp
 }
 
@@ -134,9 +150,7 @@ internal fun PageView.releaseCurl(s: PageSource, turn: Int) {
     val c = curl()
     if (turn != 0 && s.has(turn) && !s.ready(turn)) {
         // Its page is not ready: the corner falls back, and the turn is made on arrival.
-        if (waitingTurn == 0) postDelayed(giveUp, WAIT_MS)
-        waitingTurn = turn
-        waitingAnimated = true
+        waitFor(turn, true)
     } else if (turn != 0 && s.has(turn) && (c.way == turn || c.way == 0)) {
         curlTo(turn, c.way == 0)
         return
@@ -173,6 +187,7 @@ internal fun PageView.curlFromScrolled(direction: Int) {
     val s = slots[1]
     val content = turns.newShownContent()
     c.make(s, content, content, pageColor(), width, height) { pc ->
+        mirrorCurl(pc)
         if (flat) pc.drawColor(flatColor) else paper.draw(pc)
         scroll.drawShown(pc, width.toFloat()) { cc, offset -> drawContent(cc, offset, inkedOf(offset)) }
         true
@@ -231,7 +246,8 @@ internal fun PageView.done(direction: Int) {
 }
 
 internal fun PageView.slideTo(direction: Int, from: Float) {
-    val to = -direction * width.toFloat()
+    // Forward the page leaves to the left; read right to left, to the right.
+    val to = (if (rightToLeft) direction else -direction) * width.toFloat()
     val left = abs(to - from) / width.coerceAtLeast(1)
     animate(from, to, (TURN_MS * left * turns.hurry).toLong().coerceAtLeast(60), { v -> shift = v }) { done(direction) }
 }

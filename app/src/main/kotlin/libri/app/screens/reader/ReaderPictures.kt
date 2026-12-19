@@ -23,7 +23,7 @@ internal class ReaderPictures(private val screen: ReaderScreen) {
     /** `count` pictures full screen, `start` first, each made by `load`; `goTo` goes to one's place in the book. */
     fun showPictures(count: Int, start: Int, load: (Int, (Bitmap?) -> Unit) -> Unit, caption: (Int) -> String, goTo: ((Int) -> Unit)?) {
         viewer?.close()
-        if (screen.bars.shown) screen.showBars(false)
+        screen.hideBars()
         val v = PictureViewer(screen.root.context, count, start, load, caption, goTo) { viewer = null }
         viewer = v
         screen.root.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -32,8 +32,8 @@ internal class ReaderPictures(private val screen: ReaderScreen) {
     /** Decodes off the main thread, by default at most twice the screen's size (room to zoom); `done` on the main thread. */
     private fun decodePicture(bytes: ByteArray?, done: (Bitmap?) -> Unit, width: Int = 0, height: Int = 0) {
         if (bytes == null) { done(null); return }
-        val w = if (width > 0) width else minOf(4096, screen.viewW.toInt() * 2)
-        val h = if (height > 0) height else minOf(4096, screen.viewH.toInt() * 2)
+        val w = if (width > 0) width else minOf(4096, screen.viewW * 2)
+        val h = if (height > 0) height else minOf(4096, screen.viewH * 2)
         screen.app.threads.background {
             val b = try { screen.app.pictures.decode(bytes, w, h) } catch (e: Exception) { null } catch (e: OutOfMemoryError) { null }
             screen.app.threads.main { if (!screen.closed) done(b) }

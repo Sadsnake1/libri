@@ -24,6 +24,9 @@ import libri.app.kit.showScrollBar
 import libri.app.kit.textPaint
 import libri.app.shell.App
 import libri.app.shell.MainActivity
+import libri.app.shell.Sheet
+import libri.app.kit.SheetPanel
+import libri.app.screens.library.showTrack
 import libri.core.library.authorNames
 import libri.core.model.AudiobookRecord
 import libri.core.model.BookRecord
@@ -33,12 +36,13 @@ import libri.core.stats.FinishedPeriod
 import libri.core.stats.StatsData
 import libri.core.stats.StatsKind
 import libri.core.stats.StatsPoint
-import libri.core.stats.StatsRange
 import libri.core.stats.hasAny
 import libri.core.stats.inRange
 import libri.core.stats.periodPhrase
 import libri.core.stats.periodRange
-import libri.core.stats.rangeStats
+import libri.core.stats.Span
+import libri.core.stats.spanRange
+import libri.core.stats.weekStats
 
 /** The Stats tab of the library screen: Reviews, Insights and Library, a card each that opens its page. */
 class StatsPage(context: Context, private val host: () -> MainActivity) : FrameLayout(context) {
@@ -58,6 +62,16 @@ class StatsPage(context: Context, private val host: () -> MainActivity) : FrameL
     private var reading = false
     /** The room a pull opens over the cards. */
     private var pullMark: View? = null
+    /** The period the Insights card shows (a Span), picked with the top bar's sort and filter key while Stats is in front. */
+    var span: String = Span.WEEK
+        private set
+
+    /** The Insights card on another period; the numbers read again. */
+    fun showSpan(span: String) {
+        if (this.span == span) return
+        this.span = span
+        refresh()
+    }
 
     init {
         // A pull at the top reads the numbers again.
@@ -72,6 +86,8 @@ class StatsPage(context: Context, private val host: () -> MainActivity) : FrameL
         scroll.addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         scroll.pull = pull
         addView(scroll, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        // With E-ink on, the cards turn by the page, the foot over the tabs as the shelf's.
+        addView(scroll.foot(), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         pad()
     }
 
@@ -114,6 +130,12 @@ class StatsPage(context: Context, private val host: () -> MainActivity) : FrameL
     private fun pad() {
         val side = Tokens.dp(context, Tokens.SIDE)
         body.setPadding(side, Tokens.dp(context, Tokens.S4) + top, side, bottom + Tokens.dp(context, Tokens.S7))
+        // A page's first card stands where the first stands at rest, its last over the foot.
+        val gap = Tokens.dp(context, Tokens.GAP)
+        scroll.coverTop = top + Tokens.dp(context, Tokens.S4)
+        scroll.coverBottom = bottom + gap + Tokens.dp(context, Tokens.TOP_ROW) + gap
+        (scroll.foot().layoutParams as? LayoutParams)?.bottomMargin = bottom + gap
+        scroll.requestLayout()
     }
 
     private fun render(stats: StatsData) {
@@ -179,7 +201,8 @@ class StatsPage(context: Context, private val host: () -> MainActivity) : FrameL
             }
             finished.getOrNull(i)?.let { item ->
                 val tile = ReviewCell(context, item, row = false)
-                tile.contentDescription = Strings.Stats.rateIt(item.title)
+                // A rated one says its stars, as its tile shows them; an unrated one, Rate.
+                tile.contentDescription = if (item.stars > 0) Strings.Speak.named(item.title, Strings.Speak.stars(item.stars)) else Strings.Stats.rateIt(item.title)
                 tile.onTap {
                     if (item.stars > 0) FinishedParts.rate(host(), item) { refresh() }
                     else rateAll(host(), listOf(item) + finished.filter { it.stars == 0.0 && it.key != item.key }) { refresh() }
@@ -191,24 +214,41 @@ class StatsPage(context: Context, private val host: () -> MainActivity) : FrameL
         card.section(row, bare = true)
     }
 
-    /** Insights: this week's chart, Monday to Sunday, each day's time over its bar. */
+    /**
+     * Insights: the chart of the period picked (span): this week's Monday to Sunday, each day's time over its bar; a month's
+     * days, a year's months or every year as Insights draws them, a bar opening Insights on that period.
+     */
     private fun insightsCard(stats: StatsData, read: Boolean, listen: Boolean, kind: String?): View {
         val today = System.currentTimeMillis()
-        val week = rangeStats(stats, StatsRange.WEEK, today, kind)
-        val card = StatsCard(context, Strings.Stats.INSIGHTS, Strings.Stats.SEE_MORE, note = Strings.Stats.THIS_WEEK) { host().screens.push(ReadingStatsScreen()) }
+        val note = when (span) {
+            Span.MONTH -> Strings.Stats.THIS_MONTH
+            Span.YEAR -> Strings.Stats.THIS_YEAR
+            Span.ALL -> Strings.Stats.ALL_TIME_NOTE
+            else -> Strings.Stats.THIS_WEEK
+        }
+        val card = StatsCard(context, Strings.Stats.INSIGHTS, Strings.Stats.SEE_MORE, note = note) { host().screens.push(ReadingStatsScreen(span)) }
         val side = Tokens.dp(context, Tokens.S5)
         val chart = FrameLayout(context).apply {
             setPadding(side, Tokens.dp(context, Tokens.S5), side, Tokens.dp(context, Tokens.S4))
             clipChildren = false
             clipToPadding = false
-            addView(WeekPlot(context, week.points, read, listen), FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         card.section(chart, bare = true)
+        val full = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        if (span != Span.WEEK) {
+            val range = spanRange(span, 0, today, stats)
+            val bars = spanSplits(stats, range, today, kind)
+            chart.addView(StackedBars(context, range, bars) { host().screens.push(ReadingStatsScreen(span)) }, full)
+            card.contentDescription = Strings.Stats.insightsSaid(note, Strings.Speak.duration(bars.sumOf { it.second.total }), barsSaid(range, bars))
+            return card
+        }
+        val week = weekStats(stats, today)
+        chart.addView(WeekPlot(context, week.points, read, listen), full)
         val shown = (if (read) week.read else 0L) + (if (listen) week.listen else 0L)
         val days = Strings.Speak.chart(week.points.filter { !it.future }.map { p ->
             Strings.Speak.named(if (p.current) Strings.Stats.TODAY else Strings.Dates.WEEKDAYS[weekdayOf(Calendar.getInstance().apply { timeInMillis = p.date })], Strings.Speak.duration((if (read) p.read else 0L) + (if (listen) p.listen else 0L)))
         })
-        card.contentDescription = Strings.Stats.insightsSaid(Strings.Speak.duration(shown), days)
+        card.contentDescription = Strings.Stats.insightsSaid(note, Strings.Speak.duration(shown), days)
         return card
     }
 
@@ -340,3 +380,12 @@ private const val LATEST = 4
 
 /** The room each of the latest wants in a wider column, in dp. */
 private const val LATEST_DP = 110
+
+/** Stats' sort and filter key, in the top bar every tab shares: the period the Insights card shows. */
+class StatsPeriodSheet(private val page: StatsPage) : Sheet() {
+    override fun create(context: Context): View = SheetPanel(context, Strings.Sort.TITLE, host.bottomInset()).apply {
+        val spans = listOf(Span.WEEK, Span.MONTH, Span.YEAR, Span.ALL)
+        val names = listOf(Strings.Stats.WEEK, Strings.Stats.MONTH, Strings.Stats.YEAR, Strings.Stats.ALL_PERIOD)
+        showTrack(context, names, null, spans.indexOf(page.span).coerceAtLeast(0)) { page.showSpan(spans[it]) }
+    }
+}

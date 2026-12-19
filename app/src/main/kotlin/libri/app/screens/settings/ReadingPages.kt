@@ -92,10 +92,14 @@ class ScreenPage : SettingsPage(Strings.Settings.SCREEN) {
     override fun fill(context: Context) {
         val w = Strings.Settings
         heading(w.WHILE_READING)
-        // E-ink: no motion anywhere; turned on, the day page plain white with Clean ink and the screen not kept on.
+        // E-ink: no motion anywhere; turned on, the day page plain white with Clean ink and the screen not kept on, so Keep
+        // screen on is dimmed while it is, as the reader set it.
         add(equalRow(context, listOf(
-            TickChip(context, w.KEEP_ON, fill = true).follow { on = app.settings.keepScreenOn }.apply {
-                onTap { update(app.settings.copy(keepScreenOn = !app.settings.keepScreenOn), inPlace = true) }
+            TickChip(context, w.KEEP_ON, fill = true).follow {
+                on = app.settings.keepScreenOn
+                isEnabled = !app.settings.stillScreen
+            }.apply {
+                onTap { if (!app.settings.stillScreen) update(app.settings.copy(keepScreenOn = !app.settings.keepScreenOn), inPlace = true) }
             },
             TickChip(context, w.STILL, fill = true).follow { on = app.settings.stillScreen }.apply {
                 onTap { update(withStillScreen(app.settings, !app.settings.stillScreen), inPlace = true) }

@@ -3,8 +3,7 @@ package libri.core.audio
 import libri.core.AUDIO_EXTENSIONS
 import libri.core.library.FINISHED
 import libri.core.library.coverFile
-import libri.core.library.finishedMark
-import libri.core.library.sortable
+import libri.core.library.uriComponent
 import libri.core.library.writeWhole
 import libri.core.model.AudioBookmark
 import libri.core.model.AudioMark
@@ -72,7 +71,8 @@ class PlannedAudiobook(
     val whole: Boolean,
 )
 
-class AudioRefresh(val added: Int, val removed: Int, val fresh: List<PlannedAudiobook>)
+/** A look through the audiobook folders: how many left the shelf, and the new audiobooks found, to be picked from. */
+class AudioRefresh(val removed: Int, val fresh: List<PlannedAudiobook>)
 
 fun chaptersOf(tracks: List<AudioTrack>, marks: List<AudioMark>): List<Chapter> {
     if (tracks.size == 1 && marks.isNotEmpty()) return marks.map { Chapter(it.title, 0, it.startMs) }
@@ -295,6 +295,9 @@ fun audiobookFields(book: AudiobookRecord): LinkedHashMap<String, Any?> {
 
 /** The key of an audiobook's cover file and the prefix of its bookmarks: stored keys, unchanged. */
 fun audioCoverKey(id: String): String = "audio:$id"
+
+/** The name of an audiobook's cover file less ".jpg", as [coverFile] names it ("audio%3A<id>"). */
+fun audioCoverName(id: String): String = uriComponent(audioCoverKey(id))
 private fun bookmarkPrefix(id: String): String = "audio:$id:"
 
 private fun groupFiles(group: FolderGroup): List<FileRef> = when (group) {
@@ -304,7 +307,6 @@ private fun groupFiles(group: FolderGroup): List<FileRef> = when (group) {
 
 private fun dirName(dir: String, folder: FolderRef): String = if (dir.isNotEmpty()) dir.substring(dir.lastIndexOf('/') + 1) else folder.name
 
-private val LAST_EXTENSION = Regex("\\.[^.]+\\z")
 
 private class FileDetails(var title: String, var author: String = "", var narrator: String = "", var durationMs: Long = -1, var marks: List<AudioChapter> = emptyList(), var cover: ByteArray? = null)
 
@@ -382,32 +384,6 @@ class Audiobooks(
         }
     }
 
-    /**
-     * Takes an audiobook off the shelf and forgets its place, bookmarks and progress; added again, it starts over. Its
-     * files stay, and so do its review and finished mark, for Reviews.
-     */
-    fun purge(id: String) {
-        onRemoved?.invoke(id)
-        storage.deletePrefix(Storage.BOOKMARKS, bookmarkPrefix(id))
-        update(id) { book ->
-            val mark = finishedMark(sortable(book))
-            val next = audiobookFields(book)
-            next["removed"] = true
-            next["progress"] = 0.0
-            next["opened"] = null
-            next["startOver"] = true
-            next.remove("resume")
-            if (mark != null) {
-                next["finished"] = true
-                next["finishedAt"] = mark
-            } else {
-                next.remove("finished")
-                next.remove("finishedAt")
-            }
-            next
-        }
-    }
-
     fun removeFromShelf(id: String) {
         onRemoved?.invoke(id)
         update(id) { book -> if (book.removed) null else audiobookFields(book).apply { put("removed", true) } }
@@ -436,11 +412,6 @@ class Audiobooks(
     }
 
     fun get(id: String): AudiobookRecord? = parseAudiobook(storage.get(Storage.AUDIOBOOKS, id))
-
-    fun cover(id: String): ByteArray? {
-        val file = coverFile(files, audioCoverKey(id))
-        return if (file.isFile) runCatching { file.readBytes() }.getOrNull() else null
-    }
 
     /** Keeps a picture as the cover; false when there is none or it is no picture. */
     private fun keepCover(id: String, picture: ByteArray?): Boolean {
@@ -651,18 +622,16 @@ class Audiobooks(
     private fun canRead(uri: String): Boolean = files.canRead(listOf(uri)).firstOrNull() ?: false
 
     /**
-     * Rescans every audiobook folder: new ones are added (or, with `addNew` false, listed in `fresh`), ones whose files
-     * are all gone leave the shelf, as do unreadable single files. An unreadable folder is left alone.
+     * Rescans every audiobook folder: new ones are listed in `fresh`, to be picked from, ones whose files are all gone
+     * leave the shelf, as do unreadable single files. An unreadable folder is left alone.
      */
-    fun refreshFolders(addNew: Boolean = true): AudioRefresh {
+    fun refreshFolders(): AudioRefresh {
         val fresh = ArrayList<PlannedAudiobook>()
         // Missing ones too: they are found again when their files are back.
         val known = listAll()
-        val ids = known.map { it.id }.toHashSet()
         val folders = LinkedHashMap<String, FolderRef>()
         for (a in known) a.source.folder?.let { folders[it.uri] = it }
         for (f in keptFolders()) folders.getOrPut(f.uri) { f }
-        var added = 0
         var removed = 0
         for (folder in folders.values) {
             if (!runCatching { canRead(folder.uri) }.getOrDefault(false)) continue
@@ -672,18 +641,8 @@ class Audiobooks(
             if (found.isEmpty() && inFolder.any { !it.missing }) continue
             val (missing, deleted) = markFound(inFolder, found.map { it.uri }.toHashSet())
             removed += missing + deleted.size
-            for (id in deleted) ids.remove(id)
             if (found.isEmpty()) continue
-            if (!addNew) {
-                fresh += runCatching { planFolder(folder) }.getOrDefault(emptyList())
-                continue
-            }
-            val records = runCatching { addFound(folder, found) }.getOrDefault(emptyList())
-            for (r in records) {
-                if (r.id in ids) continue
-                ids += r.id
-                added++
-            }
+            fresh += runCatching { planFolder(folder) }.getOrDefault(emptyList())
         }
         for (a in known) {
             if (a.source.kind != "file" || a.source.folder != null) continue
@@ -692,7 +651,7 @@ class Audiobooks(
             if (!readable && !a.missing) removed++
             setMissing(a, !readable)
         }
-        return AudioRefresh(added, removed, fresh)
+        return AudioRefresh(removed, fresh)
     }
 
     private fun addGroup(folder: FolderRef, group: FolderGroup, whole: Boolean): AudiobookRecord = when (group) {

@@ -12,7 +12,6 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import libri.app.shell.MainActivity
-import libri.core.platform.Insets
 import libri.core.platform.SystemControls
 
 /**
@@ -95,14 +94,6 @@ class AndroidSystem(private val activity: () -> MainActivity?) : SystemControls 
         if (params.screenBrightness == next) return
         params.screenBrightness = next
         window.attributes = params
-    }
-
-    /** The room the system bars and the cutout take now, in px (a hidden bar takes none); `cutoutTop` the cutout's alone. */
-    override fun insets(): Insets {
-        val now = activity()?.window?.decorView?.rootWindowInsets ?: return Insets(0, 0, 0, 0, 0)
-        val bars = now.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-        val cutout = now.getInsets(WindowInsets.Type.displayCutout())
-        return Insets(top = bars.top, bottom = bars.bottom, left = bars.left, right = bars.right, cutoutTop = cutout.top)
     }
 
     /** A link opened in the phone's browser or mail app (http, https, mailto only); false when nothing opens it. */

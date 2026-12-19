@@ -29,8 +29,6 @@ import libri.app.kit.Wheel
 import libri.app.kit.WideKey
 import libri.app.kit.cardTitle
 import libri.app.kit.group
-import libri.app.screens.settings.FontsPage
-import libri.app.screens.settings.SettingsPage
 import libri.app.shell.App
 import libri.app.shell.MainActivity
 import libri.app.shell.Sheet
@@ -125,7 +123,7 @@ class ReadingSheet(private val screen: ReaderScreen, private val startPage: Int,
         val page = column(context)
         val s = app.settings
 
-        // The font wheel: the fonts ticked in More fonts (the fonts folder's among them) and the one in use.
+        // The font wheel: the fonts ticked in Settings › Fonts (the fonts folder's among them) and the one in use.
         val inFolder = app.fonts.families().map { CUSTOM_PREFIX + it.family }.toSet()
         val fonts = (s.wheelFonts.filter { it in FONT_LABELS || it in inFolder } + s.font).distinct()
         val faces = arrayOfNulls<Typeface>(fonts.size)
@@ -139,7 +137,7 @@ class ReadingSheet(private val screen: ReaderScreen, private val startPage: Int,
             change(app.settings.copy(font = fonts[i]))
             // Only Literata of the shipped fonts has Cyrillic and Greek: picking another for such a book says so.
             val script = scriptOf(screen.bookLanguage)
-            if (script != null && !fontHas(fonts[i], script)) host.toast(Strings.Reader.noLetters(FONT_LABELS[fonts[i]] ?: fonts[i], script))
+            if (script != null && !fontHas(fonts[i])) host.toast(Strings.Reader.noLetters(FONT_LABELS[fonts[i]] ?: fonts[i], script))
         }
         readFaces(app, fonts, faces, wheel)
         val steppers = column(context)
@@ -150,9 +148,9 @@ class ReadingSheet(private val screen: ReaderScreen, private val startPage: Int,
 
         page.addView(pair(context, groupKey(context, Strings.Reader.SPACING, SPACING, Icon.Spacing), groupKey(context, Strings.Reader.PAGE_GROUP, PAGE, Icon.PageText)),
             gap(context, 12f))
-        page.addView(groupKey(context, Strings.Reader.PAPER_AND_INK, COLOR, Icon.InkPaper), gap(context, 10f))
+        // Ink & Paper and Reset on one row; the fonts beyond the wheel are in Settings › Fonts.
         val lastRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        lastRow.addView(settingsKey(context, Strings.Reader.MORE_FONTS, Icon.Fonts) { FontsPage() },
+        lastRow.addView(groupKey(context, Strings.Reader.PAPER_AND_INK, COLOR, Icon.InkPaper),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         lastRow.addView(WideKey(context, Strings.Reader.RESET, icon = Icon.Undo, chevron = false).apply {
             contentDescription = Strings.Reader.RESET_TEXT
@@ -247,7 +245,7 @@ class ReadingSheet(private val screen: ReaderScreen, private val startPage: Int,
         val s = app.settings
         val night = isNightHalf(s)
         val theme = halfTheme(s, night)
-        fun colors(): Pair<Int, Int> { val t = halfTheme(app.settings, night); return parse(t.bg, Color.WHITE) to parse(t.fg, Color.BLACK) }
+        fun colors(): Pair<Int, Int> { val t = halfTheme(app.settings, night); return colorOf(t.bg, Color.WHITE) to colorOf(t.fg, Color.BLACK) }
         val (paper, text) = colors()
         // Paper and Text, each a key with its color's dot that opens its bars under the row; Reset after them.
         val paperKey = ColorKey(context, Strings.Reader.PAPER).apply { color = paper }
@@ -289,7 +287,7 @@ class ReadingSheet(private val screen: ReaderScreen, private val startPage: Int,
         part.addView(bars, gap(context, 12f))
         show()
 
-        // Ink and paper texture as two small wheels; a new pick greys out or lights its number below.
+        // Ink and paper texture as two small wheels; a new pick grays out or lights its number below.
         var inkPicked: () -> Unit = {}
         var paperPicked: () -> Unit = {}
         val inks = INK_LABELS.keys.toList()
@@ -310,7 +308,7 @@ class ReadingSheet(private val screen: ReaderScreen, private val startPage: Int,
         }
         part.addView(pair(context, named(Strings.Reader.INK, inkWheel), named(Strings.Reader.PAPER, paperWheel)), gap(context, 4f))
 
-        // The ink's strength (greyed out with no ink), the paper's size and its edges, in one row of numbers.
+        // The ink's strength (grayed out with no ink), the paper's size and its edges, in one row of numbers.
         fun theme() = halfTheme(app.settings, night)
         fun clean() = theme().ink == "none"
         fun bare() = theme().paper == "none"
@@ -321,7 +319,7 @@ class ReadingSheet(private val screen: ReaderScreen, private val startPage: Int,
         val numbers = NumberRow(context, listOf(Strings.Reader.INK, Strings.Reader.PAPER, Strings.Reader.EDGES)).apply { square() }
         fun showNumbers() { numbers.values = keys.indices.map { formatSetting(keys[it], valueOf(it)) } }
         showNumbers()
-        // A number with nothing to change is greyed out, and the selection moves off it.
+        // A number with nothing to change is grayed out, and the selection moves off it.
         fun enableNumbers() {
             numbers.enable(0, !clean())
             numbers.enable(1, !bare())
@@ -357,38 +355,13 @@ class ReadingSheet(private val screen: ReaderScreen, private val startPage: Int,
 
     // ---- parts ----
 
-    /** A setting with a range as a stepper, each step the setting's own (or `step`); the book is laid out again at each. */
-    private fun stepper(context: Context, name: String, key: String, read: (AppSettings) -> Double, step: Double? = null, write: (Double) -> AppSettings): Stepper {
-        val range = RANGES.getValue(key)
-        val by = step ?: range.step
-        val st = Stepper(context, name)
-        fun show(v: Double) {
-            st.value = formatSetting(key, v)
-            st.ends(v > range.min, v < range.max)
-        }
-        show(read(app.settings))
-        st.onStep { way ->
-            val v = snap(key, (read(app.settings) + way * by).coerceIn(range.min, range.max))
-            show(v)
-            change(write(v))
-        }
-        return st
-    }
+    private fun stepper(context: Context, name: String, key: String, read: (AppSettings) -> Double, step: Double? = null, write: (Double) -> AppSettings): Stepper =
+        settingStepper(context, app, name, key, read, step, ::change, write)
 
     private fun switch(context: Context, name: String, on: Boolean, act: (Boolean) -> Unit): Switch =
         Switch(context, name).apply {
             this.on = on
             onChange(act)
-        }
-
-    /** A key that opens one of Settings' pages over the book; back from it, Aa opens again at Text. */
-    private fun settingsKey(context: Context, words: String, icon: Icon, page: () -> SettingsPage): WideKey =
-        WideKey(context, words, icon = icon).apply {
-            onTap {
-                host.sheets.close()
-                screen.aaOnReturn = TEXT
-                host.screens.push(page())
-            }
         }
 
     /** Two equal columns 10 dp apart, each part in its own cell so a raised part's shadow cannot move the split. */
@@ -400,42 +373,7 @@ class ReadingSheet(private val screen: ReaderScreen, private val startPage: Int,
         addView(cell(context, b), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = Tokens.dp(context, 10f) })
     }
 
-    /** Two columns of the same width, 10 dp apart, or one above the other where the sheet is too narrow for two. */
-    private class PairOrStack(context: Context, private val a: View, private val b: View) : LinearLayout(context) {
-        private val gapPx = Tokens.dp(context, 10f)
-
-        init {
-            gravity = Gravity.CENTER_VERTICAL
-            clipChildren = false
-            addView(a, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = gapPx })
-        }
-
-        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            val stack = MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED &&
-                MeasureSpec.getSize(widthMeasureSpec) / resources.displayMetrics.density < NARROWEST
-            orientation = if (stack) VERTICAL else HORIZONTAL
-            (a.layoutParams as LinearLayout.LayoutParams).apply { width = if (stack) ViewGroup.LayoutParams.MATCH_PARENT else 0; weight = if (stack) 0f else 1f }
-            (b.layoutParams as LinearLayout.LayoutParams).apply {
-                width = if (stack) ViewGroup.LayoutParams.MATCH_PARENT else 0
-                weight = if (stack) 0f else 1f
-                leftMargin = if (stack) 0 else gapPx
-                topMargin = if (stack) gapPx else 0
-            }
-            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-        }
-
-        private companion object {
-            /** Below this width, in dp, the two stand one above the other. */
-            const val NARROWEST = 340f
-        }
-    }
-
-    private fun cell(context: Context, v: View): FrameLayout = FrameLayout(context).apply {
-        clipChildren = false
-        clipToPadding = false
-        addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL))
-    }
+    private fun cell(context: Context, v: View): FrameLayout = cellOf(context, v)
 
     private fun column(context: Context) = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
@@ -445,8 +383,6 @@ class ReadingSheet(private val screen: ReaderScreen, private val startPage: Int,
     private fun gap(context: Context, dp: Float) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
         topMargin = Tokens.dp(context, dp)
     }
-
-    private fun parse(hex: String, fallback: Int): Int = try { Color.parseColor(hex) } catch (e: IllegalArgumentException) { fallback }
 
     private fun hex(c: Int): String = String.format(Locale.US, "#%06x", c and 0xFFFFFF)
 
@@ -513,13 +449,69 @@ class MarginsCard(private val screen: ReaderScreen) : Sheet() {
     }
 }
 
-/**
- * Aa again at page `at`, after what was opened from it (a card from Page, or More fonts). Not when another sheet took
- * its place, nor when the book was left.
- */
-internal fun backToAa(host: MainActivity, screen: ReaderScreen, at: Int = ReadingSheet.PAGE) {
+/** A setting with a range as a stepper, each step the setting's own (or `step`); `change` saves it and lays the book out. */
+private fun settingStepper(
+    context: Context, app: App, name: String, key: String, read: (AppSettings) -> Double, step: Double?,
+    change: (AppSettings) -> Unit, write: (Double) -> AppSettings,
+): Stepper {
+    val range = RANGES.getValue(key)
+    val by = step ?: range.step
+    val st = Stepper(context, name)
+    fun show(v: Double) {
+        st.value = formatSetting(key, v)
+        st.ends(v > range.min, v < range.max)
+    }
+    show(read(app.settings))
+    st.onStep { way ->
+        val v = snap(key, (read(app.settings) + way * by).coerceIn(range.min, range.max))
+        show(v)
+        change(write(v))
+    }
+    return st
+}
+
+/** Two columns of the same width, 10 dp apart, or one above the other where the sheet is too narrow for two. */
+private class PairOrStack(context: Context, private val a: View, private val b: View) : LinearLayout(context) {
+    private val gapPx = Tokens.dp(context, 10f)
+
+    init {
+        gravity = Gravity.CENTER_VERTICAL
+        clipChildren = false
+        addView(a, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = gapPx })
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val stack = MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED &&
+            MeasureSpec.getSize(widthMeasureSpec) / resources.displayMetrics.density < NARROWEST
+        orientation = if (stack) VERTICAL else HORIZONTAL
+        (a.layoutParams as LinearLayout.LayoutParams).apply { width = if (stack) ViewGroup.LayoutParams.MATCH_PARENT else 0; weight = if (stack) 0f else 1f }
+        (b.layoutParams as LinearLayout.LayoutParams).apply {
+            width = if (stack) ViewGroup.LayoutParams.MATCH_PARENT else 0
+            weight = if (stack) 0f else 1f
+            leftMargin = if (stack) 0 else gapPx
+            topMargin = if (stack) gapPx else 0
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+
+    private companion object {
+        /** Below this width, in dp, the two stand one above the other. */
+        const val NARROWEST = 340f
+    }
+}
+
+/** A part in a cell of its own, so a raised part's shadow cannot move what it stands beside. */
+private fun cellOf(context: Context, v: View): FrameLayout = FrameLayout(context).apply {
+    clipChildren = false
+    clipToPadding = false
+    addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL))
+}
+
+/** Aa again, at Page, after a card opened from it closes. Not when another sheet took its place, nor when the book was left. */
+internal fun backToAa(host: MainActivity, screen: ReaderScreen) {
     host.window.decorView.post {
-        if (host.sheets.open == null && host.screens.all().lastOrNull() === screen) host.sheets.show(ReadingSheet(screen, ReadingSheet.TEXT, at))
+        if (host.sheets.open == null && host.screens.all().lastOrNull() === screen) host.sheets.show(ReadingSheet(screen, ReadingSheet.TEXT, ReadingSheet.PAGE))
     }
 }
 
@@ -527,14 +519,30 @@ internal fun backKey(context: Context, back: () -> Unit): View =
     Key(context, Icon.Back, Strings.Settings.BACK, Tokens.KEY).apply { onTap(back) }
 
 /** Reads each font's face on the faces thread, then redraws `wheel`; a face that cannot be read leaves its name plain. */
-private fun readFaces(app: App, fonts: List<String>, faces: Array<Typeface?>, wheel: View) {
+private fun readFaces(app: App, fonts: List<String>, faces: Array<Typeface?>, wheel: Wheel) {
+    // A face already made is shown at once: a row waiting for its face is drawn in the interface's font, heavier than a
+    // light book face such as Readerly's, so the wheel would show a font as it is not.
+    fonts.forEachIndexed { i, f -> faces[i] = if (f in FONT_LABELS) app.fonts.keptShippedFace(f) else customFamily(f)?.let { app.fonts.keptLabelFace(it) } }
+    // The rest on the faces thread, the three rows shown first, then the shipped fonts, then the fonts folder's (a file
+    // there can be slow to read). The wheel is drawn again twice, once the rows shown have their faces and at the end,
+    // not once a font: with E-ink on each draw is a paint. A turn of the wheel meanwhile shows the faces come so far.
+    val n = fonts.size
+    val shown = { i: Int -> minOf((i - wheel.selected + n) % n, (wheel.selected - i + n) % n) <= 1 }
+    val wanted = fonts.indices.filter { faces[it] == null }.sortedWith(compareBy({ !shown(it) }, { fonts[it] !in FONT_LABELS }))
+    if (wanted.isEmpty()) return
+    val shownLast = wanted.indexOfLast { shown(it) }
     app.threads.faces {
-        fonts.forEachIndexed { i, f ->
-            faces[i] = runCatching {
+        for ((k, i) in wanted.withIndex()) {
+            val f = fonts[i]
+            val face = runCatching {
                 if (f in FONT_LABELS) app.fonts.shippedFace(f) else customFamily(f)?.let { app.fonts.labelFace(it) }
             }.getOrNull()
+            val draw = k == shownLast || k == wanted.size - 1
+            app.threads.main {
+                if (face != null) faces[i] = face
+                if (draw) wheel.invalidate()
+            }
         }
-        app.threads.main { wheel.invalidate() }
     }
 }
 
@@ -595,19 +603,7 @@ class StatusSheet(private val screen: ReaderScreen) : Sheet() {
         }
         lineChoice.onPick { i -> over = i == 1; for (r in refreshers) r() }
         card.addView(places, params(8f))
-        val range = RANGES.getValue(RangeKey.STATUS_SIZE)
-        val size = Stepper(context, Strings.Reader.SIZE)
-        fun showSize(v: Double) { size.value = formatSetting(RangeKey.STATUS_SIZE, v); size.ends(v > range.min, v < range.max) }
-        showSize(s.statusSize)
-        // A step of half a point: the range's own step (0.1) is too fine to press through.
-        size.onStep { way ->
-            val v = snap(RangeKey.STATUS_SIZE, (app.settings.statusSize + way * 0.5).coerceIn(range.min, range.max))
-            showSize(v)
-            change(app.settings.copy(statusSize = v))
-        }
-        card.addView(size, params(12f))
-
-        // The fonts ticked in More fonts and the phone's own; a stored "system" stands as the phone's font.
+        // The fonts ticked in Settings › Fonts and the phone's own; a stored "system" stands as the phone's font.
         val inFolder = app.fonts.families().map { CUSTOM_PREFIX + it.family }.toSet()
         val now = if (s.statusFont == StatusFont.SYSTEM) BuiltInFont.PHONE else s.statusFont
         val fonts = (s.wheelFonts.filter { it in FONT_LABELS || it in inFolder } + BuiltInFont.PHONE + now).distinct()
@@ -619,16 +615,36 @@ class StatusSheet(private val screen: ReaderScreen) : Sheet() {
         wheel.selected = fonts.indexOf(now).coerceAtLeast(0)
         wheel.onPick { i -> if (fonts[i] != app.settings.statusFont) change(app.settings.copy(statusFont = fonts[i])) }
         readFaces(app, fonts, faces, wheel)
-        card.addView(wheel, params(10f))
+        // As the Aa sheet's fonts: the wheel at the left, the size (whole points) and the weight at the right.
+        val steppers = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; clipChildren = false }
+        steppers.addView(settingStepper(context, app, Strings.Reader.SIZE, RangeKey.STATUS_SIZE, { it.statusSize }, null, ::change) { v ->
+            app.settings.copy(statusSize = v)
+        }.apply { square() })
+        steppers.addView(settingStepper(context, app, Strings.Reader.WEIGHT, RangeKey.STATUS_WEIGHT, { it.statusWeight }, null, ::change) { v ->
+            app.settings.copy(statusWeight = v)
+        }.apply { square() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = Tokens.dp(context, 10f)
+        })
+        val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; clipChildren = false }
+        row.addView(cellOf(context, wheel), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(cellOf(context, steppers), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = Tokens.dp(context, 10f) })
+        card.addView(row, params(12f))
 
-        card.addView(Switch(context, Strings.Reader.STATUS_PROGRESS).apply {
+        // The two switches on one row.
+        val progress = Switch(context, Strings.Reader.STATUS_PROGRESS).apply {
             on = s.progressBar
+            contentDescription = Strings.Reader.STATUS_PROGRESS_SAID
             onChange { v -> change(app.settings.copy(progressBar = v)) }
-        }, params(12f))
-        card.addView(Switch(context, Strings.Reader.PHONE_STATUS_BAR).apply {
+        }
+        val phoneBar = Switch(context, Strings.Reader.PHONE_STATUS_BAR).apply {
             on = s.statusBarWhileReading
+            contentDescription = Strings.Reader.PHONE_STATUS_BAR_SAID
             onChange { v -> change(app.settings.copy(statusBarWhileReading = v)) }
-        }, params(8f))
+        }
+        val switches = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; clipChildren = false }
+        switches.addView(cellOf(context, progress), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        switches.addView(cellOf(context, phoneBar), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = Tokens.dp(context, 10f) })
+        card.addView(switches, params(12f))
         return card
     }
 }

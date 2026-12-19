@@ -11,7 +11,7 @@ class VoiceStopped : RuntimeException("the voice stopped answering")
  * After three nulls in a row [read] raises [VoiceStopped], so a pairing ends in seconds and says why. A [read] of the
  * sentence being read waits for that reading rather than queuing it again.
  */
-class VoiceQueue(private val speak: (String) -> ShortArray?, name: String = "libri-sync-voice") : SyncVoice {
+class VoiceQueue(private val speak: (String) -> ShortArray?) : SyncVoice {
     private val lock = Object()
     private val queue = ArrayDeque<String>()
     /** Read and not yet taken. */
@@ -21,7 +21,7 @@ class VoiceQueue(private val speak: (String) -> ShortArray?, name: String = "lib
     private var stopped = false
     private var closed = false
 
-    /** For the Sync log: sentences the engine was given, and how many of them failed or gave nothing. */
+    /** Sentences the engine was given, and how many of them failed or gave nothing. */
     @Volatile var spoken = 0
         private set
     @Volatile var failed = 0
@@ -29,7 +29,7 @@ class VoiceQueue(private val speak: (String) -> ShortArray?, name: String = "lib
     @Volatile var empty = 0
         private set
 
-    private val reader = Thread({ work() }, name).apply { isDaemon = true; start() }
+    private val reader = Thread({ work() }, "libri-sync-voice").apply { isDaemon = true; start() }
 
     override fun read(sentence: String): ShortArray = synchronized(lock) {
         done.remove(sentence)?.let { return it }

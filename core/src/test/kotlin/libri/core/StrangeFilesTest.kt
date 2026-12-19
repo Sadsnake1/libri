@@ -15,7 +15,7 @@ import org.junit.rules.TemporaryFolder
 import java.util.Random
 
 /**
- * Strangers' files beside the books (H9), made in code, a few hundred each: an audiobook's MP4 boxes and ID3 tag, and a
+ * Strangers' files beside the books, made in code, a few hundred each: an audiobook's MP4 boxes and ID3 tag, and a
  * library file brought in. Broken on purpose (sizes that lie, a box inside itself thousands deep, a newer version, a file
  * that is not one, a cut file) and at random (bytes changed). Each is read as far as it goes: an MP4 may refuse itself
  * (Mp4Error), a tag may be none; a library file that is not one throws and changes nothing. Anything else is a fault,

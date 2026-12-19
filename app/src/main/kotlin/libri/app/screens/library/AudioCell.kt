@@ -13,7 +13,6 @@ import libri.app.kit.BookRow
 import libri.app.kit.CoverDim
 import libri.app.kit.Strings
 import libri.app.kit.libri
-import libri.app.kit.pressFill
 import libri.app.shared.CoverCache
 import libri.core.library.ShelfSort
 import libri.core.library.doneProgress
@@ -26,7 +25,8 @@ import libri.core.model.AudiobookRecord
 /** One audiobook on the Listen shelf, drawn as BookCell draws a book, with a square cover. */
 class AudioCell(context: Context, private val covers: CoverCache, private val made: MadeCoverPainter) : View(context) {
     /** One listener for the cell, so asking again while a cover comes adds nothing. */
-    private val coverCame: (String) -> Unit = { id -> if (book?.id == id) invalidate() }
+    // With E-ink on, a cover that comes just after its page shows is painted with the page's others (ShelfGrid).
+    private val coverCame: (String) -> Unit = { id -> if (book?.id == id && (parent as? ShelfGrid)?.coverCame() != true) invalidate() }
     var list = false
         set(value) { field = value; invalidate() }
     private var book: AudiobookRecord? = null
@@ -114,10 +114,6 @@ class AudioCell(context: Context, private val covers: CoverCache, private val ma
             CoverDim.over(canvas, box, p.dark)
         }
         CoverFrame.easedEdge(canvas, x, y, x + w, y + h, density, edge)
-        if (isPressed) {
-            fill.color = pressFill(p)
-            canvas.drawRect(box, fill)
-        }
         canvas.restore()
     }
 

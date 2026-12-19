@@ -13,7 +13,5 @@ class GrantsTest {
         assertFalse(Grants.nearMost(100))
         assertTrue("a few picks before the most", Grants.nearMost(Grants.MOST - Grants.ROOM))
         assertTrue(Grants.nearMost(600))
-        assertEquals(12, Grants.left(500))
-        assertEquals(0, Grants.left(530))
     }
 }

@@ -18,7 +18,7 @@ internal class ListenKeeper(private val app: App) {
     /** Each tick of the service while it plays. */
     fun playing(place: Place) {
         val now = SystemClock.elapsedRealtime()
-        // A tick a moment early still counts: they come every 5 s.
+        // A tick a moment early still counts: the service ticks every 30 s while playing, faster under a sleep timer.
         if (now - placeKept >= PLACE_EVERY_MS - SLACK_MS) keep(place, now)
         if (now - heardTaken >= HEARD_EVERY_MS - SLACK_MS) takeHeard(now)
     }
@@ -46,8 +46,9 @@ internal class ListenKeeper(private val app: App) {
     }
 
     private companion object {
-        // Each write is the whole record and tells the backup, so not every 5 s tick. The service keeps the exact place in
-        // its own preferences at every pause, file and stop, so 30 s here loses nothing.
+        // Each write is the whole record and tells the backup, so not at every tick (a sleep timer's fade ticks four times a
+        // second). The service keeps the exact place in its own preferences at every pause, file and stop, so 30 s here
+        // loses nothing.
         const val PLACE_EVERY_MS = 30_000L
         const val HEARD_EVERY_MS = 30_000L
         const val SLACK_MS = 500L

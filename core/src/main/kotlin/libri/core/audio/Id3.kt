@@ -282,16 +282,6 @@ private fun pictureMime(declared: String, image: ByteArray): String {
     return "application/octet-stream"
 }
 
-/** The byte at `at` as 0 to 255, 0 past the end. */
-private fun byteAt(bytes: ByteArray, at: Int): Int = if (at >= 0 && at < bytes.size) bytes[at].toInt() and 0xff else 0
-
-/** Bytes `from` to `to` as a new array, both clamped to the array. */
-private fun sub(bytes: ByteArray, from: Int, to: Int = bytes.size): ByteArray {
-    val start = from.coerceIn(0, bytes.size)
-    val end = to.coerceIn(start, bytes.size)
-    return bytes.copyOfRange(start, end)
-}
-
 private fun indexOfZero(bytes: ByteArray, from: Int): Int {
     for (i in maxOf(from, 0) until bytes.size) if (bytes[i] == ZERO) return i
     return -1
@@ -309,5 +299,3 @@ private fun syncsafe(bytes: ByteArray, at: Int): Int {
 }
 
 private fun u24(bytes: ByteArray, at: Int): Int = (byteAt(bytes, at) shl 16) or (byteAt(bytes, at + 1) shl 8) or byteAt(bytes, at + 2)
-
-private fun u32(bytes: ByteArray, at: Int): Long = (u24(bytes, at).toLong() shl 8) or byteAt(bytes, at + 3).toLong()

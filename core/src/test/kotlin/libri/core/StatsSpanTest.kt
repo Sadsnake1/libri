@@ -25,7 +25,6 @@ import libri.core.stats.splitHours
 import libri.core.stats.statsJson
 import libri.core.util.Json
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 import java.util.Calendar
@@ -64,26 +63,24 @@ class StatsSpanTest {
         assertEquals(date(2026, 10, 16), spanRange(Span.WEEK, 0, today, data, ZONE).start)
         assertEquals(date(2026, 9, 1), spanRange(Span.MONTH, -1, today, data, ZONE).start)
         assertEquals(date(2026, 9, 30), spanRange(Span.ALL, 0, today, data, ZONE).start)
-        assertEquals("Week of 9 Nov", spanTitle(spanRange(Span.WEEK, -1, today, data, ZONE), ZONE))
+        assertEquals("Week of 9 Nov 2026", spanTitle(spanRange(Span.WEEK, -1, today, data, ZONE), ZONE))
         assertEquals("November 2026", spanTitle(spanRange(Span.MONTH, 0, today, data, ZONE), ZONE))
         assertEquals("October", previousName(spanRange(Span.MONTH, 0, today, data, ZONE), ZONE))
         // Days to come are not counted.
         assertEquals(listOf("2026-11-16", "2026-11-17", "2026-11-18"), spanKeys(spanRange(Span.WEEK, 0, today, data, ZONE), today, ZONE))
     }
 
-    @Test fun addsUpARangeTimePagesActiveDaysTheBestRunTheLongestSittingHoursAndBooks() {
+    @Test fun addsUpARangeTimePagesActiveDaysTheLongestSittingAndHours() {
         val t = spanTotals(data, spanRange(Span.MONTH, 0, today, data, ZONE), today, zone = ZONE)
-        assertEquals(listOf(2_550_000L, 1_200_000L, 42L, 18L, 3L, 3L), listOf(t.read, t.listen, t.pages.toLong(), t.days.toLong(), t.activeDays.toLong(), t.bestRun.toLong()))
+        assertEquals(listOf(2_550_000L, 1_200_000L, 42L, 18L, 3L), listOf(t.read, t.listen, t.pages.toLong(), t.days.toLong(), t.activeDays.toLong()))
         assertEquals(Longest(1_800_000, "2026-11-16"), t.longest)
         assertEquals(1_800_000L, t.hours[21])
         // Sunday evening and Monday morning.
         assertEquals(1_800_000L, t.week[6][2])
         assertEquals(1_800_000L, t.week[0][0])
-        assertEquals("book:kim" to ItemTime(2_400_000, 40), t.items[0])
-        // Books only: the audiobook's time and its item drop out.
+        // Books only: the audiobook's time drops out.
         val books = spanTotals(data, spanRange(Span.MONTH, 0, today, data, ZONE), today, StatsKind.READ, ZONE)
         assertEquals(0L, books.listen)
-        assertEquals(listOf("book:kim"), books.items.map { it.first })
     }
 
     @Test fun countsTheStreakNowAndTheBest() {
@@ -198,27 +195,24 @@ class InsightsTest {
     ))
     private val finished = listOf(date(2026, 10, 24), date(2026, 10, 3), date(2026, 9, 30))
 
-    @Test fun forAWeekSevenDotsInOrderTheStreakTheAverageDayTheLongestSittingThePagesTheBooksFinished() {
+    @Test fun forAWeekTheStreakTheAverageDayTheLongestSittingThePagesTheBooksFinished() {
         val n = spanNumbers(data, spanRange(Span.WEEK, 0, today, data, ZONE), today, finished, zone = ZONE)
-        assertEquals(listOf(true, true, true, false, false, false, false), n.dots)
         assertEquals(Streak(3, 3), n.streak)
         assertEquals(43.0 * MIN, n.averageDay, 0.0)
         assertEquals(Longest(13 * MIN, "2026-11-23"), n.longest)
         assertEquals(listOf(41, 1), listOf(n.pages, n.finished))
     }
 
-    @Test fun forAMonthTheNumberOfDaysWithAnyOfTheDaysSoFarInPlaceOfTheDots() {
+    @Test fun forAMonthTheNumberOfDaysWithAnyOfTheDaysSoFar() {
         val n = spanNumbers(data, spanRange(Span.MONTH, 0, today, data, ZONE), today, finished, zone = ZONE)
-        assertNull(n.dots)
         assertEquals(listOf(4, 25), listOf(n.activeDays, n.days))
         assertEquals(Longest(20 * MIN, "2026-11-03"), n.longest)
         assertEquals(listOf(51, 2), listOf(n.pages, n.finished))
     }
 
-    @Test fun withNothingNoAverageAndNoSittingAndTheDotsFaint() {
+    @Test fun withNothingNoAverageAndNoSitting() {
         val empty = StatsData(emptyMap())
         val n = spanNumbers(empty, spanRange(Span.WEEK, 0, today, empty, ZONE), today, emptyList(), zone = ZONE)
-        assertFalse(n.dots!!.any { it })
         assertEquals(listOf(0.0, 0.0, 0.0), listOf(n.averageDay, n.longest.ms.toDouble(), n.finished.toDouble()))
     }
 

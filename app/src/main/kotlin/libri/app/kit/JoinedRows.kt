@@ -2,6 +2,7 @@ package libri.app.kit
 
 import android.content.Context
 import android.graphics.Canvas
+import android.view.View
 import android.view.ViewGroup
 import kotlin.math.ceil
 
@@ -31,6 +32,14 @@ class JoinedRows(context: Context) : ViewGroup(context) {
     fun row(key: Part) {
         key.inBox = true
         addView(key)
+    }
+
+    /** A row of cells side by side ([JoinedCells]): each a view and its weight, 0 for as wide as it is. */
+    fun cells(vararg cells: Pair<View, Float>): JoinedCells {
+        val row = JoinedCells(context)
+        for ((v, weight) in cells) row.cell(v, weight)
+        addView(row)
+        return row
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

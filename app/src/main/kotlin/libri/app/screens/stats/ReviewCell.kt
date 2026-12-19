@@ -24,11 +24,12 @@ import libri.core.stats.FinishedKind
 import libri.core.stats.starsLabel
 
 /**
- * A book of Reviews as a grid tile (the cover in a 108 by 146 frame, its stars or a small Rate under it) or a list row
- * (a small cover, title, day, author and stars, its words [PAD] in from its pressed shape). While picking or selecting
- * a tick sits in the cover's top left corner and a left-out cover fades. Rate is its star and word, no frame round them.
+ * A book of Reviews as a grid tile (the cover in a 108 by 146 frame, its stars or a small Rate under it, and under them
+ * `under`, what the books are sorted by: the day, the title or the author) or a list row (a small cover, title, day,
+ * author and stars, its words [PAD] in from its pressed shape). While picking or selecting a tick sits in the cover's top
+ * left corner and a left-out cover fades. Rate is its star and word, no frame round them.
  */
-internal class ReviewCell(context: Context, val item: FinishedItem, private val row: Boolean) :
+internal class ReviewCell(context: Context, val item: FinishedItem, private val row: Boolean, private val under: String? = null) :
     Part(context, if (row) Tokens.LIFT_KEY_WIDE else Tokens.LIFT_CARD, raisable = false) {
     private val app = context.libri
     private fun dp(v: Float) = v * density
@@ -50,6 +51,8 @@ internal class ReviewCell(context: Context, val item: FinishedItem, private val 
     /** The Rate word's own size, which [fitRate] cuts down from. */
     private val rateSize = rateWords.textSize
     private val icons = HashMap<Icon, Drawable>()
+    /** [under] cut to the tile's width, when measured. */
+    private var underShown: String? = null
     init {
         setLayerType(LAYER_TYPE_NONE, null)
         if (row) jump()
@@ -75,13 +78,17 @@ internal class ReviewCell(context: Context, val item: FinishedItem, private val 
     }
 
     private fun frameH(w: Float) = w * 146f / 108f
+
+    /** A tile's score band: as tall as its small Rate where it has no stars yet, else the stars' own height. */
+    private fun scoreH() = if (item.stars <= 0) RATE_TILE_H else STARS_H
     private fun coverW() = dp(BookRow.COVER)
     private fun coverH() = if (audio) coverW() else coverW() * 1.5f
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = max(1, MeasureSpec.getSize(widthMeasureSpec) - 2 * room)
         if (!row) {
-            val h = frameH(w.toFloat()) + dp(8f) + dp(SCORE_H)
+            underShown = under?.let { TextUtils.ellipsize(it, small, w.toFloat(), TextUtils.TruncateAt.END).toString() }
+            val h = frameH(w.toFloat()) + dp(SCORE_GAP) + dp(scoreH()) + (if (under != null) dp(UNDER_GAP) + lineH(small) else 0f)
             measureShape(w, h.toInt() + 1, widthMeasureSpec, heightMeasureSpec)
             return
         }
@@ -107,16 +114,17 @@ internal class ReviewCell(context: Context, val item: FinishedItem, private val 
         val w = shape.width()
         val fh = frameH(w)
         val h = if (audio) w else fh
-        val top = shape.top + (fh - h) / 2
-        painter.open(canvas, key, item.hasCover, item.title, item.author, x0, top, w, h, CoverFrame.cornerOf(w, density), lift, depth.coerceIn(0f, 1f), small = false)
+        // An audiobook's square cover stands at the frame's foot, level with the books' covers, close to its stars.
+        val top = shape.top + (fh - h)
+        painter.open(canvas, key, item.hasCover, item.title, item.author, x0, top, w, h, CoverFrame.cornerOf(w, density), depth.coerceIn(0f, 1f), small = false)
         if (audio) drawHeadphones(canvas)
         if (mode != LOOKING && !on) painter.fade(canvas)
-        painter.close(canvas, isPressedNow)
+        painter.close(canvas)
         if (mode != LOOKING) drawTick(canvas, p, painter.box)
 
-        // The score, 8 dp under the frame, centered.
-        val y = shape.top + fh + dp(8f)
-        val mid = y + dp(SCORE_H) / 2
+        // The score, SCORE_GAP under the frame, centered.
+        val y = shape.top + fh + dp(SCORE_GAP)
+        val mid = y + dp(scoreH()) / 2
         if (item.stars <= 0 && mode != PICKING) {
             // No wider than the cover.
             val h = dp(RATE_TILE_H)
@@ -130,8 +138,9 @@ internal class ReviewCell(context: Context, val item: FinishedItem, private val 
             val number = starsLabel(item.stars)
             score.color = ink(p.ink, 0.45f)
             score.textSize = scoreSize
-            // The five stars and the number at their size, all of it smaller where the tile is narrower (four across).
-            val k = minOf(1f, w / (5 * dp(Stars.ROW) + 4 * dp(Stars.ROW_GAP) + dp(6f) + score.measureText(number)))
+            // The five stars and the number at their size, all of it smaller where the tile is narrower (four across);
+            // measured with the widest number, a half's, so every tile's stars are one size.
+            val k = minOf(1f, w / (5 * dp(Stars.ROW) + 4 * dp(Stars.ROW_GAP) + dp(6f) + score.measureText(starsLabel(WIDEST_STARS))))
             val s = dp(Stars.ROW) * k
             val gap = dp(Stars.ROW_GAP) * k
             score.textSize = scoreSize * k
@@ -140,6 +149,10 @@ internal class ReviewCell(context: Context, val item: FinishedItem, private val 
             val x = Stars.row(canvas, item.stars, x0 + (w - total) / 2, mid, s, gap, color, Stars.pale(color)) + dp(6f) * k
             canvas.drawText(number, x, mid - (score.fontMetrics.ascent + score.fontMetrics.descent) / 2, score)
         }
+        // What the books are sorted by, under the stars, centered and muted.
+        val words = underShown ?: return
+        small.color = ink(p.muted, 0.45f)
+        canvas.drawText(words, x0 + (w - small.measureText(words)) / 2, y + dp(scoreH()) + dp(UNDER_GAP) - small.fontMetrics.ascent, small)
     }
 
     private fun drawRow(canvas: Canvas, p: Palette) {
@@ -148,16 +161,16 @@ internal class ReviewCell(context: Context, val item: FinishedItem, private val 
         val cy = shape.top + pad
         val cw = coverW()
         val ch = coverH()
-        painter.open(canvas, key, item.hasCover, item.title, item.author, cx, cy, cw, ch, CoverFrame.cornerOf(cw, density), lift, 1f, small = true)
+        painter.open(canvas, key, item.hasCover, item.title, item.author, cx, cy, cw, ch, CoverFrame.cornerOf(cw, density), 1f, small = true)
         if (mode != LOOKING && !on) painter.fade(canvas)
-        painter.close(canvas, false)
+        painter.close(canvas)
         if (mode != LOOKING) drawTick(canvas, p, painter.box)
 
         val x = cx + cw + dp(BookRow.GAP)
         val right = shape.right - pad
         val textW = right - x
         var y = cy + dp(1f)
-        val day = dayWords(item.finishedOn, System.currentTimeMillis())
+        val day = dayWords(item.finishedOn)
         tiny.color = ink(p.muted, 0.55f)
         val dayW = tiny.measureText(day)
         title.color = ink(p.ink, 0.55f)
@@ -228,14 +241,21 @@ internal class ReviewCell(context: Context, val item: FinishedItem, private val 
         const val PICKING = 1
         const val SELECTING = 2
 
+        /** The widest number a tile shows beside its stars: a half's, "4.5". */
+        const val WIDEST_STARS = 4.5
+
         /** How far a row's words keep in from its pressed shape, in dp. */
         const val PAD = 8f
 
         /** The height of a row's small Rate, in dp. */
         const val RATE_H = 32f
 
-        /** The height of a tile's score (its stars and number, or its Rate), in dp. */
-        const val SCORE_H = 28f
+        /** The space between a tile's cover and its score, and the height of its stars and number, in dp. */
+        const val SCORE_GAP = 4f
+        const val STARS_H = 20f
+
+        /** The space between a tile's score and the line under it, in dp. */
+        const val UNDER_GAP = 2f
 
         /** The height of a tile's small Rate, in dp. */
         const val RATE_TILE_H = 26f

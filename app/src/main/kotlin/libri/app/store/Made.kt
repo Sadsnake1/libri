@@ -10,7 +10,7 @@ import java.io.IOException
  * or write is never an error: the thing is simply made again.
  */
 class Made(private val root: File) : MadeStore {
-    private fun safe(name: String): String = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+    private fun safe(name: String): String = name.replace(UNSAFE, "_")
     private fun file(kind: String, key: String) = File(File(root, safe(kind)), safe(key))
 
     override fun get(kind: String, key: String): ByteArray? = try {
@@ -50,5 +50,10 @@ class Made(private val root: File) : MadeStore {
             total -= f.length()
             f.delete()
         }
+    }
+
+    private companion object {
+        /** What a file name here may not hold. */
+        val UNSAFE = Regex("[^A-Za-z0-9._-]")
     }
 }

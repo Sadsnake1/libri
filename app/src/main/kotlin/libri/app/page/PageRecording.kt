@@ -115,14 +115,23 @@ internal fun PageView.drawMarks(c: Canvas, offset: Int) {
     val s = slots[offset + 1]
     val rects = s.rects
     val colors = s.colors
+    val kinds = s.lines
     val d = resources.displayMetrics.density
-    // Each highlight (a run of rectangles of one color) as MarkerStroke lines: its band, then its deeper ends.
+    // Each highlight (a run of rectangles of one color) as MarkerStroke lines: its band, then its deeper ends; with
+    // E-ink by day a flat band and its line.
     val n = minOf(colors.size, rects.size / 4)
     var i = 0
     while (i < n) {
         var j = i + 1
         while (j < n && colors[j] == colors[i]) j++
         val lines = MarkerStroke.lines(rects, i, j, d)
+        val kind = kinds?.getOrNull(i)
+        if (kind != null) {
+            markPaint.color = colors[i]
+            for (k in 0 until lines.size / 4) markLines.line(c, lines[k * 4], lines[k * 4 + 1], lines[k * 4 + 2], lines[k * 4 + 3], markPaint, kind, textColor)
+            i = j
+            continue
+        }
         for (k in 0 until lines.size / 4) {
             band.reset()
             pools.reset()

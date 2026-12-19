@@ -22,6 +22,7 @@ import libri.app.platform.Translation
 import libri.app.shared.KeptBooks
 import libri.app.shell.App
 import libri.app.shell.Screen
+import libri.app.shell.Timings
 import libri.core.model.BookRecord
 import libri.core.model.ReadingPosition
 import libri.core.reader.PositionSaver
@@ -84,13 +85,17 @@ class ReaderScreen(
     internal var contents: List<ContentsEntry> = emptyList()
     /** The contents as the book gives them, without the cover row withStart adds: what a kept book keeps. */
     internal var ownContents: List<ContentsEntry> = emptyList()
-    /** The cover row withStart put before the book's own, or null. */
-    internal var startEntry: ContentsEntry? = null
     internal var saved: ReadingPosition? = null
     internal var spec: LayoutSpec? = null
     internal var opened = false
     internal var closed = false
         private set
+    /** When the book was asked for (the screen is made in the tap's own turn): an opening's timeline starts there. */
+    internal val askedAt = SystemClock.uptimeMillis()
+    /** Whether the book's opened time was set, at its first page. */
+    internal var openedMarked = false
+    /** This opening's timeline (Timings), until the page is uncovered. */
+    internal var opening: Timings.Run? = null
 
     internal var viewW = 0
         private set
@@ -131,6 +136,9 @@ class ReaderScreen(
     override fun create(context: Context): View {
         app = context.libri
         root = FrameLayout(context)
+        // The book's file asked for first, so it opens while the views are made: its answers come on the main thread after.
+        open()
+        readyLook(context)
         page = PageView(context)
         page.gestures = Gestures(context, touches)
         page.onScrolled = { y -> scrolledTo(y) }
@@ -157,7 +165,7 @@ class ReaderScreen(
         saver = PositionSaver({ position -> app.backup.often { app.library.savePosition(book.id, position) } }, SAVE_MS, StoreTimers(app))
         paint()
         coverUntilOpened(context)
-        open()
+        opening?.mark(Strings.Settings.STEP_SCREEN)
         return root
     }
 
@@ -174,7 +182,7 @@ class ReaderScreen(
      * clean text the ink then comes over. Gone at once if the page is ready quickly, else faded off. Under the bars.
      */
     private fun coverUntilOpened(context: Context) {
-        val bg = parse(themeOf(app.settings).theme.bg, Color.WHITE)
+        val bg = colorOf(themeOf(app.settings).theme.bg, Color.WHITE)
         val cover = FrameLayout(context).apply {
             setBackgroundColor(bg)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -186,16 +194,21 @@ class ReaderScreen(
         val made = SystemClock.uptimeMillis()
         page.whenOpened {
             opened = true
-            if (SystemClock.uptimeMillis() - made < Tokens.MOVE) root.removeView(cover)
-            else cover.animate().alpha(0f).setDuration(Tokens.ms(OPEN_FADE_MS)).withEndAction { root.removeView(cover) }
+            // Inked only when the page came: after its wait the sheet goes all the same, and the page is still to come.
+            if (opening?.has(Strings.Settings.STEP_HANDED) == true) opening?.mark(Strings.Settings.STEP_INKED)
+            if (SystemClock.uptimeMillis() - made < Tokens.MOVE) uncover(cover)
+            else cover.animate().alpha(0f).setDuration(Tokens.ms(OPEN_FADE_MS)).withEndAction { uncover(cover) }
         }
+    }
+
+    /** The paper-colored sheet taken off: the opening's timeline ends, or ends when its first page is handed over. */
+    private fun uncover(cover: View) {
+        root.removeView(cover)
+        opening?.markLast(Strings.Settings.STEP_UNCOVERED, Strings.Settings.STEP_HANDED)
     }
 
     /** The book could not be read while something stood over it: the reader goes once it is shown again. */
     internal var failed = false
-
-    /** The Aa page to open again when the book is shown next (back from More fonts), or null for none. */
-    internal var aaOnReturn: Int? = null
 
     // ---- the page's geometry (ReaderFrame) and look (ReaderLook) ----
 
@@ -265,19 +278,23 @@ class ReaderScreen(
         marks.onShown(page)
         refreshBookmark()
         placeWatch?.invoke()
-        if (before != null) pace.turned(System.currentTimeMillis(), page.fraction)
+        if (turned) pace.turned(System.currentTimeMillis(), page.fraction)
         val chapter = titleOf(page)
         bars.chapter(chapter)
         showNumbers(page)
         // The place, saved at most once a second, as the CFI of the page's first word.
         val r = reader ?: return
         r.cfiOf(page.place) { cfi ->
-            if (!closed) saver.update(ReadingPosition(cfi, savedFraction(page), chapter, System.currentTimeMillis()))
+            if (!closed) saver.update(positionAt(cfi, page, chapter))
         }
     }
 
-    /** How far through the book a page is, as the bar shows it: the last page saves as the whole book read, not 0.993. */
-    private fun savedFraction(page: Page): Double = shownFraction(page.fraction, page.number.takeIf { it >= 0 }?.plus(1), page.of.takeIf { it > 0 })
+    /**
+     * The place to save for `page`, now: its first word's `cfi`, its chapter's title and how far through the book it is,
+     * as the bar shows it (the last page saves as the whole book read, not 0.993).
+     */
+    private fun positionAt(cfi: String, page: Page, chapter: String): ReadingPosition =
+        ReadingPosition(cfi, shownFraction(page.fraction, page.number.takeIf { it >= 0 }?.plus(1), page.of.takeIf { it > 0 }), chapter, System.currentTimeMillis())
 
     override fun onPageNumbers(ready: Boolean) {
         if (ready == pageNumbers) return
@@ -329,7 +346,7 @@ class ReaderScreen(
         reader?.goToEntry(index)
     }
 
-    // ---- touches (ReaderTouches) ----
+    // ---- scrolling, the page numbers and the bars ----
 
     /** The shown page moved by scrolling: what is under a finger, and the selection's frame, move with it. */
     private fun scrolledTo(y: Float) {
@@ -374,7 +391,7 @@ class ReaderScreen(
 
     internal fun goToPicture(p: BookPicture) = pictures.goToPicture(p)
 
-    // ---- the bars (ReaderBarKeys) ----
+    // ---- the bookmark, the drawer's chapter keys and slider, day and night ----
 
     internal fun refreshBookmark() {
         val on = marks.bookmarkHere() != null
@@ -389,10 +406,9 @@ class ReaderScreen(
         goToChapter(to, null)
     }
 
-    /** The drawer's slider under the finger at a share of the book; null when let go where it started. */
-    fun seeking(fraction: Double?) {
+    /** The drawer's slider under the finger at a share of the book. */
+    fun seeking(fraction: Double) {
         val p = shownPage ?: return
-        if (fraction == null) { onPage(p); return }
         val of = if (pageNumbers) p.of else 0
         bars.preview(if (of > 0) pageOfShare(fraction, of) else null, of, fraction)
     }
@@ -415,9 +431,11 @@ class ReaderScreen(
     /** Keeps the status line's clock on the minute while the book is shown, not only with each page. */
     private val minute = Runnable { if (!closed) { statusLines.refreshStatus(); ticking() } }
 
+    /** With E-ink on no minute is kept: nothing paints while the reader does nothing, and each page brings the line up to date. */
     private fun ticking() {
         if (!::root.isInitialized) return
         root.removeCallbacks(minute)
+        if (Tokens.still) return
         root.postDelayed(minute, MINUTE_MS - System.currentTimeMillis() % MINUTE_MS + 50)
     }
 
@@ -436,7 +454,6 @@ class ReaderScreen(
         // Back from a screen that may have changed the settings; with nothing changed this only repaints.
         applySettings()
         ticking()
-        aaOnReturn?.let { at -> aaOnReturn = null; backToAa(host, this, at) }
     }
 
     override fun onHide() {
@@ -463,7 +480,7 @@ class ReaderScreen(
         val chapter = titleOf(page)
         r.cfiOf(page.place) { cfi ->
             if (closed) return@cfiOf
-            saver.update(ReadingPosition(cfi, savedFraction(page), chapter, System.currentTimeMillis()))
+            saver.update(positionAt(cfi, page, chapter))
             leave()
         }
     }
@@ -485,6 +502,8 @@ class ReaderScreen(
 
     override fun onPalette() = bars.repaint()
 
+    override fun onSettingsChanged() = applySettings()
+
     override fun onBack(): Boolean {
         pictures.viewer?.let { it.close(); return true }
         // With the bars up, Back still leaves the book; it does not only lower them.
@@ -495,6 +514,7 @@ class ReaderScreen(
     internal val trim: () -> Unit = { reader?.trimMemory() }
 
     override fun onDestroy() {
+        opening?.drop()
         if (::root.isInitialized) root.removeCallbacks(minute)
         // The ink's page-sized text buffer goes with the book.
         Baker.dropText(app.threads)
@@ -513,6 +533,9 @@ class ReaderScreen(
         val r = reader
         val page = shownPage
         var finished = false
+        // The hyphenation points this reading asked for, kept with the book's made files for its next opening.
+        val points = app.hyphens.end()
+        if (points != null && !visiting) { val key = book.fileKey; app.threads.background { app.made.put(HYPHENS_KEPT, key, points) } }
         val finish = {
             if (!finished) {
                 finished = true
@@ -527,17 +550,17 @@ class ReaderScreen(
         if (r != null && page != null && ::saver.isInitialized) {
             val chapter = titleOf(page)
             r.cfiOf(page.place) { cfi ->
-                saver.update(ReadingPosition(cfi, savedFraction(page), chapter, System.currentTimeMillis()))
+                saver.update(positionAt(cfi, page, chapter))
                 finish()
             }
             app.threads.later(LAST_PLACE_MS) { finish() }
         } else finish()
         // Kept open for its next opening, handed back now so the same book tapped again meanwhile finds it kept; after the
         // place is asked for, so a book too big to keep has its file closed after that answer.
-        if (!visiting) KeptBooks.leaving(app, book, if (keeping) KeptBooks.Kept(KeptBooks.keyOf(book), s!!, b!!, ownContents, names, reader?.shapedWords) else null)
+        if (!visiting) KeptBooks.leaving(app, book, if (keeping) KeptBooks.Kept(KeptBooks.keyOf(book), s!!, b!!, ownContents, names, reader?.shapedWords, textLanguage.ifEmpty { null }) else null)
     }
 
-    // ---- for the marks: the selection, its popup, Contents and search ----
+    // ---- for the selection, Contents, search and the paired audiobook ----
 
     private val selectionAsks = object : ReaderSelection.Asks {
         override val reader: Reader? get() = this@ReaderScreen.reader
@@ -550,7 +573,6 @@ class ReaderScreen(
         override fun followLink(href: String) = this@ReaderScreen.followLink(href)
     }
 
-    internal val bookNow: BookRecord get() = book
 
     /** A page on screen and where its text area's top stands in the view, in px. */
     internal class PageOnScreen(val page: Page, val top: Float)
@@ -626,7 +648,9 @@ class ReaderScreen(
     internal fun shareHighlights() = HighlightsShare.open(host, book, marks.highlights)
 
     internal fun search(query: String, hit: (SearchHit) -> Unit, done: (Int) -> Unit) {
-        reader?.search(query, hit, done)
+        // No book open to search yet: over as a stopped search is (-1), so the sheet says so and searches again when opened again.
+        val r = reader ?: return done(-1)
+        r.search(query, hit, done)
     }
 
     internal fun stopSearch() {
@@ -635,10 +659,8 @@ class ReaderScreen(
 
     /** A search's find: its page, and its words outlined on it for a few seconds. */
     internal fun goToFound(cfi: String) {
-        hideBars()
-        jumps.noteJump()
         outlineNext = cfi
-        reader?.goToCfi(cfi)
+        goToMark(cfi)
     }
 
     internal fun goToMark(cfi: String) {

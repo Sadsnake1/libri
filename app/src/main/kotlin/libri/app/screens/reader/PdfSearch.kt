@@ -24,6 +24,8 @@ class PdfSearch(private val doc: PdfDoc, private val threads: Threads, private v
     fun start(query: String, from: Int, hit: (SearchHit) -> Unit, done: (Int) -> Unit) {
         val id = run.incrementAndGet()
         boxes.clear()
+        textUnread = false
+        unreadPages = 0
         if (query.isBlank() || pageCount <= 0) { done(0); return }
         first = from.coerceIn(0, pageCount - 1)
         step(id, query, 0, 0, hit, done)
@@ -31,10 +33,19 @@ class PdfSearch(private val doc: PdfDoc, private val threads: Threads, private v
 
     /** The n-th page searched is (first + n) mod the page count. */
     private var first = 0
+    /** Pages searched so far whose glyphs gave no words. Reading thread. */
+    @Volatile private var unreadPages = 0
 
     fun stop() { run.incrementAndGet() }
 
     fun boxesOf(cfi: String): FloatArray? = boxes[cfi]
+
+    /**
+     * Whether the last search found nothing because the pages' text could not be read: most of the pages searched show
+     * glyphs that give no words ([PdfDoc.unread]). Main thread, once its `done` is told.
+     */
+    var textUnread = false
+        private set
 
     private class Find(val hit: SearchHit, val boxes: FloatArray)
 
@@ -66,6 +77,7 @@ class PdfSearch(private val doc: PdfDoc, private val threads: Threads, private v
                 } else {
                     total += matches.size
                 }
+                if (matches.isEmpty() && (try { doc.unread(i) } catch (e: Exception) { false })) unreadPages++
                 n++
                 if (run.get() != id) return@reading
             }
@@ -73,7 +85,10 @@ class PdfSearch(private val doc: PdfDoc, private val threads: Threads, private v
             threads.main {
                 if (run.get() != id) return@main
                 for (f in found) { boxes[f.hit.cfi] = f.boxes; hit(f.hit) }
-                if (next >= pageCount) done(total) else step(id, query, next, total, hit, done)
+                if (next >= pageCount) {
+                    textUnread = total == 0 && unreadPages * 2 > pageCount
+                    done(total)
+                } else step(id, query, next, total, hit, done)
             }
         }
     }

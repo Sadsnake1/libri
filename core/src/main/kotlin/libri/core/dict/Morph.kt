@@ -1,6 +1,6 @@
 package libri.core.dict
 
-import libri.core.util.JS_SPACE
+import libri.core.util.JS_SPACE_RUN
 import libri.core.util.jsTrim
 import java.text.Normalizer
 
@@ -17,7 +17,6 @@ private val APOSTROPHES = Regex("[\\u2019\\u02BC]")
 /** The hyphens that join a word's parts. */
 private val HYPHENS = Regex("[-\\u2010\\u2011]")
 private val ENGLISH_WORD = Regex("[a-z][a-z'-]*[a-z]")
-private val SPACES = Regex("$JS_SPACE+")
 
 private const val VOWELS = "aeiou"
 
@@ -28,7 +27,7 @@ private fun isConsonant(ch: Char?): Boolean = ch != null && ch >= 'a' && ch <= '
 /** Cleans a selection: trims, strips surrounding punctuation, NFKC (so "ﬁ" is "fi"), single spaces. */
 fun cleanSelection(raw: String): String {
     val stripped = jsTrim(raw).replace(INVISIBLE, "").replace(EDGES, "")
-    return Normalizer.normalize(stripped, Normalizer.Form.NFKC).replace(SPACES, " ")
+    return Normalizer.normalize(stripped, Normalizer.Form.NFKC).replace(JS_SPACE_RUN, " ")
 }
 
 /**

@@ -38,7 +38,7 @@ class MarginLines(context: Context) : View(context) {
             paint.color = if (on) p.accent else faint
             canvas.drawLine(x0, y0, x1, y1, paint)
         }
-        val (l, t, r, b) = box.toList()
+        val (l, t, r, b) = box
         line(side == TOP, l, t, r, t)
         line(side == BOTTOM, l, b, r, b)
         line(side == SIDES, l, t, l, b)

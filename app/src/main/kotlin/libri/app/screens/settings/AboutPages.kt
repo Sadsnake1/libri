@@ -1,5 +1,7 @@
 package libri.app.screens.settings
 
+import android.view.MotionEvent
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Typeface
@@ -101,6 +103,10 @@ private class NameRow(context: Context, private val name: String, private val ve
     init {
         contentDescription = "$name, $version"
     }
+
+    /** It opens nothing, so a touch does nothing: no press, no tick. */
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean = false
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val h = Tokens.dp(context, Tokens.TOUCH)
@@ -230,7 +236,6 @@ class LicensesPage : SettingsPage(Strings.Settings.LICENSES) {
             "OFL-AtkinsonHyperlegibleNext.txt" to "Atkinson Hyperlegible Next (SIL Open Font License)",
             "OFL-LibreBaskerville.txt" to "Libre Baskerville (SIL Open Font License)",
             "OFL-Merriweather.txt" to "Merriweather (SIL Open Font License)",
-            "OFL-Libron.txt" to "Libron (SIL Open Font License)",
             "OFL-Readerly.txt" to "Readerly (SIL Open Font License)",
             "OFL-Lexend.txt" to "Lexend (SIL Open Font License)",
             "Apache-2.0.txt" to "Apache License 2.0 (Kotlin, Media3 and the libraries in the notices below)",

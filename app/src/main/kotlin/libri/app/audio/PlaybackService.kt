@@ -33,8 +33,6 @@ import libri.core.audio.interruptionRewindMs
 import libri.core.audio.nextChapterStart
 import libri.core.audio.openRequestOf
 import libri.core.audio.pauseRewindMs
-import libri.core.audio.playableUris
-import libri.core.audio.readsFiles
 import libri.core.audio.startOf
 import libri.core.platform.HeardTime
 import libri.core.platform.OpenRequest
@@ -69,9 +67,17 @@ class PlaybackService : MediaSessionService() {
 
         /** A speed for an audiobook the player does not hold now, kept with its remembered place (none: nothing). */
         fun rememberSpeed(context: Context, id: String, speed: Float) {
-            val (index, pos, _) = savedPosition(context, id) ?: return
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("pos:$id", "$index:$pos:$speed").apply()
+            val saved = savedPosition(context, id) ?: return
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(posKey(id), positionOf(saved.index, saved.positionMs, speed)).apply()
         }
+
+        /** The key of an audiobook's saved place ("index:positionMs:speed", [positionOf]) in [PREFS]. */
+        private fun posKey(id: String) = "pos:$id"
+
+        /** The key of when an audiobook was paused by hand, in [PREFS]. */
+        private fun pausedKey(id: String) = "paused:$id"
+
+        private fun positionOf(index: Int, positionMs: Long, speed: Float) = "$index:$positionMs:$speed"
 
         /**
          * The audiobook is gone from Libri: its place and its pause forgotten, and the player, holding it still, writes it
@@ -79,17 +85,17 @@ class PlaybackService : MediaSessionService() {
          */
         fun forget(context: Context, id: String) {
             instance?.dropBook(id)
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove("pos:$id").remove("paused:$id").apply()
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(posKey(id)).remove(pausedKey(id)).apply()
         }
 
-        fun savedPosition(context: Context, id: String): Triple<Int, Long, Float>? {
-            val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("pos:$id", null) ?: return null
+        fun savedPosition(context: Context, id: String): SavedPosition? {
+            val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(posKey(id), null) ?: return null
             val parts = raw.split(':')
             if (parts.size < 2) return null
             val index = parts[0].toIntOrNull() ?: return null
             val pos = parts[1].toLongOrNull() ?: return null
             val speed = parts.getOrNull(2)?.toFloatOrNull() ?: 1f
-            return Triple(index, pos, speed)
+            return SavedPosition(index, pos, speed)
         }
 
         /**
@@ -202,13 +208,13 @@ class PlaybackService : MediaSessionService() {
     private fun notePause() {
         val id = bookId ?: return
         pausedAt = System.currentTimeMillis()
-        prefs.edit().putLong("paused:$id", pausedAt).apply()
+        prefs.edit().putLong(pausedKey(id), pausedAt).apply()
     }
 
     private fun forgetPause() {
         if (pausedAt == 0L) return
         pausedAt = 0L
-        bookId?.let { prefs.edit().remove("paused:$it").apply() }
+        bookId?.let { prefs.edit().remove(pausedKey(it)).apply() }
     }
 
     /** Ticks only while there is something to do (playing, a sleep timer running): no wake-ups while paused. */
@@ -406,7 +412,7 @@ class PlaybackService : MediaSessionService() {
         val now = PlayerState(bookId, player.isPlaying, player.currentMediaItemIndex, player.mediaItemCount, player.currentPosition,
             if (length == C.TIME_UNSET) -1L else length, 1f, -1, false, player.playbackState == Player.STATE_ENDED, false)
         if (!heardToEnd(now)) return false
-        player.seekTo(player.currentMediaItemIndex, if (length == C.TIME_UNSET) 0L else maxOf(0L, length - AndroidAudio.REPLAY_END_MS))
+        player.seekTo(player.currentMediaItemIndex, AndroidAudio.replayFrom(length))
         return true
     }
 
@@ -468,7 +474,7 @@ class PlaybackService : MediaSessionService() {
         if (bookId != id) {
             played = false
             interruptedAt = 0L
-            pausedAt = prefs.getLong("paused:$id", 0L)
+            pausedAt = prefs.getLong(pausedKey(id), 0L)
             // A minutes timer is the listener's and runs on; the end of a chapter was the book before's.
             if (sleepEndOfChapter) {
                 sleepEndOfChapter = false
@@ -576,7 +582,7 @@ class PlaybackService : MediaSessionService() {
         val id = bookId ?: return
         if (player.mediaItemCount == 0) return
         lastSave = SystemClock.elapsedRealtime()
-        prefs.edit().putString("pos:$id", "${player.currentMediaItemIndex}:${player.currentPosition}:$speed").apply()
+        prefs.edit().putString(posKey(id), positionOf(player.currentMediaItemIndex, player.currentPosition, speed)).apply()
     }
 
     fun speedChosen(speed: Float) {
@@ -599,15 +605,14 @@ class PlaybackService : MediaSessionService() {
         app.threads.store {
             val ready = runCatching {
                 val book = app.audiobooks.get(id)?.takeIf { !it.removed && !it.missing } ?: throw IllegalStateException("It left the shelf")
-                val saved = savedPosition(this, id)?.let { SavedPosition(it.first, it.second, it.third) }
+                val saved = savedPosition(this, id)
                 val start = startOf(book, saved, app.audiobooks.speedOf(id))
-                val uris = playableUris(readsFiles(app.platform.files), book.tracks.map { it.uri }, start.index)
-                openRequestOf(book, start, uris)
+                openRequestOf(book, start)
             }
             handler.post {
                 ready.onSuccess { request ->
                     setBook(request.id, request.chapters.map { it.startMs }.toLongArray())
-                    player.setPlaybackSpeed(request.speed.coerceIn(0.5f, 3f))
+                    player.setPlaybackSpeed(request.speed.coerceIn(AndroidAudio.SPEEDS))
                     val items = mediaItemsOf(request)
                     // A book with no files (its record emptied): failed as one that left the shelf, not a crash on coerceIn.
                     if (items.isEmpty()) { future.setException(IllegalStateException("It has no files")); return@onSuccess }

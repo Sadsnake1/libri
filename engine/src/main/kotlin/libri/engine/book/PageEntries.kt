@@ -39,14 +39,21 @@ internal fun Reader.entryOf(l: ChapterLayout, chapter: Int, page: Int): Int {
     return found
 }
 
-/** Whether an entry of `chapter` begins after node `last` (a page's last) and at or before `next` (the next page's first). */
-internal fun Reader.entryBetween(chapter: Int, last: Int, next: Int): Boolean {
+/**
+ * Whether the entry after `entry` in the contents' order (the first after it that starts in a file) begins in `chapter`
+ * after node `last` (a page's last) and at or before `next` (the next page's first): there the page ends its entry and
+ * scrolled text stops. An entry listed out of reading order is no stop: a list of illustrations at the contents' end,
+ * sending into a chapter, would stop the text before its picture and the next entry would be the chapter after.
+ */
+internal fun Reader.nextEntryBetween(chapter: Int, entry: Int, last: Int, next: Int): Boolean {
     if (last < 0) return false
+    var following = entry + 1
+    while (following < contents.size && contents[following].chapter < 0) following++
+    if (following >= contents.size) return false
     val starts = entryStarts[chapter] ?: return false
     var i = 0
     while (i < starts.size) {
-        val start = starts[i + 1]
-        if (start > last && start <= next) return true
+        if (starts[i] == following) return starts[i + 1] > last && starts[i + 1] <= next
         i += 2
     }
     return false
@@ -115,6 +122,5 @@ private fun wordsAfterPicture(dom: Dom): Int {
 /** Whether a node draws something of its own: text with a letter or sign in it, or a picture. */
 internal fun shows(dom: Dom, node: Int): Boolean {
     if (dom.isText(node)) { for (k in dom.a0[node] until dom.a1[node]) if (dom.chars[k] > ' ') return true; return false }
-    val tag = dom.tag[node]
-    return tag == Name.IMG || tag == Name.IMAGE || tag == Name.SVG
+    return Name.isPicture(dom.tag[node])
 }

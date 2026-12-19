@@ -14,15 +14,15 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.EdgeEffect
 import android.widget.OverScroller
 import libri.app.kit.ClipFrame
+import libri.app.kit.PageFoot
 import libri.app.kit.Pull
 import libri.app.kit.Tokens
 import libri.app.kit.showScrollBar
+import libri.core.paging.StillFit
+import libri.core.paging.StillPages
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
-
-/** How far a swipe moves the shelf with E-ink on: most of a screen, so a row stays to read on from. */
-private const val STILL_STEP = 0.9f
 
 /**
  * A grid (or, with one column, a list) that keeps only the visible cells alive and reuses them, for shelves of thousands
@@ -41,6 +41,8 @@ class ShelfGrid(context: Context) : ViewGroup(context), ClipFrame {
     var gapX = 0
     var gapY = 0
     var side = 0
+    /** The gap between rows as laid out: [gapY], or with E-ink on what the page's room gives it ([fitToPage]). */
+    private var rowGap = 0
     /** Room above the first row (after the header) and under the last, in px. */
     var padTop = 0
     var padBottom = 0
@@ -78,6 +80,41 @@ class ShelfGrid(context: Context) : ViewGroup(context), ClipFrame {
     private val top = EdgeEffect(context)
     private val bottom = EdgeEffect(context)
 
+    /**
+     * With E-ink on: where the shelf's pages begin, whole rows only (StillPages, in scroll px from under the header);
+     * null with E-ink off. Made again in [onMeasure] when the rows or the room change.
+     */
+    private var stillPages: StillPages? = null
+    /** The height of a page's rows the pages were made for, in px, and what else they were made from. */
+    private var stillRoom = 0
+    private val stillFor = IntArray(5) { -1 }
+    /** The page's place and keys, over the tabs, while E-ink is on and there is more than one page. */
+    private val foot = PageFoot(context, back = { page(false) }, on = { page(true) }).apply { visibility = GONE }
+    /** Air kept over a page's first row, under the header, with E-ink on. */
+    private val stillAir = Tokens.dp(context, Tokens.S4)
+
+    /**
+     * With E-ink on, the covers that come in the first moments after a page shows are painted together, once, instead
+     * of each its own cell as it comes ([coverCame]).
+     */
+    private var holdingCovers = false
+    private var coversCame = false
+    private var shownFirst = -1
+    private val releaseCovers = Runnable {
+        holdingCovers = false
+        if (coversCame) {
+            coversCame = false
+            for (v in live.values) v.invalidate()
+        }
+    }
+
+    /** A cell's cover came: true when the grid paints it with the others (E-ink on, a page just shown). */
+    fun coverCame(): Boolean {
+        if (!holdingCovers) return false
+        coversCame = true
+        return true
+    }
+
     var heightFor: (cellWidth: Int, columns: Int) -> Int = { w, _ -> w * 3 / 2 }
 
     var columnsFor: (innerWidth: Int) -> Int = { 3 }
@@ -87,6 +124,7 @@ class ShelfGrid(context: Context) : ViewGroup(context), ClipFrame {
         // A cover's shadow lies past the cell's edge.
         clipChildren = false
         showScrollBar(this)
+        addView(foot)
     }
 
     /** Shows `count` items, keeping the scroll place when it can. */
@@ -110,13 +148,73 @@ class ShelfGrid(context: Context) : ViewGroup(context), ClipFrame {
     /** The item a cell shows now, or -1. */
     fun indexOf(view: View): Int = live.entries.firstOrNull { it.value === view }?.key ?: -1
 
-    /** A screenful on or back, at once: a page key with E-ink on. */
+    /** A page on or back, at once, with E-ink on: a swipe, a page key, the foot's keys. */
     fun page(forward: Boolean) {
+        val pages = stillPages ?: return
         scroller.forceFinished(true)
-        scroll = (scroll + (if (forward) 1 else -1) * (height * STILL_STEP).toInt()).coerceIn(0, maxScroll())
-        awakenScrollBars()
+        val at = scroll + stillAir
+        val to = max(0, (if (forward) pages.next(at) else pages.back(at)) - stillAir)
+        if (to == scroll) return
+        scroll = to
         requestLayout()
         invalidate()
+    }
+
+    /** With E-ink on, the pages again for this height; the foot told the page, and shown only for more than one. */
+    private fun pagesFor(h: Int) {
+        if (!Tokens.still || cellH <= 0) {
+            stillPages = null
+            foot.visibility = GONE
+            return
+        }
+        val first = padTop + pullRoom
+        val visible = h - headerHeight() - paddingBottom - stillAir
+        val footRoom = foot.measuredHeight + Tokens.dp(context, Tokens.GAP)
+        val f = stillFor
+        if (stillPages == null || f[0] != first || f[1] != cellH + rowGap || f[2] != rows() || f[3] != visible || f[4] != footRoom) {
+            f[0] = first; f[1] = cellH + rowGap; f[2] = rows(); f[3] = visible; f[4] = footRoom
+            val overlap = Tokens.dp(context, OVERLAP_DP)
+            stillRoom = visible - footRoom
+            var pages = StillPages.even(first, cellH, rowGap, rows(), stillRoom, overlap)
+            if (pages.count == 1) {
+                stillRoom = visible
+                pages = StillPages.even(first, cellH, rowGap, rows(), stillRoom, overlap)
+            }
+            stillPages = pages
+        }
+        val pages = stillPages ?: return
+        foot.visibility = if (pages.count > 1) VISIBLE else GONE
+        foot.at(pages.pageAt(scroll + stillAir), pages.count)
+    }
+
+    /**
+     * With E-ink on, a grid of more than a page has its rows sized to the page's room (StillFit.grid): the covers a
+     * little smaller where one more row then fits, else the rest shared between the rows, so no band is left above the
+     * pager. Where a page would still be more than a tenth empty, one column more is tried, which makes every row
+     * shorter. A cover keeps its shape. A grid of one page is left as it is, its rows at the top.
+     */
+    private fun fitToPage(inner: Int, h: Int) {
+        if (cellH <= 0) return
+        val visible = h - headerHeight() - paddingBottom - stillAir
+        if (rows() * (cellH + gapY) - gapY <= visible) return
+        // The first page's room, the least: its rows start under the top's room (padTop), a later page's at its top.
+        val room = visible - foot.measuredHeight - Tokens.dp(context, Tokens.GAP) - padTop - pullRoom
+        if (room <= 0) return
+        var fit = StillFit.grid(room, cellH, gapY)
+        var cols = columns
+        var w = cellW
+        var natural = cellH
+        if (room - fit.used > room / EMPTY_MOST) {
+            val c = columns + 1
+            val w2 = max(1, (inner - (c - 1) * gapX) / c)
+            val h2 = heightFor(w2, c)
+            val more = StillFit.grid(room, h2, gapY)
+            if (more.used > fit.used) { fit = more; cols = c; w = w2; natural = h2 }
+        }
+        columns = cols
+        cellW = if (fit.height < natural) max(1, w * fit.height / natural) else w
+        cellH = fit.height
+        rowGap = fit.gap
     }
 
     fun scrollToTop() {
@@ -148,9 +246,14 @@ class ShelfGrid(context: Context) : ViewGroup(context), ClipFrame {
 
     private fun rows(): Int = (count + columns - 1) / max(1, columns)
 
-    private fun contentHeight(): Int = headerHeight() + padTop + pullRoom + max(0, rows() * (cellH + gapY) - gapY) + padBottom
+    private fun contentHeight(): Int = headerHeight() + padTop + pullRoom + max(0, rows() * (cellH + rowGap) - rowGap) + padBottom
 
-    private fun maxScroll(): Int = max(0, contentHeight() - height)
+    /** With E-ink on, the last page may begin past where the list could scroll to: it shows room under its end. */
+    private fun maxScroll(): Int {
+        val most = max(0, contentHeight() - height)
+        val pages = stillPages ?: return most
+        return max(most, pages.top(pages.count - 1) - stillAir)
+    }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
@@ -159,10 +262,15 @@ class ShelfGrid(context: Context) : ViewGroup(context), ClipFrame {
         columns = max(1, columnsFor(inner))
         cellW = max(1, (inner - (columns - 1) * gapX) / columns)
         cellH = heightFor(cellW, columns)
+        rowGap = gapY
         header?.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        foot.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        if (Tokens.still) fitToPage(inner, h)
         val cellSpecW = MeasureSpec.makeMeasureSpec(cellW, MeasureSpec.EXACTLY)
         val cellSpecH = MeasureSpec.makeMeasureSpec(cellH, MeasureSpec.EXACTLY)
         for ((_, v) in live) v.measure(cellSpecW, cellSpecH)
+        pagesFor(h)
+        isVerticalScrollBarEnabled = stillPages == null
         pull?.mark?.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(pullRoom, MeasureSpec.EXACTLY))
         setMeasuredDimension(w, h)
     }
@@ -171,8 +279,18 @@ class ShelfGrid(context: Context) : ViewGroup(context), ClipFrame {
         scroll = scroll.coerceIn(0, maxScroll())
         val hh = headerHeight()
         val above = hh + padTop + pullRoom
-        val first = max(0, (scroll - above) / max(1, cellH + gapY)) * columns
-        val last = min(count - 1, ((scroll + height - above) / max(1, cellH + gapY) + 1) * columns + columns - 1)
+        // With E-ink on, only the page's whole rows: none shows cut under the header or over the foot.
+        val pitch = max(1, cellH + rowGap)
+        val stillTop = scroll + stillAir - padTop - pullRoom
+        val first = if (stillPages != null) max(0, (stillTop + pitch - 1) / pitch) * columns else max(0, (scroll - above) / pitch) * columns
+        val shown = stillPages?.let { (stillTop + stillRoom + rowGap) / pitch }
+        val last = min(count - 1, if (shown != null) shown * columns - 1 else ((scroll + height - above) / pitch + 1) * columns + columns - 1)
+        if (stillPages != null && first != shownFirst) {
+            shownFirst = first
+            holdingCovers = true
+            removeCallbacks(releaseCovers)
+            postDelayed(releaseCovers, COVERS_HELD_MS)
+        }
         val gone = live.keys.filter { it < first || it > last }
         for (i in gone) live.remove(i)?.let { recycle(it) }
         val cellSpecW = MeasureSpec.makeMeasureSpec(cellW, MeasureSpec.EXACTLY)
@@ -192,7 +310,7 @@ class ShelfGrid(context: Context) : ViewGroup(context), ClipFrame {
             val col = i % columns
             // The px the cells' width rounded away go into the gaps, so the last column ends at the side as the first begins.
             val x = if (columns > 1) side + (col * (width - 2 * side - cellW) / (columns - 1)) else side
-            val y = above + row * (cellH + gapY) - scroll
+            val y = above + row * (cellH + rowGap) - scroll
             v.layout(x, y, x + cellW, y + cellH)
         }
         pull?.mark?.let {
@@ -204,6 +322,11 @@ class ShelfGrid(context: Context) : ViewGroup(context), ClipFrame {
             val y = max(0, -scroll)
             it.layout(0, y, it.measuredWidth, y + it.measuredHeight)
             it.bringToFront()
+        }
+        if (foot.visibility != GONE) {
+            val y = height - paddingBottom - Tokens.dp(context, Tokens.GAP) - foot.measuredHeight
+            foot.layout(0, y, width, y + foot.measuredHeight)
+            foot.bringToFront()
         }
     }
 
@@ -269,7 +392,18 @@ class ShelfGrid(context: Context) : ViewGroup(context), ClipFrame {
                     pulled = 0
                     pull?.release()
                 } else if (dragging && Tokens.still) {
-                    page(forward = downY > event.y)
+                    // A touch the system takes away (a back swipe from the edge) turns nothing: only a lift turns.
+                    if (event.actionMasked == MotionEvent.ACTION_UP) {
+                        val forward = downY > event.y
+                        // Down on the first page: the refresh, at once, as a pull let go past its mark.
+                        val refresh = pull
+                        if (!forward && scroll == 0 && refresh != null && !refresh.refreshing) {
+                            refresh.drag(Float.MAX_VALUE)
+                            refresh.release()
+                        } else {
+                            page(forward)
+                        }
+                    }
                 } else if (dragging) {
                     t.computeCurrentVelocity(1000, config.scaledMaximumFlingVelocity.toFloat())
                     val v = -t.yVelocity.toInt()
@@ -306,7 +440,19 @@ class ShelfGrid(context: Context) : ViewGroup(context), ClipFrame {
     }
 
     override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
-        val page = max(1, height - headerHeight() - (cellH + gapY) / 2)
+        if (stillPages != null) {
+            val forward = when (action) {
+                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, android.R.id.accessibilityActionScrollDown -> true
+                AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, android.R.id.accessibilityActionScrollUp -> false
+                else -> return super.performAccessibilityAction(action, arguments)
+            }
+            val was = scroll
+            page(forward)
+            if (scroll == was) return false
+            sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_SCROLLED)
+            return true
+        }
+        val page = max(1, height - headerHeight() - (cellH + rowGap) / 2)
         val to = when (action) {
             AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, android.R.id.accessibilityActionScrollDown -> scroll + page
             AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, android.R.id.accessibilityActionScrollUp -> scroll - page
@@ -355,3 +501,11 @@ class ShelfGrid(context: Context) : ViewGroup(context), ClipFrame {
 
     override fun canScrollVertically(direction: Int): Boolean = if (direction < 0) scroll > 0 else scroll < maxScroll()
 }
+
+/** Seen again from one page to the next where a cell is taller than a page, in dp. */
+private const val OVERLAP_DP = 24f
+/** With E-ink on, a page of covers more empty than one part in this many tries one column more. */
+private const val EMPTY_MOST = 10
+
+/** How long a page just shown with E-ink on gathers its covers before painting them, in ms. */
+private const val COVERS_HELD_MS = 300L

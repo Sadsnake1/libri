@@ -40,7 +40,7 @@ internal object Washes {
         val first = parts[0]
         if (first.startsWith("to ")) {
             dx = 0f; dy = 0f
-            for (word in first.substring(3).trim().split(Regex("\\s+"))) when (word) {
+            for (word in first.substring(3).trim().split(SPACES)) when (word) {
                 "top" -> dy = -1f
                 "bottom" -> dy = 1f
                 "left" -> dx = -1f
@@ -62,7 +62,7 @@ internal object Washes {
     }
 
     private fun radial(parts: List<String>, w: Float, h: Float): Shader? {
-        val shape = Regex("^ellipse\\s+([\\d.]+)%\\s+([\\d.]+)%\\s+at\\s+center$").find(parts[0].trim()) ?: return null
+        val shape = ELLIPSE.find(parts[0].trim()) ?: return null
         val rx = w * shape.groupValues[1].toFloat() / 100
         val ry = h * shape.groupValues[2].toFloat() / 100
         if (rx <= 0f || ry <= 0f) return null
@@ -79,7 +79,7 @@ internal object Washes {
         val places = arrayOfNulls<Float>(stops.size)
         for ((i, stop) in stops.withIndex()) {
             val s = stop.trim()
-            val m = Regex("^(.*?)(?:\\s+([\\d.]+)%)?$").find(s) ?: return null
+            val m = STOP.find(s) ?: return null
             val color = m.groupValues[1].trim()
             colors[i] = if (color == "transparent") null else (parseColor(color) ?: return null)
             places[i] = m.groupValues[2].takeIf { it.isNotEmpty() }?.toFloat()?.div(100)
@@ -113,7 +113,7 @@ internal object Washes {
     }
 
     private fun parseColor(s: String): Int? {
-        val m = Regex("^rgba?\\(([^)]*)\\)$").find(s) ?: return try { Color.parseColor(s) } catch (e: IllegalArgumentException) { null }
+        val m = RGBA.find(s) ?: return try { Color.parseColor(s) } catch (e: IllegalArgumentException) { null }
         val v = m.groupValues[1].split(',').map { it.trim().toFloatOrNull() ?: return null }
         if (v.size < 3) return null
         val a = if (v.size > 3) v[3].coerceIn(0f, 1f) else 1f
@@ -135,4 +135,11 @@ internal object Washes {
         out.add(s.substring(from).trim())
         return out.filter { it.isNotEmpty() }
     }
+
+    private val SPACES = Regex("\\s+")
+    /** A radial gradient's shape: "ellipse W% H% at center". */
+    private val ELLIPSE = Regex("^ellipse\\s+([\\d.]+)%\\s+([\\d.]+)%\\s+at\\s+center$")
+    /** A gradient stop: its color, then its place in percent if given. */
+    private val STOP = Regex("^(.*?)(?:\\s+([\\d.]+)%)?$")
+    private val RGBA = Regex("^rgba?\\(([^)]*)\\)$")
 }

@@ -16,7 +16,7 @@ import kotlin.math.abs
 
 /**
  * Text selection over a page: a gray wash under the words and two house-shaped handles in the keys' color with the
- * look's outline and shadow; near the view's foot a handle turns over, above the words. Rectangles come from the engine
+ * look's outline and no shadow; near the view's foot a handle turns over, above the words. Rectangles come from the engine
  * in the page's px; the layer only maps and draws them. Dragging a handle reports the finger; the screen asks the engine
  * for the new range.
  */
@@ -26,12 +26,9 @@ class SelectionLayer(context: Context, private val listener: Listener) : View(co
     private var held = 0 // 0 none, 1 the start handle, 2 the end handle
     /** A dark page: the wash lightens the paper, else it darkens it. */
     private var darkPage = false
-    /** The page's text color, for the handles' hard shadow; null for the interface's. */
-    private var pageInk: Int? = null
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val wash = Path()
     private val row = Path()
-    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.MITER }
     /** The page's text area origin in the view, and view px per page px. */
     private var left = 0f
     private var top = 0f
@@ -58,18 +55,10 @@ class SelectionLayer(context: Context, private val listener: Listener) : View(co
     }
 
     /** Whether the page is dark: the wash multiplies on a light page and screens on a dark one, keeping the letters. */
-    fun pageDark(dark: Boolean, ink: Int? = null) {
-        if (darkPage == dark && pageInk == ink) return
+    fun pageDark(dark: Boolean) {
+        if (darkPage == dark) return
         darkPage = dark
-        pageInk = ink
         invalidate()
-    }
-
-    /** The handles' hard shadow color: the page's text when known, else the interface's ink if it matches, else a plain one. */
-    private fun inkColor(): Int {
-        pageInk?.let { return it or (0xFF shl 24) }
-        val pal = context.libri.palette
-        return if (pal.dark == darkPage) pal.ink else if (darkPage) 0xFFE9E5DC.toInt() else 0xFF1C1B19.toInt()
     }
 
     /** The selection's bounds in view px, for the popup to stand by. */
@@ -107,12 +96,18 @@ class SelectionLayer(context: Context, private val listener: Listener) : View(co
 
     val active: Boolean get() = shown
 
-    /** The start or end handle's point in view px: x, and the rectangle's top and bottom. */
-    private fun point(start: Boolean): FloatArray {
+    /** The start or end handle's point in view px, written into `out`: x, and the rectangle's top and bottom. */
+    private fun point(start: Boolean, out: FloatArray = FloatArray(3)): FloatArray {
         val i = if (start) 0 else rects.size - 4
-        val x = left + (if (start) rects[i] else rects[i + 2]) * scale
-        return floatArrayOf(x, top + rects[i + 1] * scale, top + rects[i + 3] * scale)
+        out[0] = left + (if (start) rects[i] else rects[i + 2]) * scale
+        out[1] = top + rects[i + 1] * scale
+        out[2] = top + rects[i + 3] * scale
+        return out
     }
+
+    /** Where the two handles are drawn, reused at every draw. */
+    private val startDrawn = FloatArray(3)
+    private val endDrawn = FloatArray(3)
 
     /** Whether handles of a line ending at `lineBottom` stand over the words, too near the view's foot to fit under. */
     fun handlesOver(lineBottom: Float): Boolean = lineBottom + Tokens.dpf(context, FLIP_ROOM) > height
@@ -125,26 +120,25 @@ class SelectionLayer(context: Context, private val listener: Listener) : View(co
         val st = Style.of(context.libri.palette.dark)
         fill.color = if (darkPage) WASH_NIGHT else WASH_DAY
         fill.blendMode = if (darkPage) BlendMode.SCREEN else BlendMode.MULTIPLY
-        hardShadow = st.shadowInk
-        shadeK = st.shade
-        shadowAngle = st.angle
-        shadowDistance = st.distance
         // A faint outline when the look has none, or handles melt into paper of their own color.
         val pal = context.libri.palette
         val outlined = st.outline > 0f && st.outlineStrength > 0f
         edgeWidth = (if (outlined) maxOf(st.outline, 1f) else 1f) * resources.displayMetrics.density
         edgeColor = ((((if (outlined) st.outlineStrength else KEYS_EDGE) * 255).toInt().coerceIn(0, 255)) shl 24) or (pal.ink and 0xFFFFFF)
         if (!washless) drawRects(canvas)
-        drawHandle(canvas, aimed(true))
-        drawHandle(canvas, aimed(false))
+        drawHandle(canvas, aimed(true, startDrawn))
+        drawHandle(canvas, aimed(false, endDrawn))
     }
 
-    /** Where a handle is drawn: a held one glides with the finger while the words follow a letter at a time. */
-    private fun aimed(start: Boolean): FloatArray {
-        val p = point(start)
+    /** Where a handle is drawn, into `out`: a held one glides with the finger while the words follow a letter at a time. */
+    private fun aimed(start: Boolean, out: FloatArray): FloatArray {
+        val p = point(start, out)
         if (held != (if (start) 1 else 2)) return p
         val half = (p[2] - p[1]) / 2
-        return floatArrayOf(dragX, dragY - half, dragY + half)
+        p[0] = dragX
+        p[1] = dragY - half
+        p[2] = dragY + half
+        return p
     }
 
     /** The rectangles as one shape on whole pixels, so rows share edges with no seam and no pixel is washed twice. */
@@ -161,17 +155,12 @@ class SelectionLayer(context: Context, private val listener: Listener) : View(co
         canvas.drawPath(wash, fill)
     }
 
-    /** The style's handle shadow and outline at the last draw. */
-    private var hardShadow = false
-    private var shadeK = 1f
-    private var shadowAngle = 45f
-    private var shadowDistance = 1f
+    /** The style's handle outline at the last draw. */
     private var edgeWidth = 0f
     private var edgeColor = 0
 
     /** One handle: a house with a 45-degree gable, its point at the foot of the end's letter; flipped near the view's foot. */
     private fun drawHandle(canvas: Canvas, p: FloatArray) {
-        val night = darkPage
         val flipped = handlesOver(p[2])
         val w = Tokens.dpf(context, HALF_W)
         val roof = Tokens.dpf(context, ROOF)
@@ -181,29 +170,11 @@ class SelectionLayer(context: Context, private val listener: Listener) : View(co
             housePath.reset()
             housePath.moveTo(0f, 0f); housePath.lineTo(w, roof); housePath.lineTo(w, h); housePath.lineTo(-w, h); housePath.lineTo(-w, roof); housePath.close()
             val round = CornerPathEffect(Tokens.dpf(context, 1.3f))
-            shadowPaint.pathEffect = round; plainPaint.pathEffect = round; hardPaint.pathEffect = round; edgePaint.pathEffect = round
-        }
-        // The shadow falls down the page either way: a flipped handle is drawn upside down, so its shadow is cast up.
-        val drop = Tokens.dpf(context, SHADOW_DROP)
-        if (shadowFlipped != flipped || shadowNight != night) {
-            shadowFlipped = flipped
-            shadowNight = night
-            shadowPaint.setShadowLayer(Tokens.dpf(context, SHADOW_BLUR), 0f, if (flipped) -drop else drop, if (night) 0xE6000000.toInt() else 0x9E2A2622.toInt())
+            plainPaint.pathEffect = round; edgePaint.pathEffect = round
         }
         val baseY = if (flipped) p[1] else p[2]
-        val face = context.libri.palette.surface
-        if (hardShadow) {
-            // The style's hard shadow: the house again in the text color, offset.
-            val a = Math.toRadians(shadowAngle.toDouble())
-            val d = Tokens.dpf(context, HARD_DROP) * shadowDistance
-            hardPaint.color = ((shadeK.coerceIn(0f, 1f) * 255).toInt() shl 24) or (inkColor() and 0xFFFFFF)
-            if (d > 0f) drawHouse(canvas, p[0] + (Math.cos(a) * d).toFloat(), baseY + (Math.sin(a) * d).toFloat(), flipped, hardPaint)
-            plainPaint.color = face
-            drawHouse(canvas, p[0], baseY, flipped, plainPaint)
-        } else {
-            shadowPaint.color = face
-            drawHouse(canvas, p[0], baseY, flipped, shadowPaint)
-        }
+        plainPaint.color = context.libri.palette.surface
+        drawHouse(canvas, p[0], baseY, flipped, plainPaint)
         if (edgeWidth > 0f) {
             edgePaint.strokeWidth = edgeWidth
             edgePaint.color = edgeColor
@@ -219,14 +190,10 @@ class SelectionLayer(context: Context, private val listener: Listener) : View(co
         canvas.restore()
     }
     private val plainPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val hardPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND }
 
     private val housePath = Path()
     private var shapeFor = -1f
-    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private var shadowFlipped: Boolean? = null
-    private var shadowNight: Boolean? = null
 
     /** Which handle a touch at (x, y) takes, 0 for none; the nearer when both are in reach (a short word). */
     private fun handleAt(x: Float, y: Float): Int {
@@ -234,9 +201,9 @@ class SelectionLayer(context: Context, private val listener: Listener) : View(co
         val reach = Tokens.dpf(context, REACH)
         var best = 0
         var bestDistance = Float.MAX_VALUE
-        for ((n, start) in listOf(1 to true, 2 to false)) {
-            val p = point(start)
-            val middle = Tokens.dpf(context, (ROOF + BODY) / 2 + 2f)
+        val middle = Tokens.dpf(context, (ROOF + BODY) / 2 + 2f)
+        for (n in 1..2) {
+            val p = point(n == 1)
             val cy = if (handlesOver(p[2])) p[1] - middle else p[2] + middle
             val dx = abs(x - p[0])
             val dy = abs(y - cy)
@@ -260,12 +227,14 @@ class SelectionLayer(context: Context, private val listener: Listener) : View(co
             MotionEvent.ACTION_MOVE -> if (held != 0) {
                 dragX = event.x
                 dragY = event.y + grabDy
-                invalidate()
+                // With E-ink on the handle does not follow the finger: it is drawn where the finger is when the words are.
+                if (!Tokens.still) invalidate()
                 listener.onHandle(held == 1, dragX, dragY)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (held != 0) {
                 held = 0
-                invalidate()
+                // With E-ink on the listener draws the words once more as it settles them, the handle back at its letter.
+                if (!Tokens.still) invalidate()
                 listener.onSettled()
             }
         }
@@ -277,11 +246,6 @@ class SelectionLayer(context: Context, private val listener: Listener) : View(co
         const val HALF_W = 12f
         const val ROOF = 12f
         const val BODY = 26.4f
-        /** The drop shadow's blur and fall, in dp. */
-        const val SHADOW_BLUR = 7f
-        const val SHADOW_DROP = 4.5f
-        /** The hard shadow's fall at the style's full distance, in dp. */
-        const val HARD_DROP = 3.5f
         /** The faint outline's strength when the style has none. */
         const val KEYS_EDGE = 0.45f
         /** Touch reach from a handle's middle, in dp. */
@@ -294,9 +258,10 @@ class SelectionLayer(context: Context, private val listener: Listener) : View(co
     }
 
     interface Listener {
-        /** A handle was dragged to a point; `start` says which handle. */
+        /** A handle was dragged to a point; `start` says which handle. With E-ink on the layer draws nothing for it. */
         fun onHandle(start: Boolean, x: Float, y: Float)
 
+        /** The handle let go. With E-ink on the layer draws nothing for it: the listener draws it again (show or invalidate). */
         fun onSettled()
     }
 }

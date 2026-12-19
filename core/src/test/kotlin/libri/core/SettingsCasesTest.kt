@@ -91,11 +91,11 @@ class SortFilterSettingsTest {
         parseSettings(mapOf("bookSort" to "title", "bookSortReverse" to true)).let { assertEquals("title", it.bookSort); assertTrue(it.bookSortReverse) }
     }
 
-    @Test fun haveTheirOwnUsualDateFinishedNewestFirstAndAll() {
+    @Test fun haveTheirOwnUsualStarsMostFirstAndAll() {
         assertEquals(listOf("Date finished", "Stars", "Title", "Author"), FINISHED_SORT_LABELS.values.toList())
-        assertEquals(FinishedDiffers(sort = false, filter = false), finishedDiffers(FinishedSort.DATE, false, FinishedInclude.BOTH))
-        assertEquals(FinishedDiffers(sort = true, filter = false), finishedDiffers(FinishedSort.DATE, true, FinishedInclude.BOTH))
-        assertEquals(FinishedDiffers(sort = true, filter = true), finishedDiffers(FinishedSort.STARS, false, FinishedInclude.AUDIO))
+        assertEquals(FinishedDiffers(sort = false, filter = false), finishedDiffers(FinishedSort.STARS, false, FinishedInclude.BOTH))
+        assertEquals(FinishedDiffers(sort = true, filter = false), finishedDiffers(FinishedSort.STARS, true, FinishedInclude.BOTH))
+        assertEquals(FinishedDiffers(sort = true, filter = true), finishedDiffers(FinishedSort.DATE, false, FinishedInclude.AUDIO))
     }
 
     @Test fun sayTheWayTheyRun() {
@@ -117,9 +117,9 @@ class RateShareSettingsTest {
 
     @Test fun remembersTheFinishedViewAndOrderAndTheShareShapeAndLookWithDefaultsForBadValues() {
         fun kept(stored: Map<String, Any?>?) = parseSettings(stored).let { listOf(it.finishedView, it.finishedSort, it.shareBoard) }
-        assertEquals(listOf("grid", "date", "wall"), kept(null))
+        assertEquals(listOf("grid", "stars", "wall"), kept(null))
         assertEquals(listOf("list", "author", "year"), kept(mapOf("finishedView" to "list", "finishedSort" to "author", "shareBoard" to "year")))
-        assertEquals(listOf("grid", "date", "wall"), kept(mapOf("finishedView" to "x", "finishedSort" to "x", "shareBoard" to "x")))
+        assertEquals(listOf("grid", "stars", "wall"), kept(mapOf("finishedView" to "x", "finishedSort" to "x", "shareBoard" to "x")))
     }
 }
 
@@ -184,13 +184,26 @@ class NavigationSettingsTest {
         assertEquals("down", parseSettings(mapOf("pageMove" to "sideways")).pageMove)
     }
 
+    @Test fun aFitStoredBeforeContentCameReadsAsBeforeAndContentIsKept() {
+        // Every fit a phone may hold from before reads as it did.
+        assertEquals(listOf("turn", "width"), moveAndFit(mapOf("pageMove" to "turn", "pageFit" to "width")))
+        assertEquals(listOf("turn", "height"), moveAndFit(mapOf("pageMove" to "turn", "pageFit" to "height")))
+        assertEquals(listOf("turn", "height"), moveAndFit(mapOf("pageMove" to "turn", "pageFit" to "page")))
+        assertEquals(listOf("turn", "width"), moveAndFit(mapOf("pageMove" to "turn", "pageFit" to "screen")))
+        assertEquals(listOf("turn", "width"), moveAndFit(mapOf("pageMove" to "turn")))
+        // Content, chosen, is kept and read back.
+        assertEquals(listOf("turn", "content"), moveAndFit(mapOf("pageMove" to "turn", "pageFit" to "content")))
+        assertEquals("content", parseSettings(DEFAULT_SETTINGS.copy(pageFit = PageFit.CONTENT).toJson()).pageFit)
+        // Scrolled down the pages are as wide as the screen; across, Content is in force (fitted to the height there).
+        assertEquals("width", navigationOf(DEFAULT_SETTINGS.copy(pageMove = "down", pageFit = "content"), PageDirection.LTR, false).fit)
+        assertEquals("content", navigationOf(DEFAULT_SETTINGS.copy(pageMove = "turn", pageFit = "content"), PageDirection.LTR, false).fit)
+    }
+
     @Test fun showsEachGroupsChoice() {
         val s = DEFAULT_SETTINGS.copy(pageFit = PageFit.HEIGHT, pageMove = PageMove.ACROSS)
         assertEquals(Navigation(fit = "height", pages = "one", move = "across", direction = "rtl"), navigationOf(s, PageDirection.RTL, false))
         assertEquals("two", navigationOf(s, PageDirection.LTR, true).pages)
         assertEquals("one", navigationOf(s.copy(pageSpread = PageSpread.ONE), PageDirection.LTR, true).pages)
-        // Pages that cannot be scrolled are turned.
-        assertEquals("turn", navigationOf(s, PageDirection.LTR, false, false).move)
         // Scrolled down, the pages are as wide as the screen whatever the fit.
         assertEquals("width", navigationOf(s.copy(pageMove = "down", pageFit = "height"), PageDirection.LTR, false).fit)
         assertEquals("height", navigationOf(s.copy(pageMove = "across", pageFit = "height"), PageDirection.LTR, false).fit)

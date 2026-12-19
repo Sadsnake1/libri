@@ -20,12 +20,12 @@ import libri.app.kit.Style
 import libri.app.kit.Surface
 import libri.app.kit.Tokens
 import libri.app.kit.libri
-import libri.app.kit.pressFill
 import libri.app.kit.textPaint
 import libri.app.shared.CoverCache
 import libri.app.screens.library.CoverFrame
 import libri.app.screens.library.MadeCoverPainter
 import libri.app.shell.App
+import libri.core.audio.audioCoverName
 import libri.core.stats.FinishedItem
 import libri.core.stats.FinishedKind
 import libri.core.stats.starsLabel
@@ -48,7 +48,7 @@ object StatsCovers {
 
     /** The cover file's name for an item. */
     fun key(item: FinishedItem): String = key(item.kind == FinishedKind.AUDIO, item.id)
-    fun key(audio: Boolean, id: String): String = if (audio) "audio%3A$id" else id
+    fun key(audio: Boolean, id: String): String = if (audio) audioCoverName(id) else id
 
     /** Lets go of the decoded covers and shape pictures when memory is short; made again as drawn. Main thread. */
     fun trim() {
@@ -127,13 +127,13 @@ internal class CoverPainter(private val view: View) {
 
     /** Draws the shadow (as strong as `rest`, 0 when sunk) and the picture; the canvas stays clipped to it until [close]. */
     fun open(canvas: Canvas, key: String, hasCover: Boolean, title: String, author: String, x: Float, y: Float, w: Float, h: Float,
-        corner: Float, lift: Float, rest: Float, small: Boolean) {
+        corner: Float, rest: Float, small: Boolean) {
         val app = context.libri
         val p = app.palette
         val radius = corner * Style.of(p.dark).corners
         this.radius = radius
-        // The shelf's soft short shadow (CoverFrame.drawShadow), fading as the cover sinks.
-        if (rest > 0.01f && w >= 1f && h >= 1f) {
+        // The shelf's soft short shadow (CoverFrame.drawShadow), fading as the cover sinks; none by day with E-ink on.
+        if (rest > 0.01f && w >= 1f && h >= 1f && !(Tokens.still && !p.dark)) {
             val dark = p.dark
             if (shadowFor != dark) {
                 shadowFor = dark
@@ -172,15 +172,11 @@ internal class CoverPainter(private val view: View) {
         CoverFrame.veil(canvas, box, context.libri.palette, fill)
     }
 
-    /** Closes the cover: its eased edge, the shade of a press when `pressed`, and the canvas as it was. */
-    fun close(canvas: Canvas, pressed: Boolean) {
+    /** Closes the cover: its eased edge, its outline, and the canvas as it was. A press shades nothing. */
+    fun close(canvas: Canvas) {
         val b = box
         CoverFrame.easedEdge(canvas, b.left, b.top, b.right, b.bottom, density, edge)
         CoverFrame.outline(canvas, b, radius, context.libri.palette, density, outline)
-        if (pressed) {
-            fill.color = pressFill(context.libri.palette)
-            canvas.drawRect(b, fill)
-        }
         canvas.restore()
     }
 }
@@ -204,7 +200,7 @@ class FinishedCover(context: Context, liftDp: Float = Tokens.LIFT_KEY_WIDE) : Pa
     var small = false
     var unmarked = false
     var framed = true
-    /** The press shade, from a cell around it: the cover shaded and its shadow gone. */
+    /** A press from a cell around it: the cover's shadow gone. */
     var shaded = false
         set(value) { field = value; invalidate() }
     /** How far it stands back (0 to 1): the page's color laid over the cover that much, its shadow left as it is (CoverFlow). */
@@ -237,9 +233,9 @@ class FinishedCover(context: Context, liftDp: Float = Tokens.LIFT_KEY_WIDE) : Pa
         val top = shape.bottom - h
         val r = CoverFrame.cornerOf(w, density)
         val rest = if (shaded) 0f else depth.coerceIn(0f, 1f)
-        painter.open(canvas, s.key, s.hasCover, s.title, s.author, shape.left, top, w, h, r, lift, rest, small || w < dp(40f))
+        painter.open(canvas, s.key, s.hasCover, s.title, s.author, shape.left, top, w, h, r, rest, small || w < dp(40f))
         drawTag(canvas, s)
-        painter.close(canvas, isPressedNow || shaded)
+        painter.close(canvas)
         if (veiled > 0f) {
             veilPaint.color = (p.surface and 0x00FFFFFF) or ((veiled.coerceIn(0f, 1f) * 255).toInt() shl 24)
             canvas.drawRoundRect(painter.box, r, r, veilPaint)

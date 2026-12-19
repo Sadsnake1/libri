@@ -9,7 +9,6 @@ object TapAction {
     const val PREV = "prev"
     const val NEXT = "next"
     const val MENU = "menu"
-    val VALUES = listOf(PREV, NEXT, MENU)
 }
 
 /** Where taps turn pages, as stored. */

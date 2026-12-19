@@ -13,12 +13,12 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
-import android.widget.ScrollView
 
 /**
  * Pull to refresh. A list pulled down past its top makes room over its first row, where [mark] shows the refresh arrows.
- * Let go past [READY] dp, the arrows spin while [refresh] works, then a line says how it went and the room closes; let
- * go sooner, it closes at once. The list feeds it [drag] (px pulled) and [release]; [shift] moves its rows by the room.
+ * Let go past [READY] dp, the arrows spin while [refresh] works, one whole turn at least however quick it is (so a
+ * refresh is seen turning), then a line says how it went and the room closes; let go sooner, it closes at once. The list
+ * feeds it [drag] (px pulled) and [release]; [shift] moves its rows by the room.
  */
 class Pull(
     context: Context,
@@ -36,8 +36,8 @@ class Pull(
     private var closing: ValueAnimator? = null
     /** The room's closing after the words say how a refresh went; put off by a new pull begun meanwhile. */
     private var sayingDone: Runnable? = null
-    /** The arrows' spin, begun only if the work still runs after [QUICK_MS]. */
-    private val startSpin = Runnable { mark.spinning = true }
+    /** When the arrows began to spin, uptime ms. */
+    private var spunFrom = 0L
 
     /** Whether a refresh is under way (the list should not start another). */
     val refreshing: Boolean get() = busy
@@ -61,16 +61,20 @@ class Pull(
         busy = true
         settle(hold) {}
         mark.words = working
-        // The arrows spin only if the work outlasts QUICK_MS; the room closes SAY_MS after the words show.
-        mark.postDelayed(startSpin, Tokens.ms(QUICK_MS))
+        mark.spinning = true
+        spunFrom = SystemClock.uptimeMillis()
+        // The words come once the arrows have made a whole turn; the room closes SAY_MS after they show.
         refresh { words ->
-            mark.removeCallbacks(startSpin)
-            mark.spinning = false
-            mark.words = words
-            busy = false
-            val close = Runnable { sayingDone = null; settle(0) { mark.words = null } }
-            sayingDone = close
-            mark.postDelayed(close, Tokens.ms(SAY_MS))
+            val turned = Runnable {
+                mark.spinning = false
+                mark.words = words
+                busy = false
+                val close = Runnable { sayingDone = null; settle(0) { mark.words = null } }
+                sayingDone = close
+                mark.postDelayed(close, Tokens.ms(SAY_MS))
+            }
+            val left = if (Tokens.calm) 0L else PullMark.SPIN_MS - (SystemClock.uptimeMillis() - spunFrom)
+            if (left > 0) mark.postDelayed(turned, left) else turned.run()
         }
     }
 
@@ -119,20 +123,28 @@ class Pull(
         const val RESIST = 0.5f
         /** How long the line saying how it went stays before the room closes. */
         const val SAY_MS = 800L
-        /** A refresh done within this goes straight to its words, the arrows not set spinning. */
-        const val QUICK_MS = 150L
     }
 }
 
 /** A scroll view whose pull down at its top goes to [pull]; a drag is taken from a card as soon as it heads down from the top. */
-class PullScrollView(context: Context) : ScrollView(context) {
+class PullScrollView(context: Context) : PageScrollView(context) {
     var pull: Pull? = null
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private var downY = 0f
     private var lastY = 0f
     private var pulled = 0f
 
+    /** With E-ink on, a swipe down on the first page: the refresh, at once, as a pull let go past its mark. */
+    override fun swipedDownAtTop(): Boolean {
+        val refresh = pull ?: return false
+        if (refresh.refreshing) return false
+        refresh.drag(Float.MAX_VALUE)
+        refresh.release()
+        return true
+    }
+
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        if (Tokens.still) return super.onInterceptTouchEvent(ev)
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> { downY = ev.y; lastY = ev.y; pulled = 0f }
             MotionEvent.ACTION_MOVE -> if (pull?.refreshing == false && scrollY == 0 && ev.y - downY > slop) {
@@ -145,6 +157,7 @@ class PullScrollView(context: Context) : ScrollView(context) {
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (Tokens.still) return super.onTouchEvent(ev)
         val refresh = pull ?: return super.onTouchEvent(ev)
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> { downY = ev.y; lastY = ev.y; pulled = 0f }
@@ -268,11 +281,12 @@ class PullMark(context: Context) : View(context) {
         canvas.restore()
     }
 
-    private companion object {
-        const val ICON_DP = 22f
+    companion object {
+        private const val ICON_DP = 22f
+        /** One whole turn of the spinning arrows: the least a refresh shows them turning. */
         const val SPIN_MS = 900L
         /** How long the arrows take to come to rest, and the line to fade in. */
-        const val REST_MS = 450L
-        const val WORDS_FADE_MS = 160f
+        private const val REST_MS = 450L
+        private const val WORDS_FADE_MS = 160f
     }
 }

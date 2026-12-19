@@ -23,7 +23,6 @@ object FinishedPeriod {
     const val MONTH = "month"
     const val YEAR = "year"
     const val ALL = "all"
-    val VALUES = listOf(WEEK, MONTH, YEAR, ALL)
 }
 
 /** Which kinds a list or an image takes: the filter's All is `both`. */
@@ -31,14 +30,12 @@ object FinishedInclude {
     const val BOOKS = "books"
     const val AUDIO = "audio"
     const val BOTH = "both"
-    val VALUES = listOf(BOOKS, AUDIO, BOTH)
 }
 
 object Arrange {
     const val DATE = "date"
     const val STARS = "stars"
     const val TITLE = "title"
-    val VALUES = listOf(DATE, STARS, TITLE)
 }
 
 data class FinishedItem(
@@ -196,12 +193,12 @@ private fun monthYear(at: Long, zone: TimeZone): String {
     return "${MONTHS_LONG[c.get(Calendar.MONTH)]} ${c.get(Calendar.YEAR)}"
 }
 
-/** "This week" or "Week of 10 Nov", "November 2026", "2026". */
+/** "This week" or "Week of 10 Nov 2026", "November 2026", "2026". */
 fun periodTitle(r: PeriodRange, zone: TimeZone = TimeZone.getDefault()): String = when (r.period) {
     FinishedPeriod.ALL -> "All time"
     FinishedPeriod.YEAR -> yearOf(r.start, zone).toString()
     FinishedPeriod.MONTH -> monthYear(r.start, zone)
-    else -> if (r.offset == 0) "This week" else "Week of ${shortDate(r.start, zone = zone)}"
+    else -> if (r.offset == 0) "This week" else "Week of ${shortDate(r.start, withYear = true, zone = zone)}"
 }
 
 /** For the period pill: a month as "Nov 2026" ("Sep", not en-GB's "Sept"); the rest as periodTitle. */
@@ -210,7 +207,7 @@ fun periodShort(r: PeriodRange, zone: TimeZone = TimeZone.getDefault()): String 
     return "${MONTHS_SHORT[calendarAt(r.start, zone).get(Calendar.MONTH)]} ${yearOf(r.start, zone)}"
 }
 
-/** After a count: "this week", "the week of 10 Nov", "in November", "in November 2025", "in 2026". */
+/** After a count: "this week", "the week of 10 Nov 2026", "in November", "in November 2025", "in 2026". */
 fun periodPhrase(r: PeriodRange, now: Long, zone: TimeZone = TimeZone.getDefault()): String = when (r.period) {
     FinishedPeriod.ALL -> "so far"
     FinishedPeriod.YEAR -> "in ${yearOf(r.start, zone)}"
@@ -218,7 +215,7 @@ fun periodPhrase(r: PeriodRange, now: Long, zone: TimeZone = TimeZone.getDefault
         val sameYear = yearOf(r.start, zone) == yearOf(now, zone)
         "in ${if (sameYear) monthName(r.start, zone) else monthYear(r.start, zone)}"
     }
-    else -> if (r.offset == 0) "this week" else "the week of ${shortDate(r.start, zone = zone)}"
+    else -> if (r.offset == 0) "this week" else "the week of ${shortDate(r.start, withYear = true, zone = zone)}"
 }
 
 private inline fun Int.ifTied(next: () -> Int): Int = if (this != 0) this else next()
@@ -312,19 +309,7 @@ fun finishedSortWords(by: String, reversed: Boolean): String {
 
 data class FinishedDiffers(val sort: Boolean, val filter: Boolean)
 
-/** What of Reviews differs from its usual (Date finished, newest first, and All). */
+/** What of Reviews differs from its usual (Stars, most first, and All). */
 fun finishedDiffers(by: String, reversed: Boolean, include: String): FinishedDiffers =
-    FinishedDiffers(sort = by != FinishedSort.DATE || reversed, filter = include != FinishedInclude.BOTH)
+    FinishedDiffers(sort = by != FinishedSort.STARS || reversed, filter = include != FinishedInclude.BOTH)
 
-data class MonthGroup(val month: String, val items: List<FinishedItem>)
-
-/** Newest first, cut by month, for the month headers of a long list. */
-fun byMonth(items: List<FinishedItem>, zone: TimeZone = TimeZone.getDefault()): List<MonthGroup> {
-    val groups = ArrayList<Pair<String, MutableList<FinishedItem>>>()
-    for (item in arrange(items, Arrange.DATE)) {
-        val month = monthYear(item.finishedOn, zone)
-        val last = groups.lastOrNull()
-        if (last?.first == month) last.second.add(item) else groups.add(month to mutableListOf(item))
-    }
-    return groups.map { MonthGroup(it.first, it.second) }
-}

@@ -3,6 +3,7 @@ package libri.engine
 import libri.engine.book.BookSession
 import libri.engine.layout.ChapterLayout
 import libri.engine.layout.LayoutSpec
+import libri.engine.render.DisplayList
 import libri.engine.text.FontTables
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -10,6 +11,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
 
 /**
  * A chapter's opening as a printed book sets it: Libri's own drop cap with the reader's Drop caps,
@@ -19,8 +21,14 @@ import org.junit.Test
 class ChapterOpeningTest {
     private val long = "the opening words of a paragraph long enough to count as one of the chapter text"
 
+    /** A contents list naming `href` (from the package's folder), and its manifest item. */
+    private fun nav(href: String) = mapOf("OEBPS/nav.xhtml" to ("<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\"><body>" +
+        "<nav epub:type=\"toc\"><ol><li><a href=\"$href\">One</a></li></ol></nav></body></html>").toByteArray())
+    private val navItem = "<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>"
+
+    /** A one-file book whose own contents name its file at its start: a chapter's start, where the drop cap is set. */
     private fun layout(body: String, text: FakeText = FakeText(), dropCaps: Boolean = true, css: String = "p{margin:0}"): Pair<ChapterLayout, BookSession> {
-        val s = Books.session(Books.epub(listOf(body), css), text)
+        val s = Books.session(Books.epub(listOf(body), css, nav("text/c0.xhtml"), navItem), text)
         val l = ChapterLayout()
         s.layout(0, LayoutSpec(400f, 1000f, 16f, "serif", "p{line-height:20px}", "en", dropCaps = dropCaps), l)
         return l to s
@@ -71,8 +79,8 @@ class ChapterOpeningTest {
     @Test fun noDropCapWhenOffOrForATitlePage() {
         val (off, s) = layout(chapter, dropCaps = false)
         assertEquals("Imagine", words(off, s, 0).first())
-        // Fewer than four long paragraphs (a title page, a dedication): none.
-        val (title, t) = layout("<p>Imagine $long.</p><p>By someone</p>")
+        // A title page, its lines short, though the contents name it: none.
+        val (title, t) = layout("<p>Imagine a title</p><p>By someone</p>")
         assertEquals("Imagine", words(title, t, 0).first())
         // Front or back matter the book marks as such (an imprint, a colophon) gets none, however long its paragraphs.
         val (imprint, im) = layout("<section epub:type='imprint frontmatter'>" + "<p>Imagine $long.</p>" + "<p>$long.</p>".repeat(4) + "</section>")
@@ -157,7 +165,7 @@ class ChapterOpeningTest {
     private fun u32(v: Int) = byteArrayOf((v shr 24).toByte(), (v shr 16).toByte(), (v shr 8).toByte(), v.toByte())
     private fun fixed(v: Float) = u32((v * 65536).toInt())
 
-    // ---- Libri's way of setting a book (Plan 2's Part 14) ----
+    // ---- Libri's way of setting a book ----
 
     /** Laid out 400 x 600 px with lines of 20 px and an indent of 2 em; [LayoutSpec.libriSetting] as asked. */
     private fun setting(body: String, libri: Boolean, dropCaps: Boolean = false, extra: Map<String, ByteArray> = emptyMap()): Pair<ChapterLayout, BookSession> {
@@ -253,9 +261,9 @@ class ChapterOpeningTest {
             .map { r -> words(l, s, r).joinToString(" ").length }
         val libri = lengths(settingWith(body, "", libri = true).first, settingWith(body, "", libri = true).second)
         assertEquals(2, libri.size)
-        assertTrue("near the same length: $libri", kotlin.math.abs(libri[0] - libri[1]) <= 6)
+        assertTrue("near the same length: $libri", abs(libri[0] - libri[1]) <= 6)
         val book = settingWith(body, "", libri = false).let { (l, s) -> lengths(l, s) }
-        assertTrue("the book's way, first fit: $book", kotlin.math.abs(book[0] - book[1]) > 6)
+        assertTrue("the book's way, first fit: $book", abs(book[0] - book[1]) > 6)
     }
 
     // 14.3: quotes, figures and lists set in by 1.6 em, not 40 px; and whatever a book asks, a block's indents together
@@ -279,7 +287,7 @@ class ChapterOpeningTest {
 
     /** How many of page `page`'s glyphs are asterisks (FakeText draws each letter as its own code). */
     private fun asterisks(l: ChapterLayout, s: BookSession, page: Int): Int {
-        val list = libri.engine.render.DisplayList()
+        val list = DisplayList()
         s.page(l, page, 0f, 0f, list)
         return (0 until list.glyphCount).count { list.glyphIds[it] == '*'.code }
     }
@@ -376,5 +384,108 @@ class ChapterOpeningTest {
         val name = rowOf(l, s, "Silence")
         assertTrue("its name close under it", l.rowY[name] - (l.rowY[title] + l.rowHeight[title]) < 20f)
         assertEquals("two lines under them", 40f, l.rowY[rowOf(l, s, "the")] - (l.rowY[name] + l.rowHeight[name]), 0.5f)
+    }
+
+    // ---- a chapter starts at a heading or where the contents say ----
+
+    private val forty = (1..40).joinToString(" ") { "word$it" }
+    private val capBody = "<p>The $forty</p>" + (2..6).joinToString("") { "<p>$forty</p>" }
+
+    /**
+     * The file `body` laid out in Libri's way with the reader's drop caps, standing between a front and a back file as a
+     * chapter of a real book does; `extra` and `items` add to the book (a contents list).
+     */
+    private fun between(body: String, css: String = "p{margin:0}", extra: Map<String, ByteArray> = emptyMap(), items: String = "", dropCaps: Boolean = true): ChapterLayout {
+        val s = Books.session(Books.epub(listOf("<p>front</p>", body, "<p>back</p>"), css, extra, items))
+        val l = ChapterLayout()
+        s.layout(1, LayoutSpec(335f, 748f, 16f, "serif", "p{line-height:24px}", "en", dropCaps = dropCaps, libriSetting = true), l)
+        return l
+    }
+
+    private fun largest(l: ChapterLayout): Float = (0 until l.segCount).maxOfOrNull { l.segSize[it] } ?: 0f
+
+    /** Guard: under a heading the reader's drop cap is set, as before. */
+    @Test fun aChapterUnderItsHeadingHasItsCap() {
+        assertTrue("a letter set large", largest(between("<h2>Chapter One</h2>$capBody")) > 16f * 2f)
+    }
+
+    /** A file with no heading that the contents do not name (a converter's split of a long chapter) gets no cap. */
+    @Test fun aFileThatGoesOnAChapterGetsNoCap() {
+        val l = between(capBody)
+        assertTrue("no letter larger than the text: ${largest(l)}", largest(l) <= 16f)
+    }
+
+    /** A file with no heading that the book's own contents name, at its start or at an id on its top, keeps its cap. */
+    @Test fun aFileTheContentsNameAtItsStartKeepsItsCap() {
+        val item = navItem
+        assertTrue("named at its start", largest(between(capBody, extra = nav("text/c1.xhtml"), items = item)) > 16f * 2f)
+        assertTrue("named at an id on its top", largest(between("<div id=\"top\">$capBody</div>", extra = nav("text/c1.xhtml#top"), items = item)) > 16f * 2f)
+        // Named in its middle only: the place a contents entry points to is no chapter's start.
+        assertTrue("named in its middle", largest(between("$capBody<p id=\"mid\">$forty</p>", extra = nav("text/c1.xhtml#mid"), items = item)) <= 16f)
+    }
+
+    /** A page of one long paragraph the contents name (an epigraph with its source, a long dedication) stays plain. */
+    @Test fun aPageOfOneLongParagraphGetsNoCap() {
+        val item = navItem
+        val epigraph = "<blockquote><p>All happy families are alike; each unhappy family is unhappy in its own way.</p><p>A Writer</p></blockquote>"
+        assertTrue("an epigraph and its source", largest(between(epigraph, extra = nav("text/c1.xhtml"), items = item)) <= 16f)
+        assertTrue("a long dedication alone", largest(between("<p>$forty</p>", extra = nav("text/c1.xhtml"), items = item)) <= 16f)
+        assertTrue("a chapter of several, with no heading: its cap as before", largest(between(capBody, extra = nav("text/c1.xhtml"), items = item)) > 16f * 2f)
+    }
+
+    /**
+     * A spacer on the file's top (a paragraph of a no-break space alone) holds no letter: the cap opens the first
+     * paragraph after it, and an id under it is still the file's start.
+     */
+    @Test fun aSpacerOnTheFilesTopIsNoParagraph() {
+        val item = navItem
+        val spacer = "<p>&#160;</p>"
+        assertTrue("named at its start", largest(between("$spacer$capBody", extra = nav("text/c1.xhtml"), items = item)) > 16f * 2f)
+        assertTrue("named at an id under it", largest(between("$spacer<div id=\"top\">$capBody</div>", extra = nav("text/c1.xhtml#top"), items = item)) > 16f * 2f)
+    }
+
+    /** The space between a chapter's first paragraph `first`, under its heading, and the paragraph after it. */
+    private fun gapUnderFirstParagraph(first: String): Float {
+        val l = between("<h2>Chapter Three</h2><p>$first</p><p>$forty</p><p>$forty</p>", "p{margin:0;text-indent:1.5em}", dropCaps = false)
+        val heading = (0 until l.rowCount).first { l.rowSeg1[it] > l.rowSeg0[it] }
+        val short = (0 until l.rowCount).first { l.rowParagraph[it] == l.rowParagraph[heading] + 1 }
+        val next = (0 until l.rowCount).first { l.rowParagraph[it] == l.rowParagraph[short] + 1 }
+        return l.rowY[next] - (l.rowY[short] + l.rowHeight[short])
+    }
+
+    /** Guard: a true number line under a heading is part of the opening: the text stands two lines below it. */
+    @Test fun aNumberLineOpensAChapter() {
+        assertEquals(48f, gapUnderFirstParagraph("CHAPTER III."), 0.5f)
+        assertEquals(48f, gapUnderFirstParagraph("12"), 0.5f)
+    }
+
+    /** A short first sentence is text, in any language: no gap under it. */
+    @Test fun aShortFirstSentenceIsNoNumberLine() {
+        for (first in listOf("Two days later.", "I ran.", "Il pleut.", "Mi-e frig.", "One morning.", "Did I?", "First light.")) {
+            assertEquals("\"$first\" is the chapter's first sentence", 0f, gapUnderFirstParagraph(first), 0.5f)
+        }
+    }
+
+    private fun sceneRows(l: ChapterLayout): Int = (0 until l.rowCount).count { l.rowFlags[it] and ChapterLayout.SCENE != 0 }
+
+    /** A rule right under a title, or as a chapter's last thing, draws no scene mark. */
+    @Test fun aRuleUnderATitleOrEndingAChapterIsNoSceneBreak() {
+        assertEquals("under the title", 0, sceneRows(between("<h2>Chapter Three</h2><hr/><p>$forty</p>", dropCaps = false)))
+        assertEquals("the chapter's last thing", 0, sceneRows(between("<h2>Chapter Three</h2><p>$forty</p><hr/>", dropCaps = false)))
+    }
+
+    /** Guard: a rule between two paragraphs is a scene break. */
+    @Test fun aRuleBetweenParagraphsIsASceneBreak() {
+        assertEquals(1, sceneRows(between("<h2>Chapter Three</h2><p>$forty</p><hr/><p>$forty</p>", dropCaps = false)))
+    }
+
+    /** A page of short centered lines (a title page) keeps the book's own spacing: it is no chapter's opening. */
+    @Test fun aTitlePageKeepsTheBooksSpacing() {
+        val lines = listOf("The Title", "A Novel", "by", "An Author", "The Publisher").joinToString("") { "<p class=\"c\">$it</p>" }
+        val l = between(lines, "p{margin:0}.c{text-align:center;margin:1em 0}", dropCaps = false)
+        val tops = (0 until l.rowCount).filter { l.rowSeg1[it] > l.rowSeg0[it] }.map { l.rowY[it] }
+        assertEquals(5, tops.size)
+        val gaps = tops.zipWithNext { a, b -> b - a }
+        assertTrue("the same space between every two lines: $gaps", gaps.all { Math.abs(it - gaps[0]) < 0.5f })
     }
 }

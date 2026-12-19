@@ -13,6 +13,7 @@ import libri.engine.text.Shaper
 import libri.engine.util.IntList
 import libri.engine.xml.Name
 import java.io.ByteArrayOutputStream
+import java.util.Base64
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -142,7 +143,7 @@ object OtherBooks {
 
     /** An FB2 in windows-1251 whose description names `title` by Лев Толстой with a cover, `bodies` as written, and one picture `cover.png`. */
     fun fb2(bodies: String, title: String = "Книга", stylesheet: String = ""): ByteArray {
-        val cover = java.util.Base64.getMimeEncoder().encodeToString(png(300, 400))
+        val cover = Base64.getMimeEncoder().encodeToString(png(300, 400))
         val xml = "<?xml version=\"1.0\" encoding=\"windows-1251\"?>\n<FictionBook xmlns=\"http://www.gribuser.ru/xml/fictionbook/2.0\" xmlns:l=\"http://www.w3.org/1999/xlink\">" +
             (if (stylesheet.isEmpty()) "" else "<stylesheet type=\"text/css\">$stylesheet</stylesheet>") +
             "<description><title-info><genre>prose</genre><author><first-name>Лев</first-name><last-name>Толстой</last-name></author>" +
@@ -177,7 +178,7 @@ object OtherBooks {
         if (huff) { huffAt = records.size; records.add(huffRecord()); records.add(cdicRecord()) }
         val firstImage = records.size
         records.addAll(pictures)
-        val exth = java.io.ByteArrayOutputStream()
+        val exth = ByteArrayOutputStream()
         fun entry(type: Int, value: ByteArray) { exth.write(be32(type)); exth.write(be32(value.size + 8)); exth.write(value) }
         entry(100, author.toByteArray(Charsets.UTF_8))
         entry(503, title.toByteArray(Charsets.UTF_8))
@@ -198,7 +199,7 @@ object OtherBooks {
         "EXTH".toByteArray().copyInto(r0, exthAt); put32(exthAt + 4, exthLength); put32(exthAt + 8, if (pictures.isNotEmpty()) 3 else 2)
         exthBody.copyInto(r0, exthAt + 12)
         records[0] = r0
-        val out = java.io.ByteArrayOutputStream()
+        val out = ByteArrayOutputStream()
         val header = ByteArray(78)
         "Test_Book".toByteArray().copyInto(header)
         "BOOKMOBI".toByteArray().copyInto(header, 60)
@@ -215,7 +216,7 @@ object OtherBooks {
 
     /** PalmDOC packing, plainly: repeats of 3 to 10 bytes up to 2,047 back become pairs, a space before a letter one byte, odd bytes escaped. */
     private fun palmDoc(b: ByteArray, from: Int, n: Int): ByteArray {
-        val out = java.io.ByteArrayOutputStream()
+        val out = ByteArrayOutputStream()
         var i = from
         val end = from + n
         while (i < end) {
@@ -247,7 +248,7 @@ object OtherBooks {
      * Phrase k (k > 0) is the plain byte k; phrase 0 is not plain: it holds the codes of "ab", unpacked when it is first met.
      */
     private fun huffPack(b: ByteArray, from: Int, n: Int): ByteArray {
-        val out = java.io.ByteArrayOutputStream()
+        val out = ByteArrayOutputStream()
         var i = from
         while (i < from + n) {
             if (i + 1 < from + n && b[i] == 'a'.code.toByte() && b[i + 1] == 'b'.code.toByte()) { out.write(255); i += 2; continue }
@@ -265,9 +266,9 @@ object OtherBooks {
     }
 
     private fun cdicRecord(): ByteArray {
-        val out = java.io.ByteArrayOutputStream()
+        val out = ByteArrayOutputStream()
         val offsets = ByteArray(512)
-        val phrases = java.io.ByteArrayOutputStream()
+        val phrases = ByteArrayOutputStream()
         for (k in 0 until 256) {
             val off = 512 + phrases.size()
             offsets[k * 2] = (off shr 8).toByte(); offsets[k * 2 + 1] = off.toByte()

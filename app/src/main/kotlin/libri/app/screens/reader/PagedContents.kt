@@ -26,7 +26,7 @@ internal class PagedContents(private val screen: PagedScreen) : ContentsHost, Se
 
     override fun watchPlace(moved: (() -> Unit)?) { screen.placeWatch = moved }
 
-    override fun seeking(fraction: Double?) = screen.seeking(fraction)
+    override fun seeking(fraction: Double) = screen.seeking(fraction)
 
     override fun seek(fraction: Double) = screen.seek(fraction)
 
@@ -75,6 +75,8 @@ internal class PagedContents(private val screen: PagedScreen) : ContentsHost, Se
     }
 
     override fun stopSearch() { screen.finder?.stop() }
+
+    override val textUnread: Boolean get() = screen.finder?.textUnread == true
 
     /** Over a page's finds: the page and its outline entry. */
     override fun titleOf(hit: SearchHit): String {

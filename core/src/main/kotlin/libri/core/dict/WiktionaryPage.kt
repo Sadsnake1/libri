@@ -1,6 +1,7 @@
 package libri.core.dict
 
 import libri.core.util.JS_SPACE
+import libri.core.util.JS_SPACE_RUN
 import libri.core.util.jsTrim
 
 /*
@@ -28,11 +29,8 @@ data class RichEntry(
     val parts: List<RichPart>,
 )
 
-private fun escapeText(s: String): String = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
 private val PRONUNCIATION_LEFT_OUT = setOf("ul", "ol", "dl", "sup", "audio", "table")
 private val IPA_WORD = Regex("(?<![A-Za-z0-9_])IPA(?![A-Za-z0-9_])$JS_SPACE*:?")
-private val SPACES = Regex("$JS_SPACE+")
 private val SPACE_BEFORE_STOP = Regex("$JS_SPACE+([,:;])")
 
 /** A list item's own pronunciation text, without its sub-list, (key) links and the word "IPA"; null with no IPA. */
@@ -40,7 +38,7 @@ private fun pronunciationLine(li: HtmlElement): String? {
     val own = li.copy()
     for (sub in own.descendants().filter { it.tag in PRONUNCIATION_LEFT_OUT }) sub.remove()
     if (own.descendants().none { it.hasClass("IPA") }) return null
-    val text = jsTrim(own.textContent.replace(IPA_WORD, "").replace(SPACES, " ").replace(SPACE_BEFORE_STOP, "$1"))
+    val text = jsTrim(own.textContent.replace(IPA_WORD, "").replace(JS_SPACE_RUN, " ").replace(SPACE_BEFORE_STOP, "$1"))
     return text.ifEmpty { null }
 }
 
@@ -286,7 +284,7 @@ fun richMarkup(entry: RichEntry, language: PageLanguage = ENGLISH): String {
         return "<li>${s.definition}$examples$nyms</li>"
     }
     val parts = entry.parts.joinToString("") { part -> section(part.partOfSpeech, "<ol>${part.senses.joinToString("") { sense(it) }}</ol>") }
-    val pronunciation = if (entry.pronunciation.isNotEmpty()) section(language.pronunciationLabel, entry.pronunciation.joinToString("") { "<div>${escapeText(it)}</div>" }) else ""
+    val pronunciation = if (entry.pronunciation.isNotEmpty()) section(language.pronunciationLabel, entry.pronunciation.joinToString("") { "<div>${escapeHtml(it)}</div>" }) else ""
     val origin = if (entry.etymology.isNotEmpty()) section(language.originLabel, entry.etymology.joinToString("") { "<p>$it</p>" }) else ""
     return "<dl>$parts</dl>${if (pronunciation.isNotEmpty() || origin.isNotEmpty()) "<dl>$pronunciation$origin</dl>" else ""}"
 }

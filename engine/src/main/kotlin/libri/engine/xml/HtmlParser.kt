@@ -35,6 +35,8 @@ class HtmlParser(@JvmField internal val names: Interner) {
     @JvmField internal var ac = 0
     @JvmField internal var pool = CharArray(4096)
     @JvmField internal var poolLen = 0
+    /** What the text put in the pool holds ([Noted]), for the tree [emit] makes. */
+    @JvmField internal val noted = Noted()
 
     // ---- the tokenizer ----
     private var s = CharArray(0)
@@ -129,6 +131,7 @@ class HtmlParser(@JvmField internal val names: Interner) {
         s = text; len = length; pos = if (length > 0 && text[0] == '﻿') 1 else 0
         count = 1; ac = 0; poolLen = 0; depth = 0; fmtCount = 0; head = 0; form = 0; foster = false; quirks = true; openedBr = false; closingBr = false
         skipLf = false; mode = INITIAL; state = DATA
+        noted.clear()
         kind[0] = ELEMENT; tagOf[0] = Name.DOCUMENT; parentOf[0] = -1; firstOf[0] = 0; lastOf[0] = 0
         pool = pool.grown(length + 64)
         tokenize()
@@ -203,6 +206,7 @@ class HtmlParser(@JvmField internal val names: Interner) {
         }
         pool = pool.grown(poolLen + 1)
         pool[poolLen++] = c
+        if (c.code >= Noted.FROM) noted.note(c)
     }
 
     private fun copyText(from: Int, to: Int, refs: Boolean) {
@@ -385,6 +389,7 @@ class HtmlParser(@JvmField internal val names: Interner) {
         pool = pool.grown(poolLen + 2)
         if (cp >= 0x10000) { pool[poolLen++] = Character.highSurrogate(cp); pool[poolLen++] = Character.lowSurrogate(cp) }
         else pool[poolLen++] = cp.toChar()
+        if (cp >= Noted.FROM) noted.note(if (cp >= 0x10000) Character.highSurrogate(cp) else cp.toChar())
     }
 
     /** The text put in the pool since `from` goes to the tree as one run. */

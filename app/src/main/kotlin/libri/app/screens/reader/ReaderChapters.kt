@@ -15,7 +15,6 @@ import libri.engine.book.Page
  */
 internal fun ReaderScreen.withStart(own: List<ContentsEntry>): List<ContentsEntry> {
     val start = startRow(own, book.hasCover) ?: return own
-    startEntry = start
     return listOf(start) + own
 }
 

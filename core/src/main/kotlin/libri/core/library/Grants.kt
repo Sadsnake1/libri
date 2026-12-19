@@ -10,6 +10,4 @@ object Grants {
     const val ROOM = 24
 
     fun nearMost(kept: Int): Boolean = kept >= MOST - ROOM
-
-    fun left(kept: Int): Int = maxOf(0, MOST - kept)
 }

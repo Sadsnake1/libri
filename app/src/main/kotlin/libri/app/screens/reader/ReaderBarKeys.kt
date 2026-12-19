@@ -2,7 +2,6 @@ package libri.app.screens.reader
 
 import android.view.View
 import libri.app.kit.Icon
-import libri.app.kit.Menu
 import libri.app.kit.NumberPad
 import libri.app.kit.Strings
 import libri.app.screens.library.LibraryScreen
@@ -51,18 +50,18 @@ internal class ReaderBarKeys(private val screen: ReaderScreen) : ReaderBars.Acti
 
     /** `heard`: the paired audiobook has a place to go to. */
     private fun menu(anchor: View, pairable: Boolean, pair: Pairing?, heard: Boolean) {
-        // Unpair last, away from the daily rows.
-        val last: (Menu) -> Unit = { menu -> if (pair != null) menu.item(Strings.Sync.UNPAIR, Icon.Unlink) { unpair(pair.audioId) } }
-        BookMenu.show(screen.host, anchor, screen.book.id, flush = { screen.leave() }, passedOver = { screen.reader?.passedOver ?: 0 }, last = last) { menu ->
+        BookMenu.show(screen.host, anchor, screen.book.id, flush = { screen.leave() }, passedOver = { screen.reader?.passedOver ?: 0 }) { menu ->
             menu.item(Strings.Reader.SEARCH_IN_BOOK, Icon.Search) { screen.host.sheets.show(SearchSheet(screen)) }
             menu.item(Strings.Reader.GO_TO_PAGE, Icon.Turning) { pageNumber() }
             if (screen.visiting) menu.item(Strings.Reader.ADD_TO_SHELF, Icon.Plus) {
                 (screen.host.screens.all().firstOrNull() as? LibraryScreen)?.addFromIntent(screen.book.file.uri)
             }
             if (pairable && pair == null) menu.item(Strings.Sync.PAIR_WITH_AUDIOBOOK, Icon.Link) { screen.host.sheets.show(PairSheet.forBook(screen.book)) }
+            // The pair's rows together: listen from here, go to where you listened, unpair.
             if (pair != null) {
                 menu.item(Strings.Sync.LISTEN_FROM_HERE, Icon.Listen) { ReadAndListen.listen(screen) }
                 if (heard) menu.item(Strings.Sync.TO_LISTENED, Icon.Target) { ReadAndListen.toListened(screen) }
+                menu.item(Strings.Sync.UNPAIR, Icon.Unlink) { unpair(pair.audioId) }
             }
         }
     }
@@ -79,12 +78,6 @@ internal class ReaderBarKeys(private val screen: ReaderScreen) : ReaderBars.Acti
             screen.reader?.goToPage(n - 1)
         })
     }
-
-    override fun chapterStep(way: Int) = screen.chapterStep(way)
-
-    override fun seeking(fraction: Double?) = screen.seeking(fraction)
-
-    override fun seek(fraction: Double) = screen.seek(fraction)
 
     override fun contents() = screen.host.sheets.show(ContentsSheet(screen))
 

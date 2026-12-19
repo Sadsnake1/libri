@@ -56,6 +56,12 @@ class GameView(context: Context, private val best: () -> Int, private val saveBe
             invalidate()
         }
     var onBack: () -> Unit = {}
+
+    /** Whether a docked pairing card stands at the cover's foot, over the game: the shelf then stands above it. */
+    var cardOver: () -> Boolean = { false }
+
+    /** The room the field was last fitted with, in px ([underRoom]). */
+    private var roomNow = 0
     val open: Boolean get() = showing
 
     private var showing = false
@@ -67,7 +73,7 @@ class GameView(context: Context, private val best: () -> Int, private val saveBe
     /** The app went to the background mid-run: the picture holds until the next tap. */
     private var held = false
     private var unit = 1
-    private var look = RunLook(ink = Color.BLACK, paper = Color.WHITE, red = 0xFFB3262E.toInt())
+    private var look = RunLook(ink = Color.BLACK, paper = Color.WHITE, gray = Color.LTGRAY, line = Color.GRAY)
     private var calm = false
     private val painter = GamePaint()
 
@@ -156,22 +162,21 @@ class GameView(context: Context, private val best: () -> Int, private val saveBe
 
     private fun readLook() {
         val p = context.libri.palette
-        look = RunLook(
-            ink = p.ink,
-            red = p.accent,
-            paper = if (p.dark) mix(p.surface, Color.BLACK, 0.82) else mix(p.surface, Color.WHITE, 0.60),
-        )
+        val paper = if (p.dark) mix(p.surface, Color.BLACK, 0.82) else mix(p.surface, Color.WHITE, 0.60)
+        // The books' gray and their page lines: the paper 17% and 29% of the way to the ink, by day and by night alike.
+        look = RunLook(ink = p.ink, paper = paper, gray = mix(p.ink, paper, GRAY_SHARE), line = mix(p.ink, paper, LINE_SHARE))
         // The phone's "remove animations".
         calm = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
     }
 
-    /** Room kept free at the view's foot, in px, so a docked pairing card does not cover the run. */
-    private val underRoom: Int get() = Tokens.dp(context, UNDER_DP)
+    /** Room kept free at the view's foot, in px, while a docked pairing card stands there; none otherwise. */
+    private val underRoom: Int get() = if (cardOver()) Tokens.dp(context, UNDER_DP) else 0
 
     /** The field as big as the view above [underRoom], a whole number of device pixels to a unit. */
     private fun fitCanvas() {
         if (width == 0 || height == 0) return
-        val field = fitField(width, maxOf(1, height - underRoom))
+        roomNow = underRoom
+        val field = fitField(width, maxOf(1, height - roomNow))
         unit = field.unit
         val g = game
         if (g != null && g.fieldW != field.fieldW) game = g.copy(fieldW = field.fieldW)
@@ -249,7 +254,9 @@ class GameView(context: Context, private val best: () -> Int, private val saveBe
     override fun onDraw(canvas: Canvas) {
         val g = game ?: last ?: return
         if (width == 0 || height == 0) return
-        painter.paintRunLibriRun(canvas, g, look, unit, width, height, calm, underRoom)
+        // A card docked or gone since: the field fitted again above it, or down to the foot.
+        if (underRoom != roomNow) fitCanvas()
+        painter.paintRunLibriRun(canvas, g, look, unit, width, height, calm, roomNow)
         drawMiniCover(canvas)
         val p = context.libri.palette
         val d = resources.displayMetrics.density
@@ -328,11 +335,12 @@ class GameView(context: Context, private val best: () -> Int, private val saveBe
     private companion object {
         /** The small cover's outline by night: white at 14%. */
         val NIGHT_RING = Color.argb(36, 255, 255, 255)
-        /**
-         * [underRoom] in dp: with the field's own strip under the line (11 units), 76 or more, the short card's 60 to 68
-         * and the 8 it stands above the edge.
-         */
+        /** [underRoom] in dp: the short card's 60 to 68 and the 8 it stands above the edge, less what it may hide of the paper. */
         const val UNDER_DP = 64f
+
+        /** The ink's share in the books' gray and in their faint page lines. */
+        const val GRAY_SHARE = 0.17
+        const val LINE_SHARE = 0.29
 
         /** `share` of `a`, the rest `b`, each channel rounded. */
         fun mix(a: Int, b: Int, share: Double): Int = Color.rgb(

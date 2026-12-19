@@ -122,6 +122,11 @@ class PaperPainter(private val work: Work, private val assets: AssetManager) {
         // The paper the last book was read on: a book opened again on it shows its paper at once.
         recent.firstOrNull { it.key == key }?.let { keep(it); show(it); wanted = key; done(); return }
         wanted = key
+        // Being baked ahead (the reader's opening, the shelf): taken from there when it is done, not baked twice.
+        flying[key]?.let { later ->
+            later.add { if (wanted == key) bake(width, height, density, done) else done() }
+            return
+        }
         waiting.add(done)
         if (!baking) next()
     }
@@ -136,6 +141,7 @@ class PaperPainter(private val work: Work, private val assets: AssetManager) {
         }
         baking = true
         work.background {
+            // A paper that cannot be made leaves the page its plain color.
             val baked = try { make(key) } catch (e: Exception) { Baked(key, null, null) }
             work.main {
                 baking = false
@@ -298,7 +304,7 @@ class PaperPainter(private val work: Work, private val assets: AssetManager) {
     /** Whether the paper now is ready to draw: plain, or baked (an image paper may have no texture picture at all). */
     val ready: Boolean get() = layers.isEmpty() || shown?.key?.of(layers, dark) == true
 
-    /** What is drawn now, for a still's stamp: the same object while the paper drawn stays the same. */
+    /** What is drawn now, for the Curl's stills and the bars' colors: the same object while the paper drawn stays the same. */
     val drawn: Any? get() = shown
 
     /** What the paper now gives the ink: its height (none until baked) and [set]'s numbers. */
@@ -344,7 +350,7 @@ class PaperPainter(private val work: Work, private val assets: AssetManager) {
     }
 
     /** A paper size's CSS px ("Npx Npx"); null when not read. */
-    private fun cssPx(size: String): Float? = Regex("^([\\d.]+)px").find(size)?.groupValues?.get(1)?.toFloatOrNull()
+    private fun cssPx(size: String): Float? = CSS_PX.find(size)?.groupValues?.get(1)?.toFloatOrNull()
 
     private fun repeating(b: Bitmap, css: Float, density: Float): BitmapShader = BitmapShader(b, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).apply {
         val k = css * density / b.width
@@ -500,9 +506,16 @@ class PaperPainter(private val work: Work, private val assets: AssetManager) {
          */
         fun ahead(work: Work, assets: AssetManager, params: PaperParams, width: Int, height: Int, density: Float) {
             if (width <= 0 || height <= 0 || params.layers.isEmpty()) return
-            if (recent.any { it.key == Key(params.layers, params.dark, width, height, density) }) return
-            PaperPainter(work, assets).apply { set(params) }.bake(width, height, density) {}
+            val key = Key(params.layers, params.dark, width, height, density)
+            if (key in flying || recent.any { it.key == key }) return
+            flying[key] = ArrayList()
+            PaperPainter(work, assets).apply { set(params) }.bake(width, height, density) {
+                flying.remove(key)?.forEach { it() }
+            }
         }
+
+        /** The bakes ahead under way, with what waits for each: a page view asking for one meanwhile. Main thread. */
+        private val flying = HashMap<Key, ArrayList<() -> Unit>>()
 
         /** Lets go of the paper kept for the next book and the image papers' tiles, when memory is short. Main thread. */
         fun forgetRecent() {
@@ -539,11 +552,9 @@ class PaperPainter(private val work: Work, private val assets: AssetManager) {
 
         private const val MAX_TILES = 24
 
+        private val CSS_PX = Regex("^([\\d.]+)px")
+
         /** Whether a page color is dark (as core's isDark: relative luminance under 0.25); `fallback` for a color not read. */
-        fun darkColor(color: Int, fallback: Boolean): Boolean {
-            fun linear(c: Int): Double { val v = c / 255.0; return if (v <= 0.03928) v / 12.92 else Math.pow((v + 0.055) / 1.055, 2.4) }
-            val l = 0.2126 * linear(Color.red(color)) + 0.7152 * linear(Color.green(color)) + 0.0722 * linear(Color.blue(color))
-            return if (Color.alpha(color) == 0) fallback else l < 0.25
-        }
+        fun darkColor(color: Int, fallback: Boolean): Boolean = if (Color.alpha(color) == 0) fallback else luminance(color) < 0.25
     }
 }

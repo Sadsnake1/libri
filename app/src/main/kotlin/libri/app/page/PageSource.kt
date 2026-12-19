@@ -77,7 +77,7 @@ interface PageSource {
         fun onReady(offset: Int)
 
         /** A picture of the page was decoded: redraw without inking again (the ink holds letters only). */
-        fun onPicture(offset: Int) = onReady(offset)
+        fun onPicture(offset: Int)
     }
 }
 

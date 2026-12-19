@@ -475,6 +475,9 @@ private class Reader(val s: String) {
     }
 }
 
+/** Text made safe to put in markup: its &, < and > as references. */
+internal fun escapeHtml(s: String): String = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
 private fun isTagSpace(c: Char): Boolean = c == ' ' || c == '\t' || c == '\n' || c == '\u000C'
 
 private fun Char.isAsciiLetter(): Boolean = this in 'a'..'z' || this in 'A'..'Z'

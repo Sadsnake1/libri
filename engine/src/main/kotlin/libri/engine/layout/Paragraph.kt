@@ -89,6 +89,9 @@ class Paragraph(private val words: WordCache, private val breaks: BreakFinder, p
     /** Whether the paragraph runs right to left, its words placed by [Bidi]. Set before [layout]. */
     var rtl = false
 
+    /** Whether a tree its text came from may hold a right-to-left letter ([Dom.mayHoldRtl]); if none does, [layout] looks for none. */
+    private var mayHoldRtl = false
+
     /** A float beside the first lines: that many are `floatCut` px narrower, `floatShift` px further right. Cleared by [layout]. */
     var floatLines = 0
     var floatCut = 0f
@@ -120,21 +123,24 @@ class Paragraph(private val words: WordCache, private val breaks: BreakFinder, p
     /** Paragraphs total fit could not set, since this was last set to 0. */
     var fellBack = 0
 
+    /** Paragraphs total fit set at its first try (no hyphens), its second (hyphens) and its third (looser limits), since last cleared. */
+    @JvmField val settledBy = IntArray(3)
+
     fun begin() {
         length = 0
         spanCount = 0
         softHyphens = false
+        mayHoldRtl = false
     }
 
     /**
-     * Adds text node `node` (or its part `start` to `end`), set in `face` as `st` says, white space folded as CSS says.
+     * Adds the chars `from` to `to` of text node `node`, set in `face` as `st` says, white space folded as CSS says.
      * `caps` is how small capitals are made: [PLAIN], [LOWER], [SMALL] or [ALL_SMALL].
      */
-    fun text(dom: Dom, node: Int, face: Int, st: Style, caps: Int, start: Int = dom.a0[node], end: Int = dom.a1[node]) {
-        val from = start
-        val to = end
+    fun text(dom: Dom, node: Int, face: Int, st: Style, caps: Int, from: Int, to: Int) {
         val base = dom.a0[node]
         if (to <= from) return
+        if (dom.mayHoldRtl) mayHoldRtl = true
         val size = st.size
         val color = if (st.colorSet) st.color else 0
         val transform = st.transform
@@ -187,6 +193,7 @@ class Paragraph(private val words: WordCache, private val breaks: BreakFinder, p
     /** Text node `node` of a paragraph walked past: at most its first kept char is gathered, for [drawsNothing] and [lastNode]. */
     fun pass(dom: Dom, node: Int, start: Int, end: Int) {
         span(-1, 0f, 0, node, 0f, 0f, 0, Key.NONE)
+        if (dom.mayHoldRtl) mayHoldRtl = true
         if (length > 0 && !drawsNothing) return
         val chars = dom.chars
         for (i in start until end) {
@@ -235,7 +242,7 @@ class Paragraph(private val words: WordCache, private val breaks: BreakFinder, p
         val n = out.segCount - seg0
         val justify = align == Key.JUSTIFY
         val book = !firstFitOnly
-        val bidi = rtl || Bidi.hasRtl(buf, 0, length)
+        val bidi = rtl || (mayHoldRtl && Bidi.hasRtl(buf, 0, length))
         // Letters spaced to fill a justified line: never in right-to-left text, whose joined letters must not part.
         val letters = justify && book && !bidi
         val firstRoom = width - indent
@@ -271,12 +278,16 @@ class Paragraph(private val words: WordCache, private val breaks: BreakFinder, p
             val em = spanSize[0]
             val ragged = if (justify) 0f else RAGGED * em
             // The second try only when there are hyphens to try.
-            set = fit.run(firstRoom, width, ragged, LIMIT, 0f, false) ||
-                (hasPoints && fit.run(firstRoom, width, ragged, LIMIT, 0f, true)) ||
-                fit.run(firstRoom, width, ragged, if (hasPoints) LAST_LIMIT_HYPHENATED else LAST_LIMIT, EXTRA * em, hasPoints)
-            if (set) for (i in 0 until fit.chosen.size) {
-                val c = fit.chosen[i]
-                lineSeg.add(fit.seg[c]); lineChar.add(fit.char[c])
+            var tried = 0
+            set = fit.run(firstRoom, width, ragged, LIMIT, 0f, false)
+            if (!set && hasPoints) { tried = 1; set = fit.run(firstRoom, width, ragged, LIMIT, 0f, true) }
+            if (!set) { tried = 2; set = fit.run(firstRoom, width, ragged, if (hasPoints) LAST_LIMIT_HYPHENATED else LAST_LIMIT, EXTRA * em, hasPoints) }
+            if (set) {
+                settledBy[tried]++
+                for (i in 0 until fit.chosen.size) {
+                    val c = fit.chosen[i]
+                    lineSeg.add(fit.seg[c]); lineChar.add(fit.char[c])
+                }
             }
         }
         if (!set && book) fellBack++
@@ -405,6 +416,18 @@ class Paragraph(private val words: WordCache, private val breaks: BreakFinder, p
                     b = c
                     continue
                 }
+                // A run of short pieces with no break between them (a row of dashes or of marks, pieces too short to cut
+                // inside): the line ends after the last piece that fits whole, rather than the run going past the edge.
+                if (j > startSeg) {
+                    lineSeg.add(j - 1); lineChar.add(-1)
+                    startW = segX[j]
+                    startSeg = j
+                    startChar = 0
+                    run = 0
+                    lineRoom = room - (if (lineSeg.size < floatLines) floatCut else 0f)
+                    b = c
+                    continue
+                }
             }
             if (best < 0) best = c // nothing fits: a word wider than the line, set alone
             val inWord = fit.char[best]
@@ -472,8 +495,10 @@ class Paragraph(private val words: WordCache, private val breaks: BreakFinder, p
             when (align) {
                 Key.RIGHT -> rowX += free
                 Key.CENTER -> rowX += (room - sum) / 2f
-                // Below 0 when total fit closed the spaces up a little. A last line keeps to the start.
-                Key.JUSTIFY -> if (!forced) {
+                // Below 0 when total fit closed the line up a little, its spaces and, where they may be spaced, its letters. A
+                // last line keeps to the start; one the fit closed up (a paragraph's last, or one before a forced break) is
+                // closed up as any other, or its end runs past the edge (a line with no space, as Japanese, by all of it).
+                Key.JUSTIFY -> if (!forced || free < 0f) {
                     // The parts that splits before this line's own end added: a segment's word is its index less them.
                     val spread = if (letters) spreadLetters(out, s, e, free, added - (if (k >= 0) 1 else 0)) else 0f
                     if (spaces > 0) stretch = (free - spread) / spaces
@@ -603,10 +628,10 @@ class Paragraph(private val words: WordCache, private val breaks: BreakFinder, p
             pool.add(0); poolEm.add(0f)
             var a = p
             var b = end
-            while (a < b && !buf[a].isLetter()) a++
-            while (b > a && !buf[b - 1].isLetter()) b--
+            while (a < b && !letter(buf[a])) a++
+            while (b > a && !letter(buf[b - 1])) b--
             var letters = b - a >= MIN_BEFORE + MIN_AFTER
-            if (letters) for (i in a until b) if (!buf[i].isLetter()) { letters = false; break }
+            if (letters) for (i in a until b) if (!letter(buf[i])) { letters = false; break }
             if (letters) {
                 asked.clear()
                 hyphenator.points(buf, a, b, lang, asked)
@@ -646,12 +671,24 @@ class Paragraph(private val words: WordCache, private val breaks: BreakFinder, p
     private fun spreadLetters(out: ChapterLayout, s: Int, e: Int, free: Float, split: Int): Float {
         var spaces = 0.0
         var give = 0.0
+        // The last word with letters to space, and its share.
+        var lastSeg = -1
+        var lastShare = 0.0
         for (q in s..e) {
-            give += LETTERS * letterWidth(out, q, split)
+            val share = LETTERS * letterWidth(out, q, split)
+            give += share
+            if (share > 0.0) { lastSeg = q; lastShare = share }
             if (q < e && out.segSpace[q] > 0f) spaces += out.segSpace[q] * (if (free > 0f) STRETCH else SHRINK)
         }
         if (give <= 0.0 || free == 0f) return 0f
-        val part = (free / (spaces + give)).coerceIn(-1.0, 1.0)
+        val part = if (spaces > 0.0) (free / (spaces + give)).coerceIn(-1.0, 1.0) else {
+            // With no space to take the rest, the letters take all of `free` between them, the spacing after the last
+            // letter (its share over its word's letters) left out, as it moves no ink; they may close up as far as the fit
+            // counted on them (all of `give`), so a line the fit closed up ends at its edge.
+            val word = out.segWord[lastSeg]
+            val inner = give - lastShare / maxOf(1, words.g1[word] - words.g0[word])
+            if (inner > 0.0) (free / inner).coerceIn(-give / inner, 1.0) else 0.0
+        }
         var took = 0f
         var last = 0f
         for (q in s..e) {
@@ -673,10 +710,15 @@ class Paragraph(private val words: WordCache, private val breaks: BreakFinder, p
         return if (word < 0 || segFixed[s - firstSeg - split]) 0.0 else words.advance[word].toDouble() * out.segSize[s]
     }
 
+    /** Whether c is a letter: a to z and A to Z, and the rest of ASCII, answered without the letter tables. */
+    private fun letter(c: Char): Boolean = c in 'a'..'z' || c in 'A'..'Z' || (c >= '\u0080' && c.isLetter())
+
     /** Whether a word's letters may be spaced apart: not with marks on them, nor right to left (joined letters would part). */
     private fun spaceable(from: Int, to: Int): Boolean {
         for (i in from until to) {
             val c = buf[i]
+            // No mark and no right-to-left letter comes before U+0300, so most words ask no table at all.
+            if (c < '\u0300') continue
             if (Bidi.isRtl(c)) return false
             when (Character.getType(c).toByte()) {
                 Character.NON_SPACING_MARK, Character.ENCLOSING_MARK, Character.COMBINING_SPACING_MARK -> return false

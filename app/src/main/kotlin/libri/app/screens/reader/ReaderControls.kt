@@ -2,12 +2,13 @@ package libri.app.screens.reader
 
 import libri.app.shell.MainActivity
 import libri.core.reader.PageDirection
+import libri.core.reader.keepsScreenOn
 
 /** Keep-awake, orientation, brightness, and the volume and page keys, as the settings say. */
 internal fun ReaderScreen.applyControls() {
     val s = app.settings
     val sys = app.platform.system
-    sys.keepScreenOn(s.keepScreenOn)
+    sys.keepScreenOn(keepsScreenOn(s))
     sys.setOrientation(s.orientation)
     sys.setBrightness(s.brightness?.toFloat() ?: -1f)
     sys.volumeKeys(if (s.volumeKeys) { up -> turn(if (up == s.volumeUpForward) 1 else -1) } else null)
@@ -28,6 +29,6 @@ private fun ReaderScreen.pageKey(k: MainActivity.PageKey): Boolean {
 }
 
 private fun ReaderScreen.turn(direction: Int) {
-    if (bars.shown) showBars(false)
+    hideBars()
     page.turn(direction)
 }

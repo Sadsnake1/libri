@@ -14,8 +14,6 @@ import kotlin.math.max
  */
 internal class PlayerBody(
     context: Context, private val box: DeckPanel, private val game: View, private val back: View,
-    /** The height of the cover's progress pill, in px: the way back stands above it. */
-    private val coverPill: () -> Int,
 ) : ViewGroup(context) {
     /** The way back stands at the cover's bottom (else over the chapter's name), as last measured. */
     private var backOnCover = true
@@ -59,7 +57,7 @@ internal class PlayerBody(
         // The way back on the cover only if it fits inside the cover and its margin; else over the chapter's name.
         val s = box.coverSide
         back.measure(MeasureSpec.makeMeasureSpec(s, MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(s, MeasureSpec.AT_MOST))
-        backOnCover = back.measuredWidth <= s + 2 * coverPad && back.measuredHeight + backLift + coverPill() <= s
+        backOnCover = back.measuredWidth <= s + 2 * coverPad && back.measuredHeight + backLift <= s
         if (!backOnCover) back.measure(MeasureSpec.makeMeasureSpec(nameWide(), MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
         // An exact height is taken whole, the deck in its middle; else as tall as the deck and padding.
         val content = paddingTop + paddingBottom + max(0, box.measuredHeight - 2 * r)
@@ -81,12 +79,12 @@ internal class PlayerBody(
         game.layout(gx, gy, gx + game.measuredWidth, gy + game.measuredHeight)
         val bw = back.measuredWidth
         val bh = back.measuredHeight
-        // Centered at the cover's bottom above its pill, or on the chapter's name.
+        // Centered at the cover's bottom, or on the chapter's name.
         val name = box.line.getChildAt(NAME)
         val nameLeft = x + box.rowsLeft + (name?.left ?: 0)
         val nameTop = y + box.line.top + (name?.top ?: 0)
         val bx = if (backOnCover) gx + (box.coverSide - bw) / 2 else nameLeft + (nameWide() - bw) / 2
-        val by = if (backOnCover) gy + box.coverSide - backLift - coverPill() - bh else nameTop + ((name?.height ?: box.line.height) - bh) / 2
+        val by = if (backOnCover) gy + box.coverSide - backLift - bh else nameTop + ((name?.height ?: box.line.height) - bh) / 2
         back.layout(bx, by, bx + bw, by + bh)
     }
 }

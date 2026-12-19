@@ -8,6 +8,9 @@ import kotlin.math.roundToInt
 
 /** Reads a style sheet into rules. Forgiving, as browsers are: what it cannot read it skips, to the next `;` or `}`. */
 class CssParser(private val names: Interner) {
+    /** Counts what is dropped, when set (`desk sweep` sets one); the reader leaves it null. */
+    @JvmField var tally: CssTally? = null
+
     /** Parses `css`, the sheet at `path` inside the book (fonts and imports resolve against it), into `into`. */
     fun parse(css: String, path: String, into: StyleSheet) {
         block(stripComments(css), path, into)
@@ -55,6 +58,7 @@ class CssParser(private val names: Interner) {
                     head.startsWith("@font-face") -> fontFace(body, path, into)
                     head.startsWith("@media") -> if (mediaApplies(head.substring(6))) block(body, path, into, depth + 1)
                     head.startsWith("@supports") -> block(body, path, into, depth + 1)
+                    else -> tally?.droppedRule(head.substringBefore(' ').substringBefore('{'))
                 }
                 i = close + 1
                 continue
@@ -67,7 +71,9 @@ class CssParser(private val names: Interner) {
             if (decls.isNotEmpty()) {
                 val shared = decls.toTypedArray()
                 for (one in css.substring(i, open).split(',')) {
-                    val selector = Selector.parse(one, names) ?: continue
+                    val selector = Selector.parse(one, names)
+                    tally?.selector(one, selector)
+                    if (selector == null) continue
                     into.rules.add(Rule(selector, shared, into.origin))
                 }
             }
@@ -81,7 +87,7 @@ class CssParser(private val names: Interner) {
             "margin", "padding" -> {
                 val parts = lower.split(' ', '\t', '\n').filter { it.isNotEmpty() }
                 val base = if (name == "margin") Prop.MARGIN_TOP else Prop.PADDING_TOP
-                val picks = sidePicks(parts.size) ?: return
+                val picks = sidePicks(parts.size) ?: run { tally?.unreadValue(name); return }
                 // A margin may be auto (`margin: 0 auto` centers a block with a width); a padding may not.
                 for (side in 0..3) {
                     val part = parts[picks[side]]
@@ -140,7 +146,7 @@ class CssParser(private val names: Interner) {
             }
             else -> {
                 val prop = Prop.of(name)
-                if (prop < 0) return
+                if (prop < 0) { tally?.unknownProperty(name); return }
                 if (lower == "inherit") { out.add(Decl(prop, Decl.INHERIT, 0f, 0, null, important)); return }
                 val decl = when (prop) {
                     Prop.FONT_FAMILY -> Decl(prop, Decl.TEXT, 0f, 0, value, important)
@@ -152,12 +158,12 @@ class CssParser(private val names: Interner) {
                         lower.toFloatOrNull()?.let { Decl(prop, Decl.NUMBER, it, 0, null, important) } ?: length(prop, lower, important) ?: keyword(prop, lower, important)
                     Prop.MARGIN_TOP, Prop.MARGIN_RIGHT, Prop.MARGIN_BOTTOM, Prop.MARGIN_LEFT, Prop.PADDING_TOP, Prop.PADDING_RIGHT,
                     Prop.PADDING_BOTTOM, Prop.PADDING_LEFT, Prop.TEXT_INDENT, Prop.LETTER_SPACING, Prop.WORD_SPACING, Prop.WIDTH,
-                    Prop.HEIGHT, Prop.MAX_WIDTH, Prop.VERTICAL_ALIGN, Prop.TOP, Prop.BOTTOM -> length(prop, lower, important) ?: keyword(prop, lower, important)
+                    Prop.HEIGHT, Prop.MAX_WIDTH, Prop.VERTICAL_ALIGN, Prop.TOP, Prop.BOTTOM, Prop.LEFT -> length(prop, lower, important) ?: keyword(prop, lower, important)
                     // Values of several words in any order (`underline dotted`, `solid underline`): the first word known.
                     Prop.TEXT_DECORATION, Prop.LIST_STYLE_TYPE -> lower.split(' ', '\t', '\n').firstNotNullOfOrNull { keyword(prop, it, important) }
                     else -> keyword(prop, lower.substringBefore(' '), important)
                 }
-                if (decl != null) out.add(decl)
+                if (decl != null) out.add(decl) else tally?.unreadValue(name)
             }
         }
     }

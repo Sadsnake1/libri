@@ -3,16 +3,15 @@ package libri.app.screens.reader
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.drawable.ColorDrawable
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import libri.app.kit.ActionRow
@@ -23,6 +22,7 @@ import libri.app.kit.IconTap
 import libri.app.kit.Key
 import libri.app.kit.Label
 import libri.app.kit.ListRow
+import libri.app.kit.PageScrollView
 import libri.app.kit.SheetTabs
 import libri.app.kit.Slider
 import libri.app.kit.Strings
@@ -40,7 +40,6 @@ import libri.app.page.PicturePages
 import libri.app.shell.Sheet
 import libri.core.model.Bookmark
 import libri.core.model.Highlight
-import libri.core.reader.HIGHLIGHT_CSS
 import libri.engine.book.BookPicture
 import libri.engine.book.ContentsEntry
 
@@ -50,8 +49,6 @@ interface ContentsHost {
     val chapterNow: Int
     /** The entry read now, when known by its place (a file can hold many); -1 to go by [chapterNow]. */
     val entryNow: Int get() = -1
-    /** A row for the book's first page before its own contents, or null. */
-    val startEntry: ContentsEntry? get() = null
     fun goToEntry(entry: ContentsEntry)
     val bookmarks: List<Bookmark>
     val highlights: List<Highlight>
@@ -70,8 +67,8 @@ interface ContentsHost {
     val fractionNow: Double
     /** Where the way back goes, a tick on the track; null for none. */
     val wasAtShare: Double? get() = null
-    /** The track being dragged (null when let go where it started). */
-    fun seeking(fraction: Double?)
+    /** The track being dragged, at a share of the book. */
+    fun seeking(fraction: Double)
     fun seek(fraction: Double)
     fun chapterStep(way: Int)
     val canPrevious: Boolean
@@ -104,7 +101,6 @@ private class TextContents(private val screen: ReaderScreen) : ContentsHost {
     override val chapterNow: Int get() = screen.chapterNow
     override val entryNow: Int get() = screen.entryNow
     override fun goToEntry(entry: ContentsEntry) { if (entry.chapter >= 0) screen.goToEntry(screen.entries.indexOf(entry)) }
-    override val startEntry: ContentsEntry? get() = screen.startEntry
     override val bookmarks: List<Bookmark> get() = screen.marks.bookmarks
     override val highlights: List<Highlight> get() = screen.marks.highlights
     override fun removeBookmark(id: String) = screen.marks.removeBookmark(id)
@@ -115,7 +111,7 @@ private class TextContents(private val screen: ReaderScreen) : ContentsHost {
     override val bookAuthor: String get() = screen.bookAuthor
     override val fractionNow: Double get() = screen.fractionNow
     override val wasAtShare: Double? get() = screen.wayBack
-    override fun seeking(fraction: Double?) = screen.seeking(fraction)
+    override fun seeking(fraction: Double) = screen.seeking(fraction)
     override fun seek(fraction: Double) = screen.seek(fraction)
     override fun chapterStep(way: Int) = screen.chapterStep(way)
     override val canPrevious: Boolean get() = screen.canPreviousChapter
@@ -135,10 +131,14 @@ private class TextContents(private val screen: ReaderScreen) : ContentsHost {
 internal fun captionOf(alt: String): String {
     val a = alt.trim()
     if (a.isEmpty()) return ""
-    if (Regex("^(images?|img|pictures?|figures?|fig\\.?|cover|illustrations?|photos?|graphics?|plates?)\\s*\\d*$", RegexOption.IGNORE_CASE).matches(a)) return ""
-    if (Regex("\\.(jpe?g|png|gif|svg|webp)$", RegexOption.IGNORE_CASE).containsMatchIn(a)) return ""
+    if (PLAIN_NAME.matches(a)) return ""
+    if (FILE_NAME.containsMatchIn(a)) return ""
     return a
 }
+
+/** Alt text that only names a picture ("image 3", "fig. 2", "cover"), and alt text that is a file's name. */
+private val PLAIN_NAME = Regex("^(images?|img|pictures?|figures?|fig\\.?|cover|illustrations?|photos?|graphics?|plates?)\\s*\\d*$", RegexOption.IGNORE_CASE)
+private val FILE_NAME = Regex("\\.(jpe?g|png|gif|svg|webp)$", RegexOption.IGNORE_CASE)
 
 /**
  * Contents, a drawer from the left: the book's head with a draggable progress track, tabs for
@@ -151,7 +151,7 @@ class ContentsSheet(private val screen: ContentsHost) : Sheet() {
 
     private var tab = CHAPTERS
     private lateinit var list: LinearLayout
-    private lateinit var scroll: ScrollView
+    private lateinit var scroll: PageScrollView
     private lateinit var place: Label
     private lateinit var previous: Key
     private lateinit var next: Key
@@ -169,7 +169,10 @@ class ContentsSheet(private val screen: ContentsHost) : Sheet() {
         // The head goes on a short window, so the list keeps room for several rows.
         val head = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; clipChildren = false; clipToPadding = false }
         panel.addView(head, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        head.addView(Label(context, Tokens.TITLE, 600, serif = true).oneLine().apply { text = screen.bookTitle })
+        // With E-ink on nothing scrolls to show the rest of a long title: it wraps to a second line.
+        val title = Label(context, Tokens.TITLE, 600, serif = true).apply { text = screen.bookTitle }
+        if (Tokens.still) title.apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END } else title.oneLine()
+        head.addView(title)
         val read = (screen.fractionNow.coerceIn(0.0, 1.0) * 100).roundToInt()
         val meta = Label(context, Tokens.SMALL, muted = true).oneLine().apply { text = Strings.Reader.readSoFar(screen.bookAuthor, read) }
         head.addView(meta, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Tokens.dp(context, 4f) })
@@ -198,7 +201,8 @@ class ContentsSheet(private val screen: ContentsHost) : Sheet() {
             clipChildren = false
             setPadding(0, Tokens.dp(context, Tokens.S3), 0, Tokens.dp(context, Tokens.S3))
         }
-        scroll = ScrollView(context).apply {
+        // With E-ink on it turns by the page, by its own foot (below) on every tab: no mark in its corner.
+        scroll = PageScrollView(context).apply {
             showScrollBar(this)
             addView(list)
         }
@@ -213,11 +217,15 @@ class ContentsSheet(private val screen: ContentsHost) : Sheet() {
         foot.middle(place)
         foot.item(next)
         foot.paint()
-        panel.addView(foot, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+        // With E-ink on the foot is the list's pager, as every paged list's is: the chapter keys go (the row under the one
+        // outlined is the next chapter), and the place they showed is the row outlined.
+        val footShown: View = if (Tokens.still) scroll.foot() else foot
+        panel.addView(footShown, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = Tokens.dp(context, Tokens.S3)
             bottomMargin = Tokens.dp(context, Tokens.S6)
         })
-        scrollToLines(scroll, over = { tabs.airUnder }, under = { Tokens.dp(context, Tokens.S3) + foot.airOver }, watch = listOf(foot))
+        val footAir = { if (Tokens.still) 0 else foot.airOver }
+        scrollToLines(scroll, over = { tabs.airUnder }, under = { Tokens.dp(context, Tokens.S3) + footAir() }, watch = listOf(footShown))
         showPlace()
         fill()
         return panel
@@ -309,7 +317,9 @@ class ContentsSheet(private val screen: ContentsHost) : Sheet() {
         body.post {
             if (run != pagesRun) return@post
             val row = cells.getOrNull(now)?.parent as? View
-            if (row != null) scroll.scrollTo(0, (row.top - (scroll.height - row.height) / 2).coerceAtLeast(0))
+            if (row != null) {
+                if (Tokens.still) scroll.showPageOf(row.top) else scroll.scrollTo(0, (row.top - (scroll.height - row.height) / 2).coerceAtLeast(0))
+            }
             make()
         }
     }
@@ -537,7 +547,7 @@ class ContentsSheet(private val screen: ContentsHost) : Sheet() {
         body.post {
             val row = currentRow ?: return@post
             val top = (row.parent as? View)?.takeIf { it !== body }?.top ?: row.top
-            scroll.scrollTo(0, (top - Tokens.dp(context, Tokens.ROW) * 2).coerceAtLeast(0))
+            if (Tokens.still) scroll.showPageOf(top) else scroll.scrollTo(0, (top - Tokens.dp(context, Tokens.ROW) * 2).coerceAtLeast(0))
         }
     }
 
@@ -575,7 +585,7 @@ class ContentsSheet(private val screen: ContentsHost) : Sheet() {
         val where =
             Strings.Marks.where(chapter.ifEmpty { if (bookmark != null) Strings.Marks.BOOKMARK else Strings.Marks.HIGHLIGHT }, (fraction.coerceIn(0.0, 1.0) * 100).roundToInt())
         val lead = if (bookmark != null) Icon.Bookmark.drawable(c, p.accent, 14f, solid = true)
-        else ColorDrawable(parse(HIGHLIGHT_CSS[highlight!!.color] ?: "#FFE04A"))
+        else ColorDrawable(highlightColor(highlight!!.color))
         val words = if (bookmark != null) screen.bookmarkWords(bookmark) else highlight!!.text
         return markRow(c, lead, where, words, 3, if (bookmark != null) Strings.Marks.DELETE_BOOKMARK else Strings.Marks.DELETE_HIGHLIGHT, {
             host.sheets.close()
@@ -591,8 +601,6 @@ class ContentsSheet(private val screen: ContentsHost) : Sheet() {
             }
         }
     }
-
-    private fun parse(hex: String): Int = try { Color.parseColor(hex) } catch (e: IllegalArgumentException) { Color.YELLOW }
 
     private companion object {
         /** Below this height the drawer leaves its head out. */

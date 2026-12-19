@@ -60,23 +60,23 @@ class PhoneVoice private constructor(private val engine: OfflineVoice, val voice
          * does not answer or has none. Blocks; never on the main thread.
          */
         fun open(app: App, language: String, wanted: String? = null, folder: String = FOLDER): PhoneVoice? {
-            val made = AtomicReference<OfflineVoice?>(null)
+            val lock = Any()
+            var made: OfflineVoice? = null
+            var late = false
             val answered = AtomicReference<Boolean?>(null)
             val ready = CountDownLatch(1)
             app.threads.main {
-                made.set(OfflineVoice(app) { ok -> answered.set(ok); ready.countDown() })
+                // Not made once the wait below has given up: nothing would close it.
+                synchronized(lock) { if (!late) made = OfflineVoice(app) { ok -> answered.set(ok); ready.countDown() } }
             }
             ready.await(READY_MS, TimeUnit.MILLISECONDS)
-            val engine = made.get() ?: return null
+            val engine = synchronized(lock) { late = true; made } ?: return null
             if (answered.get() != true) { engine.close(); return null }
             val voices = engine.offlineVoices(language)
             val voice = voices.firstOrNull { it.name == wanted } ?: voices.firstOrNull()
             if (voice == null) { engine.close(); return null }
             return PhoneVoice(engine, voice, File(app.cacheDir, folder))
         }
-
-        /** Whether the phone has an offline voice for `language` now. Blocks; never on the main thread. */
-        fun has(app: App, language: String): Boolean = open(app, language)?.also { it.close() } != null
     }
 }
 
@@ -99,6 +99,8 @@ class LaterVoice(private val app: App, private val language: String, val name: S
             // The voice by its name only: open() falls back to the best one, which is the voice the pairing began with.
             PhoneVoice.open(app, language, name, folder)?.let { if (it.voice.name == name) it else { it.close(); null } }.also { opened = it }
         }
+        // Stopped while it was opened: [stop] found no voice to stop.
+        if (stopped) return ShortArray(0)
         return v?.read(sentence) ?: ShortArray(0)
     }
 

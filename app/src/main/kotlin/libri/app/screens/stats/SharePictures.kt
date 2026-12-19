@@ -162,14 +162,21 @@ object SharePictures {
     /** An audiobook's headphones in a corner pill `tagH` px high inside; nothing when it does not fit the width. */
     fun headphonesPill(context: Context, canvas: Canvas, look: Look, x: Float, y: Float, w: Float, h: Float, tagH: Float, s: Float) {
         if (tagH * HEADPHONES_WIDE + 2 * s > w) return
-        val size = tagH * 0.64f
         val inside = cornerPill(canvas, look, x, y, w, h, tagH * HEADPHONES_WIDE, tagH, s)
+        headphones(context, canvas, look, inside.centerX(), inside.centerY(), tagH * HEADPHONES_SIZE)
+    }
+
+    /** The headphones `size` px square, centered on cx, cy: in their own pill, or after the stars in theirs. */
+    fun headphones(context: Context, canvas: Canvas, look: Look, cx: Float, cy: Float, size: Float) {
         val d = Icon.Listen.drawable(context, look.fg)
-        val left = (inside.centerX() - size / 2).toInt()
-        val top = (inside.centerY() - size / 2).toInt()
+        val left = (cx - size / 2).toInt()
+        val top = (cy - size / 2).toInt()
         d.setBounds(left, top, left + size.toInt(), top + size.toInt())
         d.draw(canvas)
     }
+
+    /** The headphones' size against a tag's height. */
+    const val HEADPHONES_SIZE = 0.64f
 
     fun pictureCover(canvas: Canvas, look: Look, c: Loaded, x: Float, y: Float, w: Float, h: Float, made: MadeCoverPainter) {
         drawCover(canvas, look, c, x, y, w, h, made)
@@ -398,7 +405,6 @@ object SharePictures {
             BuiltInFont.BASKERVILLE -> variable(if (italic) "fonts/LibreBaskerville-Italic-latin.ttf" else "fonts/LibreBaskerville-latin.ttf")
             BuiltInFont.MERRIWEATHER -> variable(if (italic) "fonts/Merriweather-Italic-latin.ttf" else "fonts/Merriweather-latin.ttf")
             BuiltInFont.LEXEND -> variable("fonts/Lexend.ttf")
-            BuiltInFont.LIBRON -> plain("Libron")
             BuiltInFont.READERLY -> plain("Readerly")
             BuiltInFont.PHONE -> Typeface.create(Typeface.DEFAULT, weight, italic)
             // A fonts-folder family: its face for names, at the weight and slant asked.

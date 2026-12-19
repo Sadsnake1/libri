@@ -16,8 +16,6 @@ const val DEXONLINE_NAME = "dexonline.ro"
 private const val MAX_SOURCES = 6
 private const val TIMEOUT_MS = 8000L
 
-private fun escapeText(s: String): String = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
 /** dexonline's parsed JSON as one block: each dictionary's name as a label, its definition under it. */
 fun dexonlineMarkup(json: Any?): String? {
     val defs = (json as? Map<*, *>)?.get("definitions") as? List<*> ?: return null
@@ -30,7 +28,7 @@ fun dexonlineMarkup(json: Any?): String? {
         val source = (definition["sourceName"] as? String)?.trim() ?: ""
         if (source in seen) continue
         seen.add(source)
-        parts.add("<dt>${escapeText(source.ifEmpty { "Definiție" })}</dt><dd>$html</dd>")
+        parts.add("<dt>${escapeHtml(source.ifEmpty { "Definiție" })}</dt><dd>$html</dd>")
         if (parts.size >= MAX_SOURCES) break
     }
     return if (parts.isNotEmpty()) "<dl>${parts.joinToString("")}</dl>" else null

@@ -47,35 +47,42 @@ fun withHalfLook(
 fun withHalfReset(s: AppSettings, night: Boolean): AppSettings {
     val own = if (night) NIGHT_THEME else DAY_THEME
     val built = if (night) DEFAULT_SETTINGS.nightTheme else DEFAULT_SETTINGS.dayTheme
-    val on = s.theme == (if (night) s.nightTheme else s.dayTheme)
-    return s.copy(
-        themes = s.themes.filter { it.id != own },
-        dayTheme = if (night) s.dayTheme else built,
-        nightTheme = if (night) built else s.nightTheme,
-        theme = if (on) built else s.theme,
-    )
+    return withHalfOn(s, night, built, s.themes.filter { it.id != own })
 }
 
 /**
- * The E-ink switch. On: the day half takes White's colors at full strength, no paper, ink or edges, put on the
- * page with the app's day look, and keepScreenOn off. Off: only the switch changes.
+ * The E-ink switch. On: the day half takes pure white and pure black ([STILL_PAPER], [STILL_TEXT]) at full strength, no
+ * paper, ink or edges, put on the page with the app's day look. The night half is left as it is. Off: the day page
+ * stays, so a reader who turned it on before keeps the day page it gave them until they turn it off and on. Keep the
+ * screen on is left as the reader set it both ways: E-ink only stops it being followed ([keepsScreenOn]).
  */
 fun withStillScreen(s: AppSettings, on: Boolean): AppSettings {
     if (!on) return s.copy(stillScreen = false)
-    val white = BUILT_IN_THEMES.first { it.id == "light" }
     val plain = withHalfTheme(s, night = false) { base ->
-        base.copy(bg = white.bg, fg = white.fg, paper = "none", ink = "none", vignette = 0, textOpacity = 100)
+        base.copy(bg = STILL_PAPER, fg = STILL_TEXT, paper = "none", ink = "none", vignette = 0, textOpacity = 100)
     }
-    return withHalf(plain, night = false).copy(stillScreen = true, keepScreenOn = false, uiNight = false)
+    return withHalf(plain, night = false).copy(stillScreen = true, uiNight = false)
 }
+
+/** Whether the screen is kept on while reading: as the reader set Keep the screen on, and never with E-ink on. */
+fun keepsScreenOn(s: AppSettings): Boolean = s.keepScreenOn && !s.stillScreen
+
+/** The day page E-ink puts on, pure white and pure black: a panel shows White's near-white and near-black a step off. */
+private const val STILL_PAPER = "#ffffff"
+private const val STILL_TEXT = "#000000"
 
 /** The half made the reader's own theme from the one it was, with `edit` done to it. */
 private fun withHalfTheme(s: AppSettings, night: Boolean, edit: (ReadingTheme) -> ReadingTheme): AppSettings {
     val id = if (night) NIGHT_THEME else DAY_THEME
     val next = edit(halfTheme(s, night)).copy(id = id, name = if (night) "Night" else "Day", builtIn = false)
+    return withHalfOn(s, night, id, s.themes.filter { it.id != id } + next)
+}
+
+/** `themes`, and the half's theme now `id`, on the page in its place if the half was. */
+private fun withHalfOn(s: AppSettings, night: Boolean, id: String, themes: List<ReadingTheme>): AppSettings {
     val on = s.theme == (if (night) s.nightTheme else s.dayTheme)
     return s.copy(
-        themes = s.themes.filter { it.id != id } + next,
+        themes = themes,
         dayTheme = if (night) s.dayTheme else id,
         nightTheme = if (night) id else s.nightTheme,
         theme = if (on) id else s.theme,

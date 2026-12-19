@@ -1,6 +1,7 @@
 package libri.engine.book
 
 import libri.engine.css.CssParser
+import libri.engine.css.CssTally
 import libri.engine.css.EngineSheet
 import libri.engine.css.Key
 import libri.engine.css.StyleSet
@@ -48,17 +49,30 @@ class BookSession(
     // A chapter's own <style> sheets, parsed once, by the chapter's path and the sheet's text.
     private val chapterSheets = HashMap<String, StyleSheet>()
     private val picturePaths = HashMap<Long, String>()
+    /** Where the book's own contents point inside each chapter (null: its start), for a drop cap ([Layouter.contentsAt]). */
+    private val contentsAt = HashMap<Int, List<String?>>()
+
+    private fun contentsIn(chapter: Int): List<String?> = contentsAt.getOrPut(chapter) {
+        if (book.contentsOwn) book.contents().filter { it.chapter == chapter }.map { it.fragment } else emptyList()
+    }
+
+    /** Each chapter's blocks of verse, their lines in em ([Layouter.verseLines]): measured at its first layout, not at each. */
+    private val verseLines = HashMap<Int, HashMap<Long, FloatArray>>()
 
     /** For measuring only: sets every paragraph by first fit. The reader never sets it. */
     var firstFitOnly: Boolean
         get() = paragraph.firstFitOnly
         set(value) { paragraph.firstFitOnly = value }
 
+    /** Counts what the book's sheets drop, when set (`desk sweep` sets one): see [CssTally]. */
+    var cssTally: CssTally?
+        get() = cssParser.tally
+        set(value) { cssParser.tally = value }
+
     /** What the last [layout] spent, in ms, by step. */
     val timing = Timing()
 
     class Timing {
-        @JvmField var read = 0.0
         @JvmField var parse = 0.0
         @JvmField var styles = 0.0
         @JvmField var layout = 0.0
@@ -68,8 +82,10 @@ class BookSession(
 
         /** How many paragraphs total fit could not set. */
         @JvmField var firstFit = 0
+
+        /** How many paragraphs total fit set at each of its three tries: without hyphens, with them, with looser limits. */
+        @JvmField val tries = IntArray(3)
         @JvmField var paginate = 0.0
-        val total: Double get() = read + parse + styles + layout + paginate
     }
 
     /**
@@ -84,7 +100,6 @@ class BookSession(
         try {
             var t = System.nanoTime()
             val dom = tree ?: book.chapterTree(chapter, names)
-            timing.read = 0.0
             timing.parse = since(t); t = System.nanoTime()
             val path = book.chapterPath(chapter)
             val set = styleSetFor(dom, path, spec)
@@ -93,11 +108,13 @@ class BookSession(
             into.dom = dom
             paragraph.nanos = 0L
             paragraph.fellBack = 0
+            paragraph.settledBy.fill(0)
             paragraph.language = spec.language
             val html = dom.child(0, Name.HTML)
             val body = if (html > 0) dom.child(html, Name.BODY) else -1
             if (body > 0) {
                 val styler = Styler(set, fonts, cssParser, spec.fontSize)
+                styler.pageHeight = spec.height
                 if (spec.libriSetting) styler.headingCaps = FloatArray(6) { LayoutSpec.HEADING_SIZES[minOf(it, LayoutSpec.HEADING_SIZES.size - 1)] * spec.fontSize }
                 fonts.readerFamily = spec.family
                 val root = styler.root(fonts.family(spec.family))
@@ -105,11 +122,14 @@ class BookSession(
                 if (rightToLeft(spec.language)) root.direction = Key.RTL
                 val htmlStyle = styler.style(dom, html, root, spec.width)
                 val bodyStyle = styler.style(dom, body, htmlStyle, spec.width)
+                val pointedAt = lazy(LazyThreadSafetyMode.NONE) { HiddenNotes.fragments(dom, path) }
                 var from = startParagraph
                 var fromNode = startNode
                 while (true) {
-                    val layouter = Layouter(dom, styler, fonts, paragraph, Pictures(chapter, path), spec, into, firstFile = chapter == 0)
+                    val layouter = Layouter(dom, styler, fonts, paragraph, Pictures(chapter, path), spec, into, pointedAt, firstFile = chapter == 0)
                     layouter.halt = halt
+                    layouter.verseLines = verseLines.getOrPut(chapter) { HashMap() }
+                    if (spec.dropCaps) layouter.contentsAt = contentsIn(chapter)
                     layouter.startParagraph = from
                     layouter.startNode = fromNode
                     layouter.stopAtHeight = stopAtHeight
@@ -127,6 +147,7 @@ class BookSession(
             timing.layout = since(t); t = System.nanoTime()
             timing.lines = paragraph.nanos / 1e6
             timing.firstFit = paragraph.fellBack
+            paragraph.settledBy.copyInto(timing.tries)
             Pager.paginate(into, spec.height)
             timing.paginate = since(t)
         } finally {

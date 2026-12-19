@@ -14,6 +14,7 @@ import libri.app.kit.Tokens
 import libri.app.page.PictureQueue.Job
 import libri.app.platform.Pictures
 import libri.app.shell.Threads
+import libri.core.reader.ContentBox
 import libri.core.reader.PageFit
 import libri.core.reader.PageMove
 import libri.core.reader.PictureLayout
@@ -209,10 +210,15 @@ abstract class PicturePages(protected val tiles: TileCache, protected val thread
 
     override fun has(offset: Int): Boolean = spreadAt(offset) != null && (offset == 0 || move == PageMove.TURN)
 
-    /** With E-ink on (one paint per page) a turn waits for every picture of its spread; otherwise never. */
+    /**
+     * With E-ink on (one paint per page) a turn waits for every picture of its spread, and fitted to content for the
+     * prints that size its pages, theirs and their neighbors' (ContentBox.settled), or the page would be shown again at
+     * another size when one is measured; otherwise never.
+     */
     override fun ready(offset: Int): Boolean {
         if (!Tokens.still) return true
         val k = spreadAt(offset) ?: return true
+        if (byPrint && !ContentBox.settled(spreads[k], pageCount) { it in prints }) return false
         return spreads[k].all { i -> lastWidth[i]?.let { w -> tiles.get(i, w, 0) != null } == true }
     }
 
@@ -250,13 +256,16 @@ abstract class PicturePages(protected val tiles: TileCache, protected val thread
         if (move != PageMove.TURN) return
         stopMoving()
         marks.foundPage = -1
-        // The zoom and the side in view are kept from page to page, starting at the page's own top.
+        // The zoom and the side in view are kept from page to page, starting at the page's own top; with E-ink, by
+        // parts, at the first part going on and the last going back.
+        val forward = k > current
         val keptZoom = zoom
         val keptX = offX
         current = k
         details.clear()
         layoutSpread()
         if (keptZoom > 1.01f) { zoom = keptZoom; offX = keptX; offY = slots.minOfOrNull { it.box.top } ?: 0f; clamp() } else zoom = 1f
+        landOnPart(forward)
         page = spreads[current].minOrNull() ?: 0
         plan()
         listener?.onReady(0)
@@ -388,7 +397,7 @@ abstract class PicturePages(protected val tiles: TileCache, protected val thread
     internal fun plan() {
         jobs.clear()
         // The cleared queue held the sharp parts: ask again.
-        if (zoom > 1.01f) sharpenLater()
+        if (zoomed) sharpenLater()
         // Look-ahead stops at the cache's size, or it would evict a page on screen; the screen is always asked for.
         var room = tiles.bytes
         fun askIf(slot: Slot, priority: Int, shown: Boolean) {
@@ -399,6 +408,9 @@ abstract class PicturePages(protected val tiles: TileCache, protected val thread
             ask(slot.page, w, h, priority)
         }
         if (move == PageMove.TURN) {
+            // Fitted to content, the prints first: each page's size on screen follows from them and its neighbors', so the
+            // spread before the one behind is measured too.
+            if (byPrint) for (step in intArrayOf(0, 1, 2, -1, -2)) spreads.getOrNull(current + step)?.forEach { measure(it) }
             for ((n, step) in intArrayOf(0, 1, 2, -1).withIndex()) {
                 val k = current + step
                 if (k !in spreads.indices) continue
@@ -414,6 +426,61 @@ abstract class PicturePages(protected val tiles: TileCache, protected val thread
 
     /** Short of memory: the sharp parts go until the next rest. */
     open fun trimMemory() { details.clear() }
+
+    // ---- fit to content: each page's print, measured once ----
+
+    /** Turned pages fitted to their print (PageFit.CONTENT); scrolled, the fit is the height's. */
+    internal val byPrint: Boolean get() = fit == PageFit.CONTENT && move == PageMove.TURN
+
+    /** Each page's print as page fractions (ContentBox), kept while the book is open; a page not yet measured has none. */
+    internal val prints = HashMap<Int, FloatArray>()
+    private val measuring = HashSet<Int>()
+
+    /**
+     * Measures page `i`'s print on a picture of it [ContentBox.SIDE] px on its long side, made as the strip's are, unless
+     * known or under way. A page whose picture cannot be made is shown whole.
+     */
+    private fun measure(i: Int) {
+        if (i !in 0 until pageCount || i in prints || !measuring.add(i)) return
+        val nw = naturalWidth(i)
+        val nh = naturalHeight(i)
+        val aspect = if (nw > 0 && nh > 0) nh.toFloat() / nw else aspect(i)
+        val side = ContentBox.SIDE.toFloat()
+        val w = max(1, (if (aspect >= 1f) side / aspect else side).roundToInt())
+        val h = max(1, (if (aspect >= 1f) side else side * aspect).roundToInt())
+        work(Runnable {
+            var box: FloatArray? = null
+            if (!jobs.closed) try {
+                val small = makeSmall(i, w, h)
+                if (small != null) {
+                    box = ContentBox.measure(grays(small), small.width, small.height)
+                    small.recycle()
+                }
+            } catch (e: Exception) {
+                // Shown whole, as a page with nothing to leave off.
+            } catch (e: OutOfMemoryError) {
+                // The same, and the memory is let go with the picture.
+            }
+            val found = box ?: ContentBox.whole()
+            threads.main {
+                measuring.remove(i)
+                if (!jobs.closed) printCame(i, found)
+            }
+        })
+    }
+
+    /**
+     * A print measured: it sizes its page and the pages beside it. The screen is laid out again if what it shows
+     * changed, else the pictures ahead are asked for at their sizes now; with E-ink on, a turn waiting for it goes on.
+     */
+    private fun printCame(i: Int, box: FloatArray) {
+        prints[i] = box
+        if (!byPrint || !laidOut) return
+        val shown = laid?.boxes ?: return
+        if (!spreadLaid(current).boxes.contentEquals(shown)) { relayout(); return }
+        plan()
+        if (Tokens.still) for (o in intArrayOf(-1, 1)) if (showsPage(o, i)) listener?.onReady(o)
+    }
 
     // ---- the sharp part, after zooming in ----
 
@@ -436,9 +503,14 @@ abstract class PicturePages(protected val tiles: TileCache, protected val thread
         restLater = threads.later(REST_MS) { restLater = null; sharpen() }
     }
 
-    private fun sharpen() {
-        if (zoom <= 1.01f) { details.clear(); return }
+    /**
+     * Asks for the sharp part of each page in view past its picture; how many were asked for. A move waiting for its sharp
+     * parts (paintMoved) waits for these instead: the queue they were in was cleared.
+     */
+    private fun sharpen(): Int {
+        if (!zoomed) { details.clear(); if (sharpLeft > 0) sharpDone(); return 0 }
         val run = ++detailRun
+        var asked = 0
         val list = if (move == PageMove.TURN) slots else visibleRange().let { (a, b) -> slots.subList(a, b + 1) }
         // Scrolled, only the pages in view keep their sharp parts (up to 24 MB each).
         if (move != PageMove.TURN) { val shown = list.mapTo(HashSet()) { it.page }; details.keys.retainAll(shown) }
@@ -465,12 +537,70 @@ abstract class PicturePages(protected val tiles: TileCache, protected val thread
             val page = s.page
             val z = zoom
             val key = (page.toLong() shl 32) or 0x80000000L or (run.toLong() and 0x7FFFFFFF)
+            asked++
             jobs.queue(Job(key, PART, { makePart(page, x0, y0, x1, y1, max(1, w.roundToInt()), max(1, h.roundToInt())) }) { bitmap ->
-                if (bitmap == null || run != detailRun || zoom <= 1.01f) return@Job
-                details[page] = Detail(x0, y0, x1, y1, bitmap, z)
-                listener?.onReady(0)
+                val fresh = run == detailRun && zoomed
+                if (fresh && bitmap != null) details[page] = Detail(x0, y0, x1, y1, bitmap, z)
+                if (!sharpCame(run) && fresh && bitmap != null) listener?.onReady(0)
             })
         }
+        if (sharpLeft > 0) { sharpRun = run; sharpLeft = asked; if (asked == 0) sharpDone() }
+        return asked
+    }
+
+    // ---- E-ink: a move by parts or a zoom, painted once (PictureParts) ----
+
+    /** Called as a move by parts or a zoom is painted, so the page count's "Part 2 of 4" changes in the same paint. */
+    var onPart: (() -> Unit)? = null
+    /** Sharp parts a move still waits for, of detail run [sharpRun]; 0 when none waits. */
+    private var sharpLeft = 0
+    private var sharpRun = 0
+    private var sharpGiveUp: (() -> Unit)? = null
+
+    /**
+     * Paints what moved once, with its sharp parts: the paint waits for them, [SHARP_WAIT_MS] at most, and is made at once
+     * when none is needed.
+     */
+    internal fun paintMoved() {
+        restLater?.invoke()
+        restLater = null
+        sharpGiveUp?.invoke()
+        sharpGiveUp = null
+        sharpLeft = 0
+        val asked = sharpen()
+        if (asked == 0) { moved(); return }
+        sharpLeft = asked
+        sharpRun = detailRun
+        sharpGiveUp = threads.later(SHARP_WAIT_MS) { sharpGiveUp = null; if (sharpLeft > 0) sharpDone() }
+    }
+
+    /** A sharp part came (or failed) for detail run `run`: true when a move was waiting for it, painted with the last. */
+    private fun sharpCame(run: Int): Boolean {
+        if (sharpLeft == 0 || run != sharpRun) return false
+        if (--sharpLeft == 0) sharpDone()
+        return true
+    }
+
+    private fun sharpDone() {
+        sharpLeft = 0
+        sharpGiveUp?.invoke()
+        sharpGiveUp = null
+        moved()
+    }
+
+    private fun moved() {
+        onPart?.invoke()
+        listener?.onReady(0)
+    }
+
+    /** E-ink: the zoom set at once about a point (a double tap, a pinch as the fingers lift), on its nearest part. */
+    fun zoomStill(next: Float, focusX: Float, focusY: Float) {
+        if (!laidOut) return
+        stopMoving()
+        zoomAt(next.coerceIn(1f, maxZoom), focusX, focusY)
+        toNearestPart()
+        if (move != PageMove.TURN) updatePage()
+        paintMoved()
     }
 
     // ---- touches, as the screen passes them on ----
@@ -510,18 +640,20 @@ abstract class PicturePages(protected val tiles: TileCache, protected val thread
         zoomAbout((zoom * factor).coerceIn(1f, maxZoom), focusX, focusY)
     }
 
-    /** A double tap: eased in to [DOUBLE_TAP_ZOOM] about the tap, or back out about the middle. */
+    /** A double tap: eased in to [DOUBLE_TAP_ZOOM] about the tap, or back out about the middle; with E-ink, at once. */
     fun toggleZoom(x: Float, y: Float) {
         if (!laidOut) return
         val from = zoom
         val to = if (zoomed) 1f else min(DOUBLE_TAP_ZOOM, maxZoom)
         val fx = if (to < from) area.centerX() else x
         val fy = if (to < from) area.centerY() else y
+        if (Tokens.still) { zoomStill(to, fx, fy); return }
         animate(ZOOM_MS) { t -> zoomAbout(from + (to - from) * t, fx, fy) }
     }
 
     fun unzoom() {
         if (!zoomed) return
+        if (Tokens.still) { zoomStill(1f, area.centerX(), area.centerY()); return }
         val from = zoom
         animate(ZOOM_MS) { t -> zoomAbout(from + (1f - from) * t, area.centerX(), area.centerY()) }
     }
@@ -582,7 +714,8 @@ abstract class PicturePages(protected val tiles: TileCache, protected val thread
 
     fun clearFound() = marks.clearFound()
 
-    fun highlights(byPage: Map<Int, List<Pair<FloatArray, Int>>>) = marks.highlights(byPage)
+    /** `ink`: the color of the highlights' lines, E-ink by day (PageLight.line). */
+    fun highlights(byPage: Map<Int, List<PageLight>>, ink: Int) = marks.highlights(byPage, ink)
 
     fun highlightAt(x: Float, y: Float): Pair<Int, Int>? = marks.highlightAt(x, y)
 
@@ -623,6 +756,7 @@ abstract class PicturePages(protected val tiles: TileCache, protected val thread
         jobs.close()
         stopMoving()
         restLater?.invoke()
+        sharpGiveUp?.invoke()
         details.clear()
         tiles.clear()
     }
@@ -637,12 +771,30 @@ abstract class PicturePages(protected val tiles: TileCache, protected val thread
     }
 
     companion object {
+        /** A picture's pixels as grays, 0 black to 255 white, over white paper (a transparent pixel is paper). */
+        private fun grays(picture: Bitmap): IntArray {
+            val soft = if (picture.config == Bitmap.Config.HARDWARE) picture.copy(Bitmap.Config.ARGB_8888, false) ?: return IntArray(0) else picture
+            val w = soft.width
+            val h = soft.height
+            val px = IntArray(w * h)
+            soft.getPixels(px, 0, w, 0, 0, w, h)
+            if (soft !== picture) soft.recycle()
+            for (k in px.indices) {
+                val c = px[k]
+                val lum = (((c shr 16) and 0xFF) * 299 + ((c shr 8) and 0xFF) * 587 + (c and 0xFF) * 114) / 1000
+                px[k] = 255 - (255 - lum) * (c ushr 24) / 255
+            }
+            return px
+        }
+
         /** Priorities, lower first: the screen shown, its sharp part, the screens ahead. */
         private const val NOW = 0
         private const val PART = 1
         private const val AHEAD = 2
 
         private const val REST_MS = 40L
+        /** With E-ink, how long a move waits for its sharp parts before it is painted without them. */
+        private const val SHARP_WAIT_MS = 2000L
         private const val ZOOM_MS = 220L
         private const val STEP_MS = 260
         /** A scrolled step's share of a screen. */

@@ -80,7 +80,7 @@ class PdfScans(source: ByteSource) {
             if (f.name(node["Type"]) == "Page" || node["Kids"] == null) {
                 if (n >= pageCount) return false
                 val turn = f.number(r)?.toInt() ?: 0
-                val box = boxOf(f, PdfFile.Page(node, null, f.array(m), f.array(c), turn)) ?: return false
+                val box = f.shownBox(PdfFile.Page(node, null, f.array(m), f.array(c), turn)) ?: return false
                 val unit = f.number(node["UserUnit"])?.takeIf { it > 0 } ?: 1.0
                 var w = (box[2] - box[0]) * unit
                 var h = (box[3] - box[1]) * unit
@@ -113,7 +113,7 @@ class PdfScans(source: ByteSource) {
         if (page.rotate % 360 != 0) return null
         val user = f.number(page.dict["UserUnit"])
         if (user != null && user != 1.0) return null
-        val box = boxOf(f, page) ?: return null
+        val box = f.shownBox(page) ?: return null
         if (!annotationsDoNotDraw(f, page.dict)) return null
         val content = contentOf(f, page.dict) ?: return null
         val placed = onlyOneImage(f, content, page.resources) ?: return null
@@ -123,20 +123,6 @@ class PdfScans(source: ByteSource) {
         if (Math.abs(m[4] - box[0]) > POINT || Math.abs(m[5] - box[1]) > POINT) return null
         if (Math.abs(m[0] - (box[2] - box[0])) > POINT || Math.abs(m[3] - (box[3] - box[1])) > POINT) return null
         return imageOf(f, image)
-    }
-
-    /** The page's box as the PDF code shows it: the crop box within the media box (left, bottom, right, top). */
-    private fun boxOf(f: PdfFile, page: PdfFile.Page): DoubleArray? {
-        val media = rect(f, page.mediaBox) ?: return null
-        val crop = rect(f, page.cropBox) ?: return media
-        val out = doubleArrayOf(maxOf(media[0], crop[0]), maxOf(media[1], crop[1]), minOf(media[2], crop[2]), minOf(media[3], crop[3]))
-        return if (out[2] > out[0] && out[3] > out[1]) out else null
-    }
-
-    private fun rect(f: PdfFile, a: List<Any?>?): DoubleArray? {
-        if (a == null || a.size != 4) return null
-        val v = DoubleArray(4) { f.number(a[it]) ?: return null }
-        return doubleArrayOf(minOf(v[0], v[2]), minOf(v[1], v[3]), maxOf(v[0], v[2]), maxOf(v[1], v[3]))
     }
 
     private fun annotationsDoNotDraw(f: PdfFile, page: PdfDict): Boolean {
@@ -216,16 +202,6 @@ class PdfScans(source: ByteSource) {
         if (inText || saved.isNotEmpty()) return null
         return drawn
     }
-
-    /** A b c d e f: `m` then `ctm` (the specification's order, row vectors). */
-    private fun multiply(m: DoubleArray, n: DoubleArray): DoubleArray = doubleArrayOf(
-        m[0] * n[0] + m[1] * n[2],
-        m[0] * n[1] + m[1] * n[3],
-        m[2] * n[0] + m[3] * n[2],
-        m[2] * n[1] + m[3] * n[3],
-        m[4] * n[0] + m[5] * n[2] + n[4],
-        m[4] * n[1] + m[5] * n[3] + n[5],
-    )
 
     private fun imageOf(f: PdfFile, image: PdfStream): ScanPicture? {
         val d = image.dict

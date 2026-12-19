@@ -104,5 +104,5 @@ private fun ReaderScreen.readerCss(): String = bookCss(app.settings, SHIPPED_FON
 private const val TEXT_EMS = 36f
 
 private val SHIPPED_FONTS: BookFonts =
-    listOf(BuiltInFont.LITERATA, BuiltInFont.SANS, BuiltInFont.BASKERVILLE, BuiltInFont.MERRIWEATHER, BuiltInFont.LIBRON, BuiltInFont.READERLY, BuiltInFont.LEXEND)
+    listOf(BuiltInFont.LITERATA, BuiltInFont.SANS, BuiltInFont.BASKERVILLE, BuiltInFont.MERRIWEATHER, BuiltInFont.READERLY, BuiltInFont.LEXEND)
     .associateWith { BookFont(it) }

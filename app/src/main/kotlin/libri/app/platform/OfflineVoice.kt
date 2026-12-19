@@ -34,7 +34,8 @@ class OfflineVoice(context: Context, ready: (Boolean) -> Unit) {
 
     /** The voice the last [speak] set, so it is set again only when another is asked for. */
     private var spokenWith: String? = null
-    private var said = 0
+    /** Sentences given to the engine so far: each one's utterance id and file are numbered by it. */
+    private var asked = 0
 
     /** How the sentences given to [speak] went, for the Sync log; the characters read and the ms they took. */
     class Said(val read: Int, val blank: Int, val tooLong: Int, val failed: Int, val timedOut: Int, val chars: Long, val ms: Long)
@@ -69,8 +70,8 @@ class OfflineVoice(context: Context, ready: (Boolean) -> Unit) {
         if (text.length > TextToSpeech.getMaxSpeechInputLength()) { synchronized(this) { tooLong++ }; return ShortArray(0) }
         val startedMs = SystemClock.elapsedRealtime()
         folder.mkdirs()
-        val id = "say ${++said}"
-        val file = File(folder, "say-$said.wav")
+        val id = "say ${++asked}"
+        val file = File(folder, "say-$asked.wav")
         val over = CountDownLatch(1)
         val ok = AtomicBoolean(false)
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {

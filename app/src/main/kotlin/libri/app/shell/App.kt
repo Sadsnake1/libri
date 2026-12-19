@@ -11,11 +11,10 @@ import libri.app.audio.AudioFacts
 import libri.app.audio.Pairs
 import libri.app.ink.Baker
 import libri.app.ink.PaperPainter
+import libri.app.kit.Palette
 import libri.app.kit.Strings
 import libri.app.kit.Style
 import libri.app.kit.Tokens
-import libri.core.audio.Audiobooks
-import libri.app.kit.Palette
 import libri.app.kit.Type
 import libri.app.platform.AndroidFiles
 import libri.app.platform.AndroidSystem
@@ -24,24 +23,25 @@ import libri.app.platform.Device
 import libri.app.platform.Hyphens
 import libri.app.platform.Pictures
 import libri.app.shared.Backups
+import libri.app.shared.BookReading
 import libri.app.shared.FontsFolder
 import libri.app.shared.StoreTimers
 import libri.app.store.Made
 import libri.app.store.SqlStorage
+import libri.core.audio.Audiobooks
+import libri.core.library.BookInfo
+import libri.core.library.Library
 import libri.core.library.LibraryBackup
 import libri.core.library.restoreIfEmpty
 import libri.core.library.withBackup
 import libri.core.platform.Platform
 import libri.core.platform.Storage
 import libri.core.reader.AppSettings
-import libri.core.reader.DEFAULT_SETTINGS
-import libri.core.reader.parseSettings
-import libri.core.library.BookInfo
-import libri.core.library.Library
-import libri.app.shared.BookReading
 import libri.core.reader.BuiltInFont
+import libri.core.reader.DEFAULT_SETTINGS
 import libri.core.reader.firstSettings
 import libri.core.reader.isNightHalf
+import libri.core.reader.parseSettings
 import libri.core.reader.settingsRecord
 import libri.core.stats.Heard
 import libri.core.stats.Stats
@@ -166,6 +166,8 @@ class App : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // A new process: the cold start's timeline begins at its start (Timings).
+        Timings.startCold()
         crash = CrashLog(File(filesDir, "crash"))
         crash.install()
         crash.echo = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
@@ -194,9 +196,6 @@ class App : Application() {
         text.declareAssets(assets, BuiltInFont.MERRIWEATHER, listOf("fonts/Merriweather-latin.ttf", "fonts/Merriweather-latin-ext.ttf"),
             listOf("fonts/Merriweather-Italic-latin.ttf", "fonts/Merriweather-Italic-latin-ext.ttf"), 300..900)
         text.declareAssets(assets, BuiltInFont.LEXEND, listOf("fonts/Lexend.ttf"), emptyList(), 100..900)
-        text.declareStaticAssets(assets, BuiltInFont.LIBRON, listOf(
-            Triple("fonts/Libron-Regular.ttf", 400, false), Triple("fonts/Libron-Italic.ttf", 400, true),
-            Triple("fonts/Libron-Bold.ttf", 700, false), Triple("fonts/Libron-BoldItalic.ttf", 700, true)))
         text.declareStaticAssets(assets, BuiltInFont.READERLY, listOf(
             Triple("fonts/Readerly-Regular.ttf", 400, false), Triple("fonts/Readerly-Italic.ttf", 400, true),
             Triple("fonts/Readerly-Bold.ttf", 700, false), Triple("fonts/Readerly-BoldItalic.ttf", 700, true)))
@@ -373,19 +372,22 @@ class App : Application() {
             // Counted once a leave: a BACKGROUND level after the same leave is not another.
             if (level == TRIM_MEMORY_UI_HIDDEN) timesHidden++
             CrashLog.step("memory, level $level: the ink's text and decoded pictures let go")
-            Baker.dropText(threads)
-            pictures.trim()
-            for (l in hidden.toList()) l()
+            letGoCheap()
         }
         if (level >= TRIM_MEMORY_BACKGROUND) letGo("level $level")
     }
 
     override fun onLowMemory() {
         super.onLowMemory()
+        letGoCheap()
+        letGo("low")
+    }
+
+    /** What is large and cheap to make again: the ink's text, the decoded pictures, and what [whenHidden] listeners hold. */
+    private fun letGoCheap() {
         Baker.dropText(threads)
         pictures.trim()
         for (l in hidden.toList()) l()
-        letGo("low")
     }
 
     private fun letGo(why: String) {

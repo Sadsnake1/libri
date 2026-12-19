@@ -194,14 +194,6 @@ object StatsKind {
     const val LISTEN = "listen"
 }
 
-/** The chart's window: the last seven days (today the last), this week (Monday to Sunday), or this month or this year so far. */
-object StatsRange {
-    const val LAST_7 = "last7"
-    const val WEEK = "week"
-    const val MONTH = "month"
-    const val YEAR = "year"
-}
-
 /** A day counts (for the streak and the active days) from a minute. */
 const val ACTIVE_MS = 60_000L
 
@@ -226,138 +218,42 @@ internal fun keyDate(key: String, zone: TimeZone): Long {
 /** A day's weekday as JavaScript numbers it: 0 for Sunday. */
 internal fun jsWeekday(c: Calendar): Int = c.get(Calendar.DAY_OF_WEEK) - 1
 
-/** Both ends included. */
-private fun keysBetween(from: Long, to: Long, zone: TimeZone): List<String> {
-    val keys = ArrayList<String>()
-    val start = calendarAt(from, zone)
-    val y = start.get(Calendar.YEAR)
-    val m = start.get(Calendar.MONTH)
-    val first = start.get(Calendar.DAY_OF_MONTH)
-    var i = 0
-    while (true) {
-        val d = localDate(y, m, first + i, zone)
-        if (d > to) break
-        keys += dayKey(d, zone)
-        i++
-    }
-    return keys
-}
-
 /** The day of the month of the Monday of `c`'s week (0 or less when it falls in the month before). */
 private fun mondayOf(c: Calendar): Int = c.get(Calendar.DAY_OF_MONTH) - (c.get(Calendar.DAY_OF_WEEK) + 5) % 7
 
-/** The window's days so far, and all the days of the window before it. */
-private fun windowKeys(range: String, today: Long, zone: TimeZone): Pair<List<String>, List<String>> {
-    val c = calendarAt(today, zone)
-    val y = c.get(Calendar.YEAR)
-    val m = c.get(Calendar.MONTH)
-    if (range == StatsRange.LAST_7) {
-        val d = c.get(Calendar.DAY_OF_MONTH)
-        return keysBetween(localDate(y, m, d - 6, zone), today, zone) to
-            keysBetween(localDate(y, m, d - 13, zone), localDate(y, m, d - 7, zone), zone)
-    }
-    if (range == StatsRange.WEEK) {
-        val monday = mondayOf(c)
-        return keysBetween(localDate(y, m, monday, zone), today, zone) to
-            keysBetween(localDate(y, m, monday - 7, zone), localDate(y, m, monday - 1, zone), zone)
-    }
-    if (range == StatsRange.MONTH) {
-        return keysBetween(localDate(y, m, 1, zone), today, zone) to keysBetween(localDate(y, m - 1, 1, zone), localDate(y, m, 0, zone), zone)
-    }
-    return keysBetween(localDate(y, 0, 1, zone), today, zone) to keysBetween(localDate(y - 1, 0, 1, zone), localDate(y - 1, 11, 31, zone), zone)
-}
-
-/** One point of the chart: a day, or (over a year) a month. */
+/** One point of the week's chart: a day. */
 data class StatsPoint(
-    /** Local midnight of the day, or of the month's first. */
+    /** Local midnight of the day. */
     val date: Long,
     val read: Long,
     val listen: Long,
-    /** Today, or this month. */
+    /** Today. */
     val current: Boolean,
     /** Still to come: not drawn. */
     val future: Boolean,
 )
 
-/** What the Stats page shows for a window: the chart's points (oldest first) and the numbers under it, so far. */
-data class RangeStats(
-    val points: List<StatsPoint>,
-    val read: Long,
-    val listen: Long,
-    val pages: Int,
-    val days: Int,
-    val activeDays: Int,
-    /** The time per active day, in the window and in the whole window before it (0 without one). */
-    val average: Double,
-    val previousAverage: Double,
-    /** Null with under 10 minutes of reading to tell by. */
-    val pagesPerHour: Int?,
-)
+/** What the Stats page shows for this week: the chart's points, Monday to Sunday, and the time read and listened so far. */
+data class WeekStats(val points: List<StatsPoint>, val read: Long, val listen: Long)
 
-private fun perActiveDay(data: StatsData, keys: List<String>, kind: String?): Double {
-    var total = 0L
-    var active = 0
-    for (key in keys) {
-        val time = timeOf(data.days[key], kind)
-        total += time
-        if (time >= ACTIVE_MS) active++
-    }
-    return if (active != 0) total.toDouble() / active else 0.0
-}
-
-private fun chartPoints(data: StatsData, range: String, today: Long, zone: TimeZone): List<StatsPoint> {
+/** This week's numbers for the Stats page; `today` is any moment in it. */
+fun weekStats(data: StatsData, today: Long, zone: TimeZone = TimeZone.getDefault()): WeekStats {
     val c = calendarAt(today, zone)
     val y = c.get(Calendar.YEAR)
     val m = c.get(Calendar.MONTH)
     val todayDate = c.get(Calendar.DAY_OF_MONTH)
-    // `date` may lie past either end of this month.
-    fun dayPoint(date: Int): StatsPoint {
+    val monday = mondayOf(c)
+    // A `date` may lie in the month before or after.
+    val points = List(7) { i ->
+        val date = monday + i
         val key = dayKey(localDate(y, m, date, zone), zone)
         val day = data.days[key]
-        return StatsPoint(keyDate(key, zone), day?.read ?: 0, day?.listen ?: 0, current = date == todayDate, future = date > todayDate)
+        StatsPoint(keyDate(key, zone), day?.read ?: 0, day?.listen ?: 0, current = date == todayDate, future = date > todayDate)
     }
-    if (range == StatsRange.LAST_7) return List(7) { i -> dayPoint(todayDate - 6 + i) }
-    if (range == StatsRange.WEEK) return List(7) { i -> dayPoint(mondayOf(c) + i) }
-    if (range == StatsRange.MONTH) {
-        val length = calendarAt(localDate(y, m + 1, 0, zone), zone).get(Calendar.DAY_OF_MONTH)
-        return List(length) { i -> dayPoint(i + 1) }
-    }
-    return List(12) { i ->
-        val month = monthOf(dayKey(localDate(y, i, 1, zone), zone))
-        var read = 0L
-        var listen = 0L
-        for ((key, day) in data.days) {
-            if (!key.startsWith(month)) continue
-            read += day.read
-            listen += day.listen
-        }
-        StatsPoint(localDate(y, i, 1, zone), read, listen, current = i == m, future = i > m)
-    }
-}
-
-/** The Stats page's numbers for a StatsRange; `kind` leaves out what is not shown, `today` is any moment in it. */
-fun rangeStats(data: StatsData, range: String, today: Long, kind: String? = null, zone: TimeZone = TimeZone.getDefault()): RangeStats {
-    val (current, previous) = windowKeys(range, today, zone)
     var read = 0L
     var listen = 0L
-    var pages = 0
-    for (key in current) {
-        val day = data.days[key] ?: continue
-        read += day.read
-        listen += day.listen
-        pages += day.pages
-    }
-    return RangeStats(
-        points = chartPoints(data, range, today, zone),
-        read = read,
-        listen = listen,
-        pages = pages,
-        days = current.size,
-        activeDays = current.count { isActive(data.days[it], kind) },
-        average = perActiveDay(data, current, kind),
-        previousAverage = perActiveDay(data, previous, kind),
-        pagesPerHour = if (read >= 10 * 60_000L && pages > 0) Math.round(pages / (read / 3_600_000.0)).toInt() else null,
-    )
+    for (p in points) if (!p.future) { read += p.read; listen += p.listen }
+    return WeekStats(points, read, listen)
 }
 
 fun hasAny(data: StatsData, kind: String? = null): Boolean = data.days.values.any { isActive(it, kind) }
@@ -370,15 +266,12 @@ fun audioLeft(durationsMs: List<Long>, index: Int, positionMs: Long): Long? {
     return durationsMs.drop(i + 1).fold(leftInFile) { left, d -> left + d }
 }
 
-/** "42 min", "1h 05", "0 min". */
+/** "42 min", "1h 05", "0 min"; also the player's time left ("27h 59"). */
 fun formatDuration(ms: Long): String {
     val minutes = Math.floorDiv(ms, 60_000L)
     if (minutes < 60) return "$minutes min"
     return "${minutes / 60}h ${(minutes % 60).toString().padStart(2, '0')}"
 }
-
-/** The player's time left: "27h 59", or "42 min" under an hour. */
-fun shortLeft(ms: Long): String = formatDuration(ms)
 
 /** "1h 22", "58m". */
 fun chartTime(ms: Long): String {

@@ -16,6 +16,9 @@ internal object Bidi {
         return code in 0x0590..0x08FF || code in 0xFB1D..0xFDFF || code in 0xFE70..0xFEFC || code == 0x200F
     }
 
+    /** Whether a char is a right-to-left letter or may start one past U+FFFF: a text with none has none ([hasRtl]). */
+    fun mayBeRtl(c: Char): Boolean = isRtl(c) || c.code == 0xD802 || c.code == 0xD803
+
     fun hasRtl(chars: CharArray, from: Int, to: Int): Boolean {
         for (i in from until to) if (isRtl(chars[i]) || (Character.isHighSurrogate(chars[i]) && i + 1 < to && Character.toCodePoint(chars[i], chars[i + 1]) in 0x10800..0x10FFF)) return true
         return false

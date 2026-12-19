@@ -5,8 +5,8 @@ import libri.core.audio.ReadsFiles
 import libri.core.audio.fileTrouble
 import libri.core.audio.heardToEnd
 import libri.core.audio.loadAudiobook
+import libri.core.audio.playable
 import libri.core.audio.startOf
-import libri.core.audio.playableUris
 import libri.core.audio.skipWords
 import libri.core.model.AudioSource
 import libri.core.model.AudioTrack
@@ -34,12 +34,12 @@ class LoadAudiobookTest {
 
     @Test fun playsThemAsTheyAreOrNotAtAll() {
         val tracks = listOf(one, two)
-        assertEquals(listOf(one, two), playableUris(files(listOf(one)), tracks, 0))
+        assertTrue(playable(files(listOf(one)), tracks, 0))
         // Told by the file it starts with.
-        assertNull(playableUris(files(listOf(one)), tracks, 1))
-        assertNull(playableUris(files(emptyList()), tracks, 0))
-        assertEquals(listOf(one, two), playableUris(object : ReadsFiles { override fun canRead(uri: String): Boolean = throw IllegalStateException("no") }, tracks, 0))
-        assertNull(playableUris(files(emptyList()), emptyList(), 0))
+        assertFalse(playable(files(listOf(one)), tracks, 1))
+        assertFalse(playable(files(emptyList()), tracks, 0))
+        assertTrue(playable(object : ReadsFiles { override fun canRead(uri: String): Boolean = throw IllegalStateException("no") }, tracks, 0))
+        assertFalse(playable(files(emptyList()), emptyList(), 0))
     }
 
     @Test fun isLoadedAllTheSameForItsPlaceToShowAndSaysItCannotBeOpened() {

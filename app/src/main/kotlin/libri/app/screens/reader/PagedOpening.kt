@@ -35,6 +35,8 @@ internal fun PagedScreen.open() {
         }
         channel = got.file
         saved = got.position
+        // Its opened time, for the shelf's order, off the opening's way.
+        if (!visiting) { val id = book.id; app.threads.store { app.library.markOpened(id) } }
         if (isPdf) openPdf(got.file) else openComic(got.file)
     }
 }

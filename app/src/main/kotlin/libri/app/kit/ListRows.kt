@@ -3,7 +3,6 @@ package libri.app.kit
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
-import android.text.TextPaint
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -58,7 +57,7 @@ class ListRow(context: Context, private val title: String, said: String, private
         }
         words.color = if (faded && !current) p.muted else p.ink
         val x = shape.left + pad + indent
-        val line = TextUtils.ellipsize(title, TextPaint(words), (right - x).coerceAtLeast(0f), TextUtils.TruncateAt.END).toString()
+        val line = TextUtils.ellipsize(title, words, (right - x).coerceAtLeast(0f), TextUtils.TruncateAt.END).toString()
         val fm = words.fontMetrics
         canvas.drawText(line, x, cy - (fm.ascent + fm.descent) / 2f, words)
     }

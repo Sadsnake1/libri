@@ -28,7 +28,7 @@ fun SheetPanel.sortBoxes(
 ): ChoiceBoxes {
     heading(Strings.Sort.SORT)
     val sorts = ChoiceBoxes(context, columns)
-    sorts.show(ways.map { ChoiceBoxes.Choice(label(it)) })
+    sorts.show(ways.map(label))
     fun shown() {
         val n = now()
         sorts.selected = ways.indexOf(n.by)

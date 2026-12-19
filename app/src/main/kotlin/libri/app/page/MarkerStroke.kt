@@ -1,6 +1,10 @@
 package libri.app.page
 
+import android.graphics.Canvas
+import android.graphics.DashPathEffect
+import android.graphics.Paint
 import android.graphics.Path
+import libri.core.reader.HighlightLine
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
@@ -70,12 +74,14 @@ internal object MarkerStroke {
         val h = b - t
         outline(band, edge(l + slant, r, t, h, seed + 20, lean, d), edge(r - slant, l, b, h, seed + 40, lean, d), seed, d)
         val pool = min(9f * d, max(4f * d, width * 0.08f))
-        val ends = arrayOf(floatArrayOf(l, l + slant + pool, 60f), floatArrayOf(r - slant - pool, r, 70f))
-        for ((x0, x1, step) in ends.map { Triple(it[0], it[1], it[2]) }) {
+        // An end's pool between x0 and x1; `step` moves its random numbers off the other end's.
+        fun poolAt(x0: Float, x1: Float, step: Float) {
             val poolTop = edge(x0 + slant * (if (x0 == l) 1 else 0), x1, t + 0.5f * d, h, seed + step, 0f, d)
             val poolBottom = edge(x1 - slant * (if (x1 == r) 1 else 0), x0, b - 0.5f * d, h, seed + step + 5, 0f, d)
             outline(pools, poolTop, poolBottom, seed + step, d)
         }
+        poolAt(l, l + slant + pool, 60f)
+        poolAt(r - slant - pool, r, 70f)
     }
 
     /** A deterministic pseudo-random number in -0.5..0.5. */
@@ -119,5 +125,41 @@ internal object MarkerStroke {
             into.quadTo(pts[i * 2], pts[i * 2 + 1], (pts[i * 2] + pts[j * 2]) / 2, (pts[i * 2 + 1] + pts[j * 2 + 1]) / 2)
         }
         into.close()
+    }
+}
+
+/**
+ * A highlight with E-ink on, by day: a flat band in its color (a highlighter's wandering edges and deeper ends are only
+ * noise on 16 grays) with a line along its foot in the ink, solid, dashed or dotted (core's highlightLine), which tells
+ * the colors apart where a gray panel shows them alike. The band keeps its color for a color panel. The line is whole
+ * pixels, unblended, so a panel's black-and-white modes keep it. Paints made once.
+ */
+internal class MarkerLines(density: Float) {
+    private val width = max(1f, round(LINE_DP * density))
+    private val solid = Paint().apply { style = Paint.Style.STROKE; strokeWidth = width }
+    private val dashed = Paint(solid).apply { pathEffect = DashPathEffect(floatArrayOf(width * 4, width * 2), 0f) }
+    private val dotted = Paint(solid).apply { pathEffect = DashPathEffect(floatArrayOf(width, width * 1.5f), 0f) }
+
+    /** One line's band, `left`, `top`, `width`, `height` as MarkerStroke.lines gives it, and its line in `ink`. */
+    fun line(canvas: Canvas, left: Float, top: Float, width: Float, height: Float, band: Paint, kind: HighlightLine, ink: Int) {
+        canvas.drawRect(left, top, left + width, top + height, band)
+        under(canvas, kind, left, left + width, top + height, ink)
+    }
+
+    /** The line alone, from `left` to `right`, its foot at `bottom`. */
+    fun under(canvas: Canvas, kind: HighlightLine, left: Float, right: Float, bottom: Float, ink: Int) {
+        val p = when (kind) {
+            HighlightLine.SOLID -> solid
+            HighlightLine.DASHED -> dashed
+            HighlightLine.DOTTED -> dotted
+        }
+        p.color = ink
+        val y = round(bottom) - width / 2
+        canvas.drawLine(round(left), y, round(right), y, p)
+    }
+
+    private companion object {
+        /** The line's thickness, in dp. */
+        const val LINE_DP = 1.5f
     }
 }

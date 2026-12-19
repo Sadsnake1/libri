@@ -5,7 +5,7 @@ import libri.app.kit.Confirm
 import libri.app.kit.Strings
 import libri.core.audio.FileTrouble
 import libri.core.audio.fileTrouble
-import libri.core.audio.playableUris
+import libri.core.audio.playable
 import libri.core.model.AudiobookRecord
 import libri.core.platform.PlayerState
 
@@ -101,10 +101,10 @@ internal class PlayerTrouble(private val screen: PlayerScreen) {
             val after = {
                 val files = screen.reads()
                 screen.app.threads.background {
-                    val uris = playableUris(files, b.tracks.map { it.uri }, screen.state?.index ?: 0)
+                    val ok = playable(files, b.tracks.map { it.uri }, screen.state?.index ?: 0)
                     screen.app.threads.main {
                         if (screen.destroyed) return@main
-                        if (uris == null) screen.host.toast(Strings.Player.notThere(inFolder)) else screen.load(b) { screen.start(true) }
+                        if (!ok) screen.host.toast(Strings.Player.notThere(inFolder)) else screen.load(b) { screen.start(true) }
                     }
                 }
             }

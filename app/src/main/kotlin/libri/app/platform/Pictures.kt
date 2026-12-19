@@ -145,14 +145,31 @@ class Pictures(private val threads: Threads, private val covers: File) {
         }
     }
 
-    /** Lets go of the open book's decoded pictures, the phone short of memory; they are decoded again as asked. Main thread. */
-    fun trim() = bookPictures.evictAll()
+    /** Set when [trim] let the book's pictures go, until a page drawn next asks for its own again ([takeLost]). */
+    private var lost = false
+
+    /**
+     * Lets go of the open book's decoded pictures, the phone short of memory or the app hidden; the page drawn next asks for
+     * them again, so a page shown again after the app comes back has its pictures. Main thread.
+     */
+    fun trim() {
+        bookPictures.evictAll()
+        lost = true
+    }
+
+    /** Whether the book's pictures were let go since this was last asked: the pages then ask for theirs again. Main thread. */
+    fun takeLost(): Boolean {
+        if (!lost) return false
+        lost = false
+        return true
+    }
 
     /** Lets go of the book's pictures (the book closed). Main thread. */
     fun forgetBook() {
         bookRun++
         asked.clear()
         bookPictures.evictAll()
+        lost = false
         kinds.clear()
         nightKinds.clear()
     }

@@ -574,21 +574,7 @@ private fun sniffImage(buf: ByteArray, at: Int): String? {
     return null
 }
 
-/** The byte at `at` as 0 to 255, 0 past the end. */
-private fun byteAt(buf: ByteArray, at: Int): Int = if (at >= 0 && at < buf.size) buf[at].toInt() and 0xff else 0
-
-/** Bytes `from` to `to` as a new array, both clamped to the array. */
-private fun sub(bytes: ByteArray, from: Int, to: Int = bytes.size): ByteArray {
-    val start = from.coerceIn(0, bytes.size)
-    val end = to.coerceIn(start, bytes.size)
-    return bytes.copyOfRange(start, end)
-}
-
 private fun u16(buf: ByteArray, at: Int): Int = (byteAt(buf, at) shl 8) or byteAt(buf, at + 1)
-
-private fun u32(buf: ByteArray, at: Int): Long =
-    (byteAt(buf, at).toLong() shl 24) or (byteAt(buf, at + 1).toLong() shl 16) or (byteAt(buf, at + 2).toLong() shl 8) or
-        byteAt(buf, at + 3).toLong()
 
 private const val U64_CAP = 1L shl 53
 

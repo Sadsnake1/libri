@@ -23,7 +23,7 @@ class UtilTest {
         val value = Json.parse(text)
         assertEquals(text, Json.write(value))
         val root = Record.of(value)!!
-        assertEquals(1, root.int("format"))
+        assertEquals(1.0, root.number("format"), 0.0)
         assertEquals(1764312345678L, root.long("savedAt"))
         val book = Record.of((root.record("stores")!!.list("books")[0] as List<*>)[1])!!
         assertEquals("A \"quoted\" title\n", book.string("title"))

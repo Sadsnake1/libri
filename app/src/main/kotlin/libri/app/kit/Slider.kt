@@ -17,6 +17,8 @@ import android.widget.LinearLayout
 /**
  * A value from 0 to 1 on a line: a pressed track, the part passed filled with the accent (or a color bar's [gradient]),
  * a raised round knob. [onMove] follows the finger, [onDone] comes once at its lift. A tap on the line jumps there.
+ * With E-ink on nothing follows the finger: the knob is not drawn held and the value stays until the lift, which takes
+ * it where the finger is, calls [onMove] then [onDone] and paints once, as a tap does.
  */
 class Slider(context: Context) : View(context) {
     var value: Double = 0.0
@@ -58,21 +60,26 @@ class Slider(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN -> {
                 held = true
                 parent?.requestDisallowInterceptTouchEvent(true)
-                value = at(event.x)
-                move?.invoke(value)
+                if (!Tokens.still) {
+                    value = at(event.x)
+                    move?.invoke(value)
+                }
             }
-            MotionEvent.ACTION_MOVE -> if (held) {
+            MotionEvent.ACTION_MOVE -> if (held && !Tokens.still) {
                 value = at(event.x)
                 move?.invoke(value)
             }
             MotionEvent.ACTION_UP -> if (held) {
                 held = false
                 value = at(event.x)
+                // Still, nothing moved before the lift: the screen hears of the value as it would have under the finger.
+                if (Tokens.still) move?.invoke(value)
                 done?.invoke(value)
             }
+            // Still, a touch taken away changed nothing, and there is nothing to end.
             MotionEvent.ACTION_CANCEL -> if (held) {
                 held = false
-                done?.invoke(value)
+                if (!Tokens.still) done?.invoke(value)
             }
         }
         return true
@@ -146,7 +153,7 @@ class Slider(context: Context) : View(context) {
             val tx = k / 2 + (width - k) * t.toFloat()
             canvas.drawRect(tx - density / 2, y - track / 2 - 3 * density, tx + density / 2, y + track / 2 + 3 * density, paint)
         }
-        Surface.shared.draw(canvas, x - k / 2, y - k / 2, k, k, k / 2, Tokens.LIFT_KEY_WIDE * density, if (held) 0.6f else 1f, p, density)
+        Surface.shared.draw(canvas, x - k / 2, y - k / 2, k, k, k / 2, Tokens.LIFT_KEY_WIDE * density, if (held && !Tokens.still) 0.6f else 1f, p, density)
     }
 
     private companion object {

@@ -26,7 +26,7 @@ class BookSheet(private val screen: LibraryScreen, private val book: BookRecord)
         panel.facts(book.author, listOfNotNull(
             kindTag(extOf(book.file.name).ifEmpty { book.format }).text,
             itemBytes(book)?.let { sizeLabel(it) },
-            Strings.Common.added(dayWords(book.added, System.currentTimeMillis())),
+            Strings.Common.added(dayWords(book.added)),
         ))
         val finished = isFinished(sortable(book))
         panel.action(if (finished) Strings.Book.NOT_FINISHED else Strings.Book.FINISHED, Icon.Done) {

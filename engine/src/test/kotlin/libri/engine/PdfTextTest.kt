@@ -1,6 +1,7 @@
 package libri.engine
 
 import libri.engine.io.ArraySource
+import libri.engine.pages.PdfPageHit
 import libri.engine.pages.PdfText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -47,6 +48,57 @@ class PdfTextTest {
         assertEquals(1, across.size)
         assertEquals("two lines give two boxes", 8, across[0].boxes.size)
         assertTrue(across[0].boxes[1] < across[0].boxes[5])
+    }
+
+    /**
+     * A page whose font has no Unicode map (a CID font with no ToUnicode, its codes glyph numbers) shows glyphs and gives
+     * no words: its text is unread, not absent, so a search can say why it finds nothing. A page with no text is neither.
+     */
+    @Test fun aFontWithNoUnicodeMapLeavesItsPageUnread() {
+        val bytes = buildPdf(
+            objects = mapOf(
+                1 to "<< /Type /Catalog /Pages 2 0 R >>",
+                2 to "<< /Type /Pages /Kids [3 0 R 9 0 R] /Count 2 /MediaBox [0 0 600 800] >>",
+                3 to "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+                5 to "<< /Type /Font /Subtype /Type0 /BaseFont /Custom /Encoding /Identity-H /DescendantFonts [6 0 R] >>",
+                6 to "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Custom /DW 600 >>",
+                9 to "<< /Type /Page /Parent 2 0 R /Contents 10 0 R >>",
+            ),
+            streams = mapOf(
+                4 to ("" to "BT /F1 14 Tf 100 700 Td <0003000400050006> Tj ET".toByteArray(Charsets.ISO_8859_1)),
+                10 to ("" to "0 0 m 100 100 l S".toByteArray(Charsets.ISO_8859_1)),
+            ),
+        )
+        val reader = PdfText(ArraySource(bytes))
+        assertEquals("", reader.text(0))
+        assertTrue("glyphs shown, no words: unread", reader.unread(0))
+        assertEquals(emptyList<PdfPageHit>(), reader.matches(0, "a"))
+        assertEquals("a page with no text is not unread", false, reader.unread(1))
+    }
+
+    /** A word hyphenated at a line's end is found whole, as the phone's own PDF search finds it from Android 15. */
+    @Test fun findsAWordHyphenatedAtALinesEnd() {
+        val content = """
+            BT
+            /F1 12 Tf
+            72 720 Td
+            (A committee of Con-) Tj
+            0 -18 Td
+            (gress met; Congress rose.) Tj
+            ET
+        """.trimIndent()
+        val font = """
+            << /Type /Font /Subtype /Type1 /BaseFont /Helvetica
+               /FirstChar 32 /LastChar 255 /Widths [${(32..255).joinToString(" ") { if (it == 32) "278" else "556" }}] >>
+        """.trimIndent()
+        val reader = PdfText(ArraySource(singlePagePdf(content, "/Font << /F1 5 0 R >>", extraObjects = mapOf(5 to font))))
+        val hits = reader.matches(0, "congress")
+        assertEquals(2, hits.size)
+        assertEquals("the broken one outlined on both its lines", 8, hits[0].boxes.size)
+        assertEquals(4, hits[1].boxes.size)
+        // A hyphen the search asks for, or one that ends no line, is matched as a hyphen.
+        assertEquals(0, reader.matches(0, "ofcon").size)
+        assertEquals(1, reader.matches(0, "con-").size)
     }
 
     @Test fun decodesType0CidFontsWithToUnicodeCMapAndFormXObjects() {
@@ -158,6 +210,36 @@ class PdfTextTest {
         )
         assertEquals("Hex words", PdfText(ArraySource(bytes)).text(0))
 
+        // Two filters in turn: ASCII85 over Flate.
+        val chained = buildPdf(
+            objects = mapOf(
+                1 to "<< /Type /Catalog /Pages 2 0 R >>",
+                2 to "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 600 800] >>",
+                3 to "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+                5 to "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            ),
+            streams = mapOf(
+                4 to ("/Filter [/ASCII85Decode /FlateDecode]" to
+                    ascii85(deflate("BT /F1 12 Tf 72 700 Td (Packed words) Tj ET".toByteArray(Charsets.ISO_8859_1))).toByteArray(Charsets.ISO_8859_1)),
+            ),
+        )
+        assertEquals("Packed words", PdfText(ArraySource(chained)).text(0))
+
+        // A file that asks for a password has no text to read.
+        val locked = buildPdf(
+            objects = mapOf(
+                1 to "<< /Type /Catalog /Pages 2 0 R >>",
+                2 to "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 600 800] >>",
+                3 to "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+                5 to "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+                6 to "<< /Filter /Standard /V 1 /R 2 >>",
+            ),
+            streams = mapOf(4 to ("" to "BT /F1 12 Tf 72 700 Td (Hidden words) Tj ET".toByteArray(Charsets.ISO_8859_1))),
+            trailer = "/Encrypt 6 0 R",
+        )
+        assertEquals("", PdfText(ArraySource(locked)).text(0))
+        assertEquals(emptyList<Any>(), PdfText(ArraySource(locked)).matches(0, "words"))
+
         val broken = PdfText(ArraySource(ByteArray(128) { 'x'.code.toByte() }))
         assertEquals("", broken.text(0))
         assertEquals(emptyList<Any>(), broken.matches(0, "x"))
@@ -189,7 +271,26 @@ class PdfTextTest {
         return buf.copyOf(n)
     }
 
-    private fun buildPdf(objects: Map<Int, String>, streams: Map<Int, Pair<String, ByteArray>>): ByteArray {
+    /** ASCII85 of `data`, four bytes to five chars ('z' not used), ended by "~>". */
+    private fun ascii85(data: ByteArray): String {
+        val out = StringBuilder()
+        var i = 0
+        while (i < data.size) {
+            val n = minOf(4, data.size - i)
+            var v = 0L
+            for (k in 0 until 4) v = (v shl 8) or (if (k < n) data[i + k].toLong() and 0xFF else 0L)
+            val chars = CharArray(5)
+            for (k in 4 downTo 0) {
+                chars[k] = '!' + (v % 85).toInt()
+                v /= 85
+            }
+            out.append(chars, 0, n + 1)
+            i += 4
+        }
+        return out.append("~>").toString()
+    }
+
+    private fun buildPdf(objects: Map<Int, String>, streams: Map<Int, Pair<String, ByteArray>>, trailer: String = ""): ByteArray {
         val out = ByteArrayOutputStream()
         fun w(s: String) = out.write(s.toByteArray(Charsets.ISO_8859_1))
         w("%PDF-1.5\n")
@@ -211,7 +312,7 @@ class PdfTextTest {
         val xref = out.size()
         w("xref\n0 ${last + 1}\n0000000000 65535 f \n")
         for (n in 1..last) w(if (n in offsets) String.format("%010d 00000 n \n", offsets[n]) else "0000000000 00000 f \n")
-        w("trailer << /Size ${last + 1} /Root 1 0 R >>\nstartxref\n$xref\n%%EOF\n")
+        w("trailer << /Size ${last + 1} /Root 1 0 R $trailer >>\nstartxref\n$xref\n%%EOF\n")
         return out.toByteArray()
     }
 }

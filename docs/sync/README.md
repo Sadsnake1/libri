@@ -10,13 +10,16 @@ A book paired with its audiobook: from a page, Libri goes to the second where it
 4. 30-second windows of the audiobook are laid over the voice's reading by dynamic time warping.
 5. A place counts only when its window fits under 2.80. Far from its guess, another window must agree.
 
-Pairing looks for five places through the two and keeps the pair once three are found in order. It also picks the
-offline voice that fits the narrator best.
+A jump looks at the pair's own guess first. Where the narrator cannot be heard, it lands on the nearest sentence it is
+sure of and says "About here"; the next jump from there goes straight to it.
+
+Pairing looks for five places through the two, each first close by and beside it, and keeps the pair once three are
+found in order. It also picks the offline voice that fits the narrator best.
 
 `reference/` holds the reference the Kotlin code ports (`core/sync`); its numbers are not changed without a new trial.
 
 ## What it cannot do
 
-- Music or sound effects over the narrator.
+- Find the very sentence under music or sound effects: it lands beside it.
 - An abridged reading, another translation or edition.
 - A language with no offline voice on the phone.

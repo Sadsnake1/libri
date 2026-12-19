@@ -20,6 +20,7 @@ import android.text.style.SubscriptSpan
 import android.text.style.SuperscriptSpan
 import android.text.style.UnderlineSpan
 import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
@@ -269,18 +270,34 @@ class DictionarySheet(private val lookup: Lookup, private val word: String, priv
 
     override fun create(context: Context): View {
         val metrics = context.resources.displayMetrics
-        val width = minOf(metrics.widthPixels - Tokens.dp(context, 88f), Tokens.dp(context, 400f))
+        val width = textWidth(context)
         fun params(top: Float) = LinearLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Tokens.dp(context, top) }
         val card = PageCard(context)
+        // No room under the entry: the scroll runs to the card's foot, the room after the entry's last line.
+        val foot = Tokens.dp(context, PageCard.SIDE)
+        card.setPadding(foot, Tokens.dp(context, PageCard.TOP), foot, 0)
         back = WideKey(context, "", icon = Icon.Back, chevron = false).apply {
             visibility = View.GONE
             onTap { goBack() }
         }
         card.addView(back, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = Tokens.dp(context, 8f) })
+        // The head: the word with its pronunciation faint under it, the dictionary's name small at the top right.
         title = Label(context, Tokens.TITLE, 600)
-        card.addView(title, params(0f))
-        phonetic = Label(context, Tokens.SMALL, muted = true).apply { visibility = View.GONE }
-        card.addView(phonetic, params(4f))
+        phonetic = Label(context, Tokens.BODY, muted = true).apply { visibility = View.GONE }
+        val wordRow = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        wordRow.addView(title, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        wordRow.addView(phonetic, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = Tokens.dp(context, 2f)
+        })
+        source = Label(context, Tokens.MICRO, muted = true).apply { visibility = View.GONE; maxLines = 1 }
+        val head = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false }
+        head.addView(wordRow, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(source, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            leftMargin = Tokens.dp(context, 8f)
+            topMargin = Tokens.dp(context, 4f)
+            gravity = Gravity.TOP
+        })
+        card.addView(head, params(0f))
         entry = Label(context, Tokens.BODY).apply {
             lineHeightEm(1.4f)
             setTextIsSelectable(false)
@@ -289,9 +306,9 @@ class DictionarySheet(private val lookup: Lookup, private val word: String, priv
         }
         // The box reaches [BAR_ROOM] into the card's margin and pads its text back, so the scroll bar sits beside the text.
         val barRoom = Tokens.dp(context, BAR_ROOM)
-        scroll = ScrollBox(context) { (metrics.heightPixels * 0.55f).toInt() }.apply {
+        scroll = ScrollBox(context) { (metrics.heightPixels * TALLEST).toInt() }.apply {
             addView(entry)
-            setPadding(barRoom, 0, 0, 0)
+            setPadding(barRoom, 0, 0, foot)
             clipToPadding = false
             scrollBarStyle = View.SCROLLBARS_OUTSIDE_OVERLAY
         }
@@ -299,8 +316,6 @@ class DictionarySheet(private val lookup: Lookup, private val word: String, priv
             topMargin = Tokens.dp(context, 10f)
             leftMargin = -barRoom
         })
-        source = Label(context, Tokens.SMALL, muted = true).apply { visibility = View.GONE }
-        card.addView(source, params(12f))
         show(word)
         return card
     }
@@ -350,7 +365,12 @@ class DictionarySheet(private val lookup: Lookup, private val word: String, priv
         closed = true
     }
 
-    private companion object {
-        const val BAR_ROOM = 12f // dp
+    internal companion object {
+        private const val BAR_ROOM = 12f // dp
+        /** The most of the screen's height the entry (or a footnote, in the same card) scrolls in. */
+        const val TALLEST = 0.55f
+
+        /** The card's text width, in px: the screen less 88 dp, 400 dp at most; a footnote's card is as wide. */
+        fun textWidth(context: Context): Int = minOf(context.resources.displayMetrics.widthPixels - Tokens.dp(context, 88f), Tokens.dp(context, 400f))
     }
 }

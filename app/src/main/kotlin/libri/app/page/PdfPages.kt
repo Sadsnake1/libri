@@ -2,7 +2,6 @@ package libri.app.page
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.RectF
 import libri.app.platform.PdfDoc
 import libri.app.platform.PdfLink
 import libri.app.platform.Pictures
@@ -161,7 +160,7 @@ class PdfPages(
     private fun readLinks(i: Int, opened: Boolean) {
         val found = if (opened) try { doc.links(i) } catch (e: Exception) { emptyList() } else emptyList()
         threads.reading {
-            val written = if (closedNow) emptyList() else fileLinks.on(i).map { PdfLink(it.page, it.url, listOf(RectF(it.box[0], it.box[1], it.box[2], it.box[3]))) }
+            val written = if (closedNow) emptyList() else fileLinks.on(i).map { PdfLink.of(it) }
             threads.main { links[i] = written + found }
         }
     }

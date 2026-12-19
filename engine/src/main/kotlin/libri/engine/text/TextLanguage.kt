@@ -27,6 +27,8 @@ object TextLanguage {
         "nl" to setOf("de", "het", "een", "en", "van", "is", "dat", "niet", "ik", "je", "op", "te", "zijn", "met", "die", "voor", "er", "maar", "hij", "was"),
         "sv" to setOf("och", "att", "det", "som", "en", "är", "på", "för", "med", "inte", "jag", "har", "den", "av", "var", "till", "han", "hon", "men", "om"),
         "pl" to setOf("i", "w", "nie", "na", "się", "z", "że", "do", "to", "jest", "jak", "a", "o", "co", "ale", "po", "tak", "jego", "od", "za"),
+        // Romanian, so a book of it marked English is not hyphenated as English. Ș and ț both ways (comma, cedilla).
+        "ro" to setOf("și", "şi", "în", "de", "la", "că", "nu", "se", "cu", "pe", "un", "o", "din", "mai", "este", "care", "ce", "să", "lui", "era", "îi", "îl"),
     )
 
     /** The languages each script is written in, for telling whether the stated one fits the text's script. */
@@ -96,7 +98,7 @@ object TextLanguage {
     }
 
     /** The sample's language by its script (the stated one where it fits), a Latin sample's by its small words; or null. */
-    fun guess(sample: CharSequence, stated: String = ""): String? {
+    fun guess(sample: CharSequence, stated: String): String? {
         val script = scriptOf(sample) ?: return null
         val said = base(stated)
         if (script != Script.LATIN) {

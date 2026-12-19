@@ -26,6 +26,8 @@ enum class Icon(val res: Int) {
     /** Libri's own: a page, its lower right half dark. */
     DayNight(R.drawable.ic_libri_day_night),
     Bookmark(R.drawable.ic_bookmark), Highlighter(R.drawable.ic_highlighter), Copy(R.drawable.ic_copy),
+    /** Something no longer works as it should (a fonts folder Libri can no longer read). */
+    Warning(R.drawable.ic_triangle_alert),
     Share(R.drawable.ic_share_2), Web(R.drawable.ic_globe), Translate(R.drawable.ic_languages),
     Listen(R.drawable.ic_headphones),
     /** A paired audiobook's cover pill, and the menus' Pair with… */
@@ -54,8 +56,8 @@ enum class Icon(val res: Int) {
     Spacing(R.drawable.ic_list_chevrons_up_down),
     /** Lucide's square-text, for the reading sheet's Page. */
     PageText(R.drawable.ic_square_text),
-    /** Lucide's palette, for Ink & Paper. */
-    InkPaper(R.drawable.ic_palette),
+    /** Lucide's droplet, in outline, for Ink & Paper. */
+    InkPaper(R.drawable.ic_droplet),
     Hyphens(R.drawable.ic_wrap_text), DropCap(R.drawable.ic_letter_text),
     /** Libri's own: the light key's sun. */
     Sun(R.drawable.ic_libri_sun);

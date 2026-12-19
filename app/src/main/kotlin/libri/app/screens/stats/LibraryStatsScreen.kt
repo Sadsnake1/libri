@@ -35,7 +35,6 @@ import libri.app.kit.PressRow
 import libri.app.kit.SheetPanel
 import libri.app.kit.Strings
 import libri.app.kit.Tokens
-import libri.app.kit.WideKey
 import libri.app.kit.emptyLine
 import libri.app.kit.libri
 import libri.app.kit.shapeRoom
@@ -54,6 +53,7 @@ import libri.core.model.Review
 import libri.core.platform.FolderRef
 import libri.core.stats.FinishedItem
 import libri.core.stats.FinishedKind
+import libri.core.stats.RateSaves
 import libri.core.stats.StatsData
 import libri.core.stats.countLine
 import libri.core.stats.dayOf
@@ -192,7 +192,7 @@ class LibraryStatsScreen(private val onChange: () -> Unit) : Screen() {
         frame.body.addView(column)
     }
 
-    /** By person (authorNames: "A and B" is both, "Lamott, Anne" is Anne Lamott). */
+    /** By person (authorNames: "A and B" is both, "Writer, Jane" is Jane Writer). */
     private fun countAuthors(entries: List<Entry>): Map<String, AuthorCount> {
         val out = LinkedHashMap<String, AuthorCount>()
         for (e in entries) for (name in authorNames(e.author)) {
@@ -268,15 +268,14 @@ class LibraryStatsScreen(private val onChange: () -> Unit) : Screen() {
     }
 
     /**
-     * Every format on one centered line, the most first, counts bold, and the size on the device. A folder audiobook keeps
-     * no size, so its folder is scanned in the background and the sum shown when it is in.
+     * The formats in two rows, the books' and the audiobooks', each named at its left, the most first, counts
+     * bold; and the size on the device. A folder audiobook keeps no size, so its folder is scanned in the background and
+     * the sum shown when it is in.
      */
     private fun formatsCard(context: Context, entries: List<Entry>): View {
-        val counts = entries.groupingBy { e ->
-            e.book?.format?.uppercase()
-                ?: e.audio!!.tracks.firstOrNull()?.name?.let { n -> if ('.' in n) n.substringAfterLast('.').uppercase() else Strings.Stats.AUDIO } ?: Strings.Stats.AUDIO
-        }.eachCount()
-        val sorted = counts.entries.sortedByDescending { it.value }.map { it.key to it.value }
+        fun formatOf(e: Entry): String = e.book?.format?.uppercase()
+            ?: e.audio!!.tracks.firstOrNull()?.name?.let { n -> if ('.' in n) n.substringAfterLast('.').uppercase() else Strings.Stats.AUDIO } ?: Strings.Stats.AUDIO
+        fun sorted(of: List<Entry>) = of.groupingBy(::formatOf).eachCount().entries.sortedByDescending { it.value }.map { it.key to it.value }
         val card = Card(context, Strings.Stats.FORMATS, rules = Card.Rules.ALL)
         val size = Label(context, Tokens.SMALL, muted = true).apply { minHeight = Tokens.dp(context, Tokens.TOUCH); gravity = Gravity.CENTER_VERTICAL }.fitOneLine(0.6f)
         card.end(size)
@@ -290,22 +289,8 @@ class LibraryStatsScreen(private val onChange: () -> Unit) : Screen() {
                 app.threads.main { if (bytes >= 0) showSize(known + bytes) else if (known > 0) showSize(known) else size.text = "" }
             }
         } else if (known > 0) showSize(known)
-        // A no-break space keeps each count with its format where the line wraps.
-        val items = sorted.map { (format, count) -> counted(count) + "\u00A0" + format }
-        val line = SpannableStringBuilder(Strings.Common.apart(items))
-        var from = 0
-        for ((i, item) in items.withIndex()) {
-            val at = line.indexOf(item, from).takeIf { it >= 0 } ?: continue
-            val n = counted(sorted[i].second).length
-            line.setSpan(StyleSpan(Typeface.BOLD), at, at + n, 0)
-            from = at + item.length
-        }
-        card.section(Label(context, Tokens.BODY).apply {
-            text = line
-            gravity = Gravity.CENTER_HORIZONTAL
-            breakStrategy = android.graphics.text.LineBreaker.BREAK_STRATEGY_BALANCED
-            setPadding(0, Tokens.dp(context, Tokens.S2), 0, Tokens.dp(context, Tokens.S2))
-        })
+        // Bars in one list: every format, books' and audiobooks' alike, the most first, against the largest count.
+        card.section(FormatBars(context, sorted(entries)))
         return card
     }
 
@@ -371,6 +356,48 @@ private class Spread(context: Context, ratings: List<Double>) : View(context) {
             Grooves.bar(canvas, p, density, x, mid - th / 2, trackW, th)
             if (count > 0) Grooves.fillAlong(canvas, paint, p, density, x, mid - th / 2, trackW, th, count.toDouble() / most, listen = false)
             val c = count.toString()
+            canvas.drawText(c, width - text.measureText(c), base, text)
+        }
+    }
+}
+
+/**
+ * The formats as bars, as the Stars card's: each format's name in a column as wide as the widest, a groove
+ * filled by its share of the largest count, the count at the end.
+ */
+private class FormatBars(context: Context, private val rows: List<Pair<String, Int>>) : View(context) {
+    private val most = rows.maxOfOrNull { it.second }?.coerceAtLeast(1) ?: 1
+    private val text = textPaint(context, Tokens.SMALL).apply { fontFeatureSettings = "'tnum'" }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val density = resources.displayMetrics.density
+    private val rowH get() = Tokens.dpf(context, 17f)
+    private val rowGap get() = Tokens.dpf(context, 6f)
+
+    init {
+        contentDescription = Strings.Speak.chart(rows.map { Strings.Speak.named(it.first, counted(it.second)) })
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), (rowH * rows.size + rowGap * (rows.size - 1)).toInt())
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val p = context.libri.palette
+        val gap = Tokens.dpf(context, 10f)
+        val fm = text.fontMetrics
+        val countW = text.measureText(counted(most))
+        val nameW = rows.maxOfOrNull { text.measureText(it.first) } ?: 0f
+        val th = Tokens.dpf(context, 10f)
+        rows.forEachIndexed { i, (name, count) ->
+            val mid = i * (rowH + rowGap) + rowH / 2
+            val base = mid - (fm.ascent + fm.descent) / 2
+            text.color = p.ink
+            canvas.drawText(name, 0f, base, text)
+            val x = nameW + gap
+            val trackW = width - x - gap - countW
+            Grooves.bar(canvas, p, density, x, mid - th / 2, trackW, th)
+            Grooves.fillAlong(canvas, paint, p, density, x, mid - th / 2, trackW, th, count.toDouble() / most, listen = false)
+            val c = counted(count)
             canvas.drawText(c, width - text.measureText(c), base, text)
         }
     }
@@ -603,12 +630,14 @@ private class RowStars(context: Context, private var stars: Double, private val 
  */
 class RateAllSheet(private val items: List<FinishedItem>, private val onDone: () -> Unit) : Sheet() {
     private val forms = arrayOfNulls<RateForm>(items.size)
-    /** What each page saved last, by its index: its stars and its day. */
-    private val saved = HashMap<Int, Pair<Double, Long>>()
+    /** What each page saved, by its index. */
+    private val saved = RateSaves()
     private lateinit var pager: Pager
     private lateinit var flow: CoverFlow
     private lateinit var count: Label
     private lateinit var steps: Steps
+    /** The foot: the day of the book in front, and Done. */
+    private lateinit var actions: DateRow
     /** The page in front, saved when it is left. */
     private var shown = 0
     private var pending = 0
@@ -641,13 +670,9 @@ class RateAllSheet(private val items: List<FinishedItem>, private val onDone: ()
             told()
         }
         body.addView(pager, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        val actions = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_HORIZONTAL }
-        val skip = WideKey(context, Strings.Stats.SKIP, chevron = false)
-        skip.onTap { pager.removeCallbacks(advance); pager.show(shown + 1) }
-        val done = WideKey(context, Strings.Stats.DONE, chevron = false).also { it.strong = true }
-        done.onTap { host.sheets.close() }
-        if (items.size > 1) actions.addView(skip, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = Tokens.dp(context, 12f) })
-        actions.addView(done, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        // As the one-book sheet's foot: the day of the book in front; no Skip (a swipe or the covers go
+        // on) and no Done (each book is saved as it is left, the last as the sheet closes).
+        actions = dateAndKey(context, { forms[shown] }, null)
         body.addView(actions,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Tokens.dp(context, Tokens.S4) })
         told()
@@ -664,35 +689,38 @@ class RateAllSheet(private val items: List<FinishedItem>, private val onDone: ()
             if (stars > 0 && shown == i) pager.postDelayed(advance, ADVANCE_MS)
         }
         forms[i] = f
+        if (i == shown && this::actions.isInitialized) actions.follow()
         return f
     }
 
     private fun told() {
         count.text = Strings.Stats.ofCount(shown + 1, items.size)
         steps.at = shown
+        if (this::actions.isInitialized) actions.follow()
     }
 
-    /** Page `i`'s stars and day saved, when it has stars and they or the day changed since its last save. */
+    /** Page `i`'s stars and day saved, when it has stars and they or the day changed since its last save ([RateSaves]). */
     private fun save(i: Int) {
-        val review = forms[i]?.review() ?: return
-        val now = review.stars to review.finishedOn
-        if (review.stars == 0.0 || saved[i] == now) return
-        saved[i] = now
+        val review = saved.toSave(i, forms[i]?.review() ?: return) ?: return
         pending++
         val item = items[i]
         val app = host.app
         app.threads.load({ runCatching { FinishedParts.saveReview(app, item, review) } }) { result ->
             pending--
-            if (result.isFailure) { saved.remove(i); host.toast(Strings.Stats.NOT_SAVED) }
+            saved.answered(i, review, result.isSuccess)
+            if (result.isFailure) host.toast(Strings.Stats.NOT_SAVED)
             if (closed && pending == 0) onDone()
         }
     }
+
+    /** Libri left with the sheet open: the page in front saved as leaving it would (the others were saved as they were left). */
+    override fun onPause() = save(shown)
 
     override fun onClose() {
         pager.removeCallbacks(advance)
         save(shown)
         closed = true
-        val rated = items.filterIndexed { i, _ -> i in saved }
+        val rated = items.filterIndexed { i, _ -> saved.rated(i) }
         if (rated.isNotEmpty()) host.toast(Strings.Stats.rated(countLine(rated)))
         if (pending == 0) onDone()
     }

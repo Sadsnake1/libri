@@ -3,6 +3,9 @@ package libri.engine
 import libri.engine.book.BookSession
 import libri.engine.layout.ChapterLayout
 import libri.engine.layout.LayoutSpec
+import libri.engine.render.DisplayList
+import libri.engine.text.Hyphenator
+import libri.engine.util.IntList
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -168,9 +171,9 @@ class ParagraphShapeTest {
     }
 
     /** Remembers the language each word was asked in. */
-    private class Heard : libri.engine.text.Hyphenator {
+    private class Heard : Hyphenator {
         val asked = HashMap<String, String>()
-        override fun points(text: CharArray, start: Int, end: Int, language: String, into: libri.engine.util.IntList) {
+        override fun points(text: CharArray, start: Int, end: Int, language: String, into: IntList) {
             asked[String(text, start, end - start)] = language
         }
     }
@@ -252,7 +255,7 @@ class ParagraphShapeTest {
         assertEquals(16f, l.segPicture[icon])
         // "Press " is 5 letters of 8 px and a space of 4 (the indent 32 px before): the icon starts at 32 + 44. The line grows
         // so the icon stands under its top.
-        val list = libri.engine.render.DisplayList()
+        val list = DisplayList()
         st.page(l, 0, 0f, 0f, list)
         assertEquals("the icon, then the big picture", 2, list.pictureCount)
         val rect = list.pictureRect

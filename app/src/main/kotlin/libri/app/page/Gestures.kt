@@ -22,6 +22,8 @@ class Gestures(context: Context, private val listener: Listener) {
     var edgeSlide: Boolean = false
     /** A sideways drag turns the page ("Swipe to turn"). */
     var swipe: Boolean = true
+    /** A book read right to left (the reader's Page direction): a swipe to the right turns forward. */
+    var rightToLeft: Boolean = false
     /** Off for pages of pictures, where a held finger may still pan. */
     var longPress: Boolean = true
 
@@ -61,7 +63,7 @@ class Gestures(context: Context, private val listener: Listener) {
         }
     }
 
-    fun onTouch(event: MotionEvent, width: Int, height: Int): Boolean {
+    fun onTouch(event: MotionEvent, width: Int): Boolean {
         val t = tracker ?: VelocityTracker.obtain().also { tracker = it }
         t.addMovement(event)
         if (pinch) scaler.onTouchEvent(event)
@@ -80,7 +82,7 @@ class Gestures(context: Context, private val listener: Listener) {
             MotionEvent.ACTION_POINTER_DOWN -> {
                 // A second finger: no tap, no turn; a drag-select ends as if lifted, never left half made.
                 cancelPress()
-                if (mode == DRAG) listener.onDragEnd(0, 0f)
+                if (mode == DRAG) listener.onDragEnd(0)
                 if (mode == EDGE) listener.onEdgeSlideEnd()
                 if (mode == LONG) listener.onLongPressUp()
                 mode = if (pinch) PINCH else IGNORED
@@ -158,11 +160,11 @@ class Gestures(context: Context, private val listener: Listener) {
                         val dx = event.x - downX
                         // A fling turns at any distance; a slow drag past a third of the page.
                         val turn = when {
-                            abs(v) > config.scaledMinimumFlingVelocity * 4 -> if (v < 0) 1 else -1
-                            abs(dx) > width / 3f -> if (dx < 0) 1 else -1
+                            abs(v) > config.scaledMinimumFlingVelocity * 4 -> if ((v < 0) != rightToLeft) 1 else -1
+                            abs(dx) > width / 3f -> if ((dx < 0) != rightToLeft) 1 else -1
                             else -> 0
                         }
-                        listener.onDragEnd(turn, v)
+                        listener.onDragEnd(turn)
                     }
                     PAN -> {
                         t.computeCurrentVelocity(1000, config.scaledMaximumFlingVelocity.toFloat())
@@ -178,7 +180,7 @@ class Gestures(context: Context, private val listener: Listener) {
             MotionEvent.ACTION_CANCEL -> {
                 cancelPress()
                 when (mode) {
-                    DRAG -> listener.onDragEnd(0, 0f)
+                    DRAG -> listener.onDragEnd(0)
                     EDGE -> listener.onEdgeSlideEnd()
                     PAN -> listener.onPanEnd(0f, 0f)
                     PINCH -> listener.onPinchEnd()
@@ -264,7 +266,7 @@ class Gestures(context: Context, private val listener: Listener) {
         fun onDrag(dx: Float)
 
         /** `turn` is -1, 0 (snap back) or +1. */
-        fun onDragEnd(turn: Int, velocity: Float)
+        fun onDragEnd(turn: Int)
 
         fun onEdgeSlide(dy: Float) {}
 

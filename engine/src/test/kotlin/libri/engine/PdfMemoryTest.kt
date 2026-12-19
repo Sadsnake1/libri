@@ -9,7 +9,7 @@ import org.junit.Test
 import java.io.ByteArrayOutputStream
 
 /**
- * Libri's own reader of a PDF keeps what it read so far, within bounds (the review's M1): a book read through does not
+ * Libri's own reader of a PDF keeps what it read so far, within bounds: a book read through does not
  * keep every page's objects, nor every object stream decoded. PDFs built here.
  */
 class PdfMemoryTest {

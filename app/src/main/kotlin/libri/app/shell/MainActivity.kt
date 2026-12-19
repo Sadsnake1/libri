@@ -7,12 +7,16 @@ import android.app.Activity
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.View
 import android.view.ViewGroup
@@ -20,20 +24,25 @@ import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.widget.FrameLayout
+import android.widget.TextView
 import android.window.OnBackInvokedDispatcher
 import libri.app.kit.Grain
-import libri.app.kit.noteCard
 import libri.app.kit.Label
+import libri.app.kit.PageScrollView
 import libri.app.kit.Palette
 import libri.app.kit.Panel
 import libri.app.kit.Strings
 import libri.app.kit.Tokens
 import libri.app.kit.WideKey
+import libri.app.kit.noteCard
 import libri.app.platform.AndroidSystem
 import libri.app.screens.library.LibraryScreen
+import libri.core.reader.contrastRatio
+import libri.core.reader.isNightHalf
 import libri.core.reader.nightLightLevel
 import libri.core.reader.nightLightOf
 import libri.core.reader.warmthColor
+import libri.core.reader.withHalfReset
 
 /**
  * The app's only activity: it owns the window (edge to edge), the stack of screens and the open sheet, and passes on
@@ -56,6 +65,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Timings.cold?.mark(Strings.Settings.STEP_ACTIVITY)
+        Timings.watch(window)
         app.activity = this
         sizedFor = sizesOf(resources.configuration)
         window.setDecorFitsSystemWindows(false)
@@ -70,6 +81,9 @@ class MainActivity : Activity() {
         app.whenSettings { if (app.settings.brightness != null) app.saveSettings(app.settings.copy(brightness = null)) }
 
         root = FrameLayout(this)
+        // A pixel: Android gives no focus to a view of no size.
+        root.addView(keyHolder, FrameLayout.LayoutParams(1, 1))
+        root.viewTreeObserver.addOnGlobalFocusChangeListener { _, now -> if (now == null) holdKeys() }
         screenFrame = FrameLayout(this)
         sheetLayer = FrameLayout(this)
         root.addView(screenFrame, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -175,12 +189,34 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         if (::screens.isInitialized) (screens.all().firstOrNull() as? LibraryScreen)?.entered()
+        holdKeys()
+    }
+
+    /**
+     * With E-ink on, holds the focus while nothing else does. Android gives the first page key after a touch to leaving
+     * touch mode, spent on focusing the first field or key it finds (the shelf's search), unless something holds focus:
+     * this does, so an e-reader's page button turns the page the first time too. Never drawn, never said.
+     */
+    private val keyHolder by lazy {
+        View(this).apply {
+            defaultFocusHighlightEnabled = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+    }
+
+    private fun holdKeys() {
+        val on = Tokens.still
+        keyHolder.isFocusable = on
+        keyHolder.isFocusableInTouchMode = on
+        if (on && currentFocus == null) keyHolder.requestFocus()
+        if (!on && keyHolder.isFocused) keyHolder.clearFocus()
     }
 
     override fun onPause() {
         super.onPause()
         for (s in screens.all()) s.onPause()
-        // After the screens have saved: the library's copies (App.wentAway).
+        sheets.open?.onPause()
+        // After the screens and the open sheet have saved: the library's copies (App.wentAway).
         app.wentAway()
     }
 
@@ -269,12 +305,56 @@ class MainActivity : Activity() {
     /** The palette chosen again; every screen repaints when it changed. */
     fun repaint(look: App.Look? = null) = repainted(if (look == null) app.repaint() else app.repaint(look))
 
+    /**
+     * A key over everything while the colors in force leave nothing to read (a book's paper and text both set dark: the
+     * reader and all over it lost), in black on white whatever the colors, that puts the half read in back as it was.
+     * Gone once they read again.
+     */
+    private var rescue: View? = null
+
+    private fun rescueIfUnreadable() {
+        val p = app.palette
+        fun hex(c: Int) = String.format("#%06X", c and 0xFFFFFF)
+        val unreadable = contrastRatio(hex(p.ink), hex(p.surface)) < UNREADABLE
+        if (!unreadable) {
+            rescue?.let { root.removeView(it) }
+            rescue = null
+            return
+        }
+        rescue?.let { it.bringToFront(); return }
+        val d = resources.displayMetrics.density
+        val key = TextView(this).apply {
+            text = Strings.Reader.RESET_COLORS
+            setTextColor(Color.BLACK)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, Tokens.KEY_TEXT)
+            typeface = app.type.ui(600)
+            gravity = Gravity.CENTER
+            minHeight = Tokens.dp(context, Tokens.TOUCH)
+            setPadding(Tokens.dp(context, 20f), 0, Tokens.dp(context, 20f), 0)
+            background = GradientDrawable().apply { setColor(Color.WHITE); setStroke((2 * d).toInt(), Color.BLACK) }
+            setOnClickListener { resetColors() }
+        }
+        // Last in the root, over the screens and the sheet open; brought to the front again at each repaint.
+        root.addView(key, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        rescue = key
+    }
+
+    /** The half read in, its paper and text back as they came. */
+    private fun resetColors() {
+        val s = app.settings
+        app.saveSettings(withHalfReset(s, isNightHalf(s)))
+        repaint(app.lookOf(app.settings))
+        screens.all().lastOrNull()?.onSettingsChanged()
+    }
+
     /** A book's page colors over everything while its reading screen is in front; null gives the theme's back. */
     fun pageColors(page: Palette?) = repainted(app.repaint(app.look, page))
 
     private fun repainted(changed: Boolean) {
         paintNightLight()
+        holdKeys()
         if (!changed) return
+        rescueIfUnreadable()
         // The page color the next start opens on, before anything else can be drawn.
         app.platform.system.launchColor(app.palette.surface)
         window.decorView.setBackgroundColor(app.palette.surface)
@@ -289,18 +369,26 @@ class MainActivity : Activity() {
     /**
      * Volume keys turn pages while a reading screen asks for them (SystemControls.volumeKeys), and page keys while a
      * screen asks for them ([pageKeys]). Neither is taken while a sheet or the drawer is open: the key is Android's then.
+     * With E-ink on, page keys turn every list that pages: an open sheet's or drawer's first, else the screen's.
      */
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (Tokens.still && pageKeyOf(keyCode, event)?.let { stillPage(it) } == true) {
+            takenKey = keyCode
+            goWithKey()
+            return true
+        }
         val keys = volumeKeys
         if (keys != null && sheets.open == null && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
             keys(keyCode == KeyEvent.KEYCODE_VOLUME_UP)
             takenKey = keyCode
+            if (Tokens.still) goWithKey()
             return true
         }
         val pk = pageKeys
         val which = pageKeyOf(keyCode, event)
         if (pk != null && which != null && sheets.open == null && pk(which)) {
             takenKey = keyCode
+            if (Tokens.still) goWithKey()
             return true
         }
         return super.onKeyDown(keyCode, event)
@@ -309,6 +397,27 @@ class MainActivity : Activity() {
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
         if (keyCode == takenKey) { takenKey = -1; return true }
         return super.onKeyUp(keyCode, event)
+    }
+
+    /**
+     * With E-ink on, a page key to the top-most thing that pages: the open sheet's list, else the screen's own pages
+     * ([pageKeys]: a book, the shelf), else the screen's list. False gives the key back.
+     */
+    private fun stillPage(key: PageKey): Boolean {
+        val on = key == PageKey.ON || key == PageKey.RIGHT
+        sheets.openView?.let { sheet -> return pagedIn(sheet)?.let { it.turn(on); true } ?: false }
+        if (pageKeys?.invoke(key) == true) return true
+        val list = screens.all().lastOrNull()?.view?.let { pagedIn(it) } ?: return false
+        list.turn(on)
+        return true
+    }
+
+    /** The first list shown in `v` that has more than one page. */
+    private fun pagedIn(v: View): PageScrollView? {
+        if (!v.isShown) return null
+        if (v is PageScrollView && v.pageCount > 1) return v
+        if (v is ViewGroup) for (i in 0 until v.childCount) pagedIn(v.getChildAt(i))?.let { return it }
+        return null
     }
 
     /** The key whose press was taken, so its release is taken too. */
@@ -358,7 +467,8 @@ class MainActivity : Activity() {
     /**
      * A short message on a small raised card just under the screens' top bars. `keep`: it stays until the next message
      * (the same message again leaves it as it is); `long`: up to 5 s rather than 3; with `key`, a key beside the words
-     * does `onKey` and takes the card away, and it stays as long as a long one.
+     * does `onKey` and takes the card away, and it stays as long as a long one. With E-ink on, one not kept stays until
+     * the reader's next touch ([goWithNextTouch]), its key working meanwhile.
      */
     fun toast(message: String, keep: Boolean = false, long: Boolean = false, key: String? = null, onKey: () -> Unit = {}) {
         hideToast?.invoke()
@@ -376,13 +486,18 @@ class MainActivity : Activity() {
         }
         val params = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
         // Under the tallest of the top bars (the reader's), whichever screen is up.
-        params.topMargin = insets[0] + Tokens.dp(this, Tokens.TOP_ROW_READER + Tokens.S3)
+        params.topMargin = insets[0] + Tokens.dp(this, Tokens.TOP_ROW + Tokens.S3)
         // Under the night light, as everything else is: added on top it would be a cold card on a warm screen.
         root.addView(view, root.indexOfChild(warm).coerceAtLeast(0), params)
         toastView = view
         view.alpha = 0f
         view.animate().alpha(1f).setDuration(Tokens.ms(Tokens.LAMP))
         if (keep) return
+        // With E-ink on it does not leave by a clock, a paint the reader did not ask for, but with the next touch.
+        if (Tokens.still) {
+            goWithNextTouch { if (toastView === view) { root.removeView(view); toastView = null } }
+            return
+        }
         hideToast = app.threads.later(Tokens.readingTime(this, toastMs(message, long || key != null))) {
             view.animate().alpha(0f).setDuration(Tokens.ms(Tokens.LAMP)).withEndAction {
                 root.removeView(view)
@@ -396,6 +511,40 @@ class MainActivity : Activity() {
         (TOAST_BASE_MS + TOAST_PER_LETTER_MS * message.length).coerceIn(TOAST_LEAST_MS, if (long) TOAST_LONG_MS else TOAST_MOST_MS)
 
     private var shownToast: String? = null
+
+    /**
+     * With E-ink on, a toast and the "Copied" mark leave with the reader's next touch, not by a clock: `gone` runs as that
+     * touch ends, after it has done what it would have done, so the two show in one paint. One asked for during a touch
+     * waits for the next.
+     */
+    fun goWithNextTouch(gone: () -> Unit) {
+        untilTouch += gone
+    }
+
+    /** With E-ink on, a key that turns a page takes what waits for the next touch away too, in the turn's paint. */
+    private fun goWithKey() {
+        if (untilTouch.isEmpty()) return
+        for (i in untilTouch.indices) untilTouch[i]()
+        untilTouch.clear()
+    }
+
+    /** What leaves with the next touch, and what the touch under way takes away as it ends. */
+    private val untilTouch = ArrayList<() -> Unit>()
+    private val withThisTouch = ArrayList<() -> Unit>()
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && untilTouch.isNotEmpty()) {
+            withThisTouch += untilTouch
+            untilTouch.clear()
+        }
+        val taken = super.dispatchTouchEvent(event)
+        val ended = event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL
+        if (ended && withThisTouch.isNotEmpty()) {
+            for (i in withThisTouch.indices) withThisTouch[i]()
+            withThisTouch.clear()
+        }
+        return taken
+    }
 
     /**
      * A card that stays over every screen while a long piece of work goes on (a pairing), under the sheets. Where the
@@ -428,7 +577,7 @@ class MainActivity : Activity() {
 
     private fun placeDock() {
         val view = docked ?: return
-        val area = screens.top?.dockArea()?.takeIf { it.isAttachedToWindow && it.width > 0 && it.height > 0 }
+        val area = screens.top.dockArea()?.takeIf { it.isAttachedToWindow && it.width > 0 && it.height > 0 }
         dockForm(area != null)
         dockOver(view, area)
     }
@@ -473,7 +622,7 @@ class MainActivity : Activity() {
             want.rightMargin = 0
             // Across the area's middle; or at its foot, inside it, a little above its edge (the player's cover).
             val box = view.measuredHeight - 2 * room
-            want.topMargin = if (screens.top?.dockAtFoot(area) == true) y + area.height - box - Tokens.dp(this, Tokens.S3)
+            want.topMargin = if (screens.top.dockAtFoot(area)) y + area.height - box - Tokens.dp(this, Tokens.S3)
             else y + (area.height - box) / 2
         }
         val asked = listOf(want.width, want.gravity, want.leftMargin, want.rightMargin, want.topMargin)
@@ -493,14 +642,16 @@ class MainActivity : Activity() {
 
     private var docked: View? = null
 
+    /** Whether a card is docked over the screens (a pairing going on). */
+    val docking: Boolean get() = docked != null
+
     /** The frame the screens stand in: kept out of TalkBack's reach while a sheet is open (Sheets). */
     lateinit var screenFrame: FrameLayout
         private set
 
-    /** The root view, for screens that place something over everything. */
-    fun overlay(): FrameLayout = root
-
     private companion object {
+        /** Paper and text closer than this (WCAG contrast) leave nothing to read: the reset key shows. */
+        const val UNREADABLE = 1.5
         const val TOAST_BASE_MS = 1000L
         const val TOAST_PER_LETTER_MS = 45L
         const val TOAST_LEAST_MS = 1500L
@@ -510,7 +661,3 @@ class MainActivity : Activity() {
         const val LOOK_FADE_MS = 200L
     }
 }
-
-var View.shown: Boolean
-    get() = visibility == View.VISIBLE
-    set(value) { visibility = if (value) View.VISIBLE else View.GONE }

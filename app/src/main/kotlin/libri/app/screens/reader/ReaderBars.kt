@@ -35,10 +35,6 @@ class ReaderBars(context: Context, private val actions: Actions) {
         fun bookmark()
         fun more(anchor: View)
         fun pageNumber()
-        fun chapterStep(way: Int)
-        /** The drawer's slider held at a fraction of the book; null when let go where it started. */
-        fun seeking(fraction: Double?)
-        fun seek(fraction: Double)
         fun contents()
         fun text()
         fun dayNight()
@@ -55,7 +51,7 @@ class ReaderBars(context: Context, private val actions: Actions) {
     private val lightTool = tool(context, Icon.Sun, Strings.Reader.BRIGHTNESS) { actions.light() }
 
     /** Clickable, so a tap on it is not a tap on the page. */
-    val top: TopRow = TopRow(context, Tokens.TOP_ROW_READER).apply {
+    val top: TopRow = TopRow(context, Tokens.TOP_ROW).apply {
         isClickable = true
         back(Strings.Reader.BACK) { actions.back() }
         // The chapter a size smaller than other screens' lines: a book's own heading runs long.
@@ -256,13 +252,17 @@ class StatusLine(context: Context) : View(context) {
         set(value) { if (field != value) { field = value; invalidate() } }
 
     /** `font` a StatusFont; `size` in sp. */
-    fun font(font: String, size: Double, face: Typeface?) {
+    fun font(font: String, size: Double, weight: Double, face: Typeface?) {
         // A loaded font comes as `face`; till then, and for Libri's own, the interface's.
-        words.typeface = face ?: when (font) {
+        val base = face ?: when (font) {
             StatusFont.SYSTEM, BuiltInFont.PHONE -> Typeface.DEFAULT
             StatusFont.LITERATA -> context.libri.type.serif()
             else -> context.libri.type.ui()
         }
+        // At its weight: a variable font along its axis, a font of fixed weights by the nearest one (drawn heavier past it).
+        val w = weight.toInt().coerceIn(1, 1000)
+        words.typeface = Typeface.create(base, w, false)
+        words.fontVariationSettings = "'wght' $w"
         words.textSize = Tokens.sp(context, size.toFloat())
         words.fontFeatureSettings = "'tnum'"
         invalidate()
@@ -308,13 +308,14 @@ class StatusLine(context: Context) : View(context) {
     }
 
     private val bar = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val stripMetrics = Paint.FontMetrics()
 
     /** In the phone's status bar band: a piece a cutout would cover moves clear of it, or (the middle) is left out. */
     private fun drawStrip(canvas: Canvas) {
         words.color = color
         val side = Tokens.dpf(context, STRIP_SIDE) + paddingLeft
         val right = width - Tokens.dpf(context, STRIP_SIDE) - paddingRight
-        val fm = words.fontMetrics
+        val fm = stripMetrics.also { words.getFontMetrics(it) }
         val baseline = height / 2f - (fm.ascent + fm.descent) / 2f
         val cuts = cutouts()
         val gap = Tokens.dpf(context, 6f)

@@ -37,11 +37,10 @@ internal object BookMenu {
     private var asking = false
 
     /**
-     * `own` adds the reader's items first, `last` any after Settings; `flush` saves the place before the book changes;
+     * `own` adds the reader's items first; `flush` saves the place before the book changes;
      * `passedOver` counts the chapters the reader cannot lay out.
      */
-    fun show(host: MainActivity, anchor: View, bookId: String, flush: () -> Unit, passedOver: () -> Int = { 0 }, last: (Menu) -> Unit = {},
-        own: (Menu) -> Unit) {
+    fun show(host: MainActivity, anchor: View, bookId: String, flush: () -> Unit, passedOver: () -> Int = { 0 }, own: (Menu) -> Unit) {
         val app = host.app
         if (asking) return
         asking = true
@@ -59,7 +58,6 @@ internal object BookMenu {
                 menu.item(Strings.Reader.SHARE_REVIEW, Icon.Star) { shareReview(host, book) }
             }
             menu.item(Strings.Settings.TITLE, Icon.Settings) { host.screens.push(SettingsScreen()) }
-            last(menu)
             menu.show(anchor)
         }
     }
@@ -108,6 +106,7 @@ internal object BookMenu {
         "epub" -> "application/epub+zip"
         "pdf" -> "application/pdf"
         "fb2" -> "application/x-fictionbook+xml"
+        "fbz" -> "application/x-zip-compressed-fb2"
         "cbz" -> "application/vnd.comicbook+zip"
         "mobi", "azw" -> "application/x-mobipocket-ebook"
         else -> "application/octet-stream"
@@ -120,7 +119,7 @@ internal object BookMenu {
             panel.facts(book.author, listOfNotNull(
                 kindTag(extOf(book.file.name).ifEmpty { book.format }).text,
                 itemBytes(book)?.let { sizeLabel(it) },
-                Strings.Common.added(dayWords(book.added, System.currentTimeMillis())),
+                Strings.Common.added(dayWords(book.added)),
                 Strings.Reader.readPercent(read),
             ), listOfNotNull(book.file.name, if (passedOver > 0) Strings.Reader.passedOver(passedOver) else null))
             return panel

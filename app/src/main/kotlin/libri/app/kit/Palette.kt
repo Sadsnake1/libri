@@ -38,19 +38,32 @@ class Palette(
     }
 
     /**
-     * The same for an e-ink screen: by day a white surface; quieter text in the ink, as 16 grays lose it; no dim. Its own
-     * id makes turning E-ink on or off paint the app again.
+     * The same for an e-ink screen: quieter text in the ink, as 16 grays lose it; no dim. By day also pure black on pure
+     * white, where near-black would land a step above black; the accent in the ink, so what it marks is told by its
+     * weight, box or underline; and what is off in [STILL_SECOND]. The night keeps its colors. Its own id makes turning
+     * E-ink on or off paint the app again.
      */
     val still: Palette by lazy {
-        Palette(id = "$id:still", dark = dark, surface = if (dark) surface else 0xFFFFFFFF.toInt(), ink = ink, muted = ink,
-            accent = accent, second = second, shadowDark = shadowDark, shadowLight = shadowLight, edgeLight = edgeLight,
-            edgeShade = edgeShade, dim = 0, paper = paper, text = text, wash = wash)
+        val ink = if (dark) ink else STILL_INK
+        val accent = if (dark) accent else ink
+        Palette(id = "$id:still", dark = dark, surface = if (dark) surface else STILL_SURFACE, ink = ink, muted = ink,
+            accent = accent, second = if (dark) second else STILL_SECOND, shadowDark = shadowDark, shadowLight = shadowLight,
+            edgeLight = edgeLight, edgeShade = edgeShade, dim = 0, paper = paper, text = text,
+            wash = if (dark) wash else (wash and 0xFF000000.toInt()) or (accent and 0xFFFFFF))
     }
 
     companion object {
         /** Day's soft blue, Night's ember orange; a selection on the page takes them by the page's lightness (SelectionLayer). */
         const val ACCENT_DAY = 0xFF3E74C8.toInt()
         const val ACCENT_NIGHT = 0xFFD97757.toInt()
+
+        /**
+         * By day with E-ink on ([still]): the surface, the ink, and what is off, a gray darker than the middle so that a
+         * panel's black-and-white modes draw it in black and it never drops out.
+         */
+        const val STILL_SURFACE = 0xFFFFFFFF.toInt()
+        const val STILL_INK = 0xFF000000.toInt()
+        const val STILL_SECOND = 0xFF767676.toInt()
 
         val DAY = Palette(
             id = "day", dark = false, surface = 0xFFE6E6EA.toInt(), ink = 0xFF2A2A2E.toInt(), muted = 0xFF5A5A62.toInt(),

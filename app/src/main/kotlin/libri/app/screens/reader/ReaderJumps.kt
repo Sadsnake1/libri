@@ -16,8 +16,8 @@ internal class ReaderJumps(private val screen: ReaderScreen) {
     /** Pages turned since the jump (-1 until it lands): after a few the pill goes. */
     private var turnsAway = 0
     private lateinit var backPill: BackPill
-    /** Puts the pill away BACK_MS after the jump. */
-    private var backTimer: (() -> Unit)? = null
+    /** Calls off the pill's put-away still waiting from the last jump; null for none. */
+    private var cancelPutAway: (() -> Unit)? = null
 
     /** The pill, hidden until a jump; closing it also takes the tick off the slider. */
     fun makePill(context: Context): BackPill {
@@ -43,8 +43,8 @@ internal class ReaderJumps(private val screen: ReaderScreen) {
         turnsAway = -1
         backPill.text = if (number >= 0) Strings.Reader.backToPage(number + 1) else Strings.Reader.BACK_TO_READING
         showBack()
-        backTimer?.invoke()
-        backTimer = screen.app.threads.later(BACK_MS) { if (!screen.closed && backPlace === place) { backPlace = null; showBack() } }
+        cancelPutAway?.invoke()
+        cancelPutAway = screen.app.threads.later(BACK_MS) { if (!screen.closed && backPlace === place) { backPlace = null; showBack() } }
     }
 
     private fun goBack() {

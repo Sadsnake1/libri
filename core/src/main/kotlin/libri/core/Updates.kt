@@ -35,13 +35,6 @@ object Updates {
         return t.split('.').map { it.toInt() }
     }
 
-    /** Whether the release tagged `tag` is newer than `current`; null when either is no version. */
-    fun newer(current: String, tag: String): Boolean? {
-        val now = version(current) ?: return null
-        val latest = version(tag) ?: return null
-        return compare(latest, now) > 0
-    }
-
     /** What GitHub's reply to [LATEST] means for the version running. */
     fun answer(current: String, status: Int, body: String): Answer {
         if (status == 404) return Answer.Unread

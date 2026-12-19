@@ -37,6 +37,7 @@ import libri.app.shell.App
 import libri.app.shell.Screen
 import libri.app.shell.Sheet
 import libri.core.library.ShelfView
+import libri.core.library.dayWords
 import libri.core.library.SortChoice
 import libri.core.reader.AppSettings
 import libri.core.stats.FINISHED_SORTS
@@ -45,7 +46,6 @@ import libri.core.stats.FinishedInclude
 import libri.core.stats.FinishedItem
 import libri.core.stats.FinishedPeriod
 import libri.core.stats.FinishedSort
-import libri.core.stats.byMonth
 import libri.core.stats.finishedDiffers
 import libri.core.stats.finishedSortWords
 import libri.core.stats.inRange
@@ -57,8 +57,6 @@ import libri.core.stats.pickLine
 import libri.core.stats.pickedOf
 import libri.core.stats.setPicked
 import libri.core.stats.sortFinished
-import libri.core.stats.tickState
-import libri.core.stats.toggleGroup
 import libri.core.stats.togglePick
 
 /**
@@ -113,16 +111,13 @@ class FinishedScreen(private val onClose: () -> Unit) : Screen() {
     private lateinit var deleteAction: DockAction
     private var searchWait: (() -> Unit)? = null
 
-    /** What the list draws, and how far it has drawn it (a chunk at a time as it is scrolled). */
-    private var nodes: List<Any> = emptyList()
+    /** How far the list has drawn [shownItems] (a chunk at a time as it is scrolled), and whether as rows. */
     private var drawn = 0
     private var asList = false
-    private var withYear = false
-    private var box: ViewGroup? = null
-    /** The card the list adds to now: a month's, or the one card of a list not by date. */
+    /** The one card the rows go in, with no heading; the grid the tiles go in, with no card round it. */
     private var card: Card? = null
+    private var box: ViewGroup? = null
     private val cells = ArrayList<ReviewCell>()
-    private val heads = ArrayList<MonthHead>()
 
     override fun create(context: Context): View {
         app = context.libri
@@ -191,7 +186,7 @@ class FinishedScreen(private val onClose: () -> Unit) : Screen() {
         })
         // The rest of a long list is drawn as it comes near.
         frame.scroll.setOnScrollChangeListener { v, _, y, _, _ ->
-            if (drawn < nodes.size && y + v.height >= body.height - Tokens.dp(context, 800f)) drawMore()
+            if (drawn < shownItems.size && y + v.height >= body.height - Tokens.dp(context, 800f)) drawMore()
         }
 
         pickBar = DockBar(context)
@@ -312,7 +307,7 @@ class FinishedScreen(private val onClose: () -> Unit) : Screen() {
         showMode()
         // What is selected and no longer shown (another period, the filter) is let go.
         if (selecting) selected = selected.filter { k -> shownItems.any { it.key == k } }.toSet()
-        drawList(listNodes(s.finishedSortReverse), s.finishedView == ShelfView.LIST, keepPlace)
+        drawList(s.finishedView == ShelfView.LIST, keepPlace)
         empty.visibility = if (shownItems.isEmpty()) View.VISIBLE else View.GONE
         empty.text = if (ofKind.isNotEmpty() && query.isNotEmpty()) Strings.Reviews.NOTHING_MATCHES else Strings.Reviews.nothingFinished(periodPhrase(range, now))
         shareButton.isEnabled = shownItems.isNotEmpty()
@@ -330,8 +325,8 @@ class FinishedScreen(private val onClose: () -> Unit) : Screen() {
             pills.addView(OnPill(c, name, Strings.Reviews.SHOW_ALL, { openSort() }) { include = FinishedInclude.BOTH; render() })
         }
         if (sort) {
-            pills.addView(OnPill(c, finishedSortWords(s.finishedSort, s.finishedSortReverse), Strings.Reviews.SORT_BY_DATE, { openSort() }) {
-                saveSettings(s.copy(finishedSort = FinishedSort.DATE, finishedSortReverse = false))
+            pills.addView(OnPill(c, finishedSortWords(s.finishedSort, s.finishedSortReverse), Strings.Reviews.SORT_BY_STARS, { openSort() }) {
+                saveSettings(s.copy(finishedSort = FinishedSort.STARS, finishedSortReverse = false))
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 if (filter) leftMargin = Tokens.dp(c, Tokens.S3)
             })
@@ -361,51 +356,28 @@ class FinishedScreen(private val onClose: () -> Unit) : Screen() {
         padForBars()
     }
 
-    private class MonthNode(val month: String, val keys: List<String>)
-
-    /** The books, by date with a month heading (a MonthNode) before each month's. */
-    private fun listNodes(reversed: Boolean): List<Any> {
-        if (app.settings.finishedSort != FinishedSort.DATE) return shownItems
-        var months = byMonth(shownItems).map { g -> g.month to if (reversed) g.items.reversed() else g.items }
-        if (reversed) months = months.reversed()
-        return months.flatMap { (month, items) -> listOf<Any>(MonthNode(month, items.map { it.key })) + items }
-    }
-
-    private fun drawList(next: List<Any>, listView: Boolean, keepPlace: Boolean) {
+    private fun drawList(listView: Boolean, keepPlace: Boolean) {
         val keep = if (keepPlace) drawn else 0
         list.removeAllViews()
         cells.clear()
-        heads.clear()
         box = null
         card = null
-        nodes = next
         drawn = 0
         asList = listView
-        // The year after each month only when the months shown are of more than one year.
-        withYear = next.filterIsInstance<MonthNode>().map { it.month.takeLast(4) }.toSet().size > 1
         if (!keepPlace) frame.scroll.scrollTo(0, 0)
         drawMore()
-        while (drawn < min(keep, nodes.size)) drawMore()
+        while (drawn < min(keep, shownItems.size)) drawMore()
     }
 
     private fun drawMore() {
         val c = root.context
-        val end = min(nodes.size, drawn + CHUNK)
+        val end = min(shownItems.size, drawn + CHUNK)
         for (i in drawn until end) {
-            val node = nodes[i]
-            if (node is MonthNode) {
-                val head = MonthHead(c, if (withYear) node.month else node.month.replace(Regex("\\s\\d{4}$"), ""), node.keys)
-                heads += head
-                head.onTap { leftOut = toggleGroup(leftOut, head.keys); paintMode() }
-                card = Card(c, "").apply { heading(head) }.also { list.addCard(it) }
-                box = null
-                continue
-            }
-            val item = node as FinishedItem
-            // In another order than by date, one card with no heading holds them all.
-            val holder = card ?: Card(c, "").apply { heading(null) }.also { list.addCard(it); card = it }
+            val item = shownItems[i]
             val cell = bookCell(c, item)
             if (asList) {
+                // One card with no heading holds the rows, in the order chosen.
+                val holder = card ?: Card(c, "").apply { heading(null) }.also { list.addCard(it); card = it }
                 // Its pressed shape 8 dp in from the card's sides, its words PAD further in, so 16 dp.
                 cell.inBox = true
                 holder.section(FrameLayout(c).apply {
@@ -415,15 +387,16 @@ class FinishedScreen(private val onClose: () -> Unit) : Screen() {
                     clipToPadding = false
                     addView(cell, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
                 }, bare = true)
-            } else (box ?: GridBox(c).also { box = it; holder.section(it, bare = true) }).addView(cell)
+            } else (box ?: GridBox(c).also { box = it; list.addCard(it) }).addView(cell)
         }
         drawn = end
         paintMode()
     }
 
     private fun bookCell(context: Context, item: FinishedItem): ReviewCell {
-        val cell = ReviewCell(context, item, asList)
-        cell.contentDescription = Strings.Reviews.rateIt(item.title)
+        val cell = ReviewCell(context, item, asList, if (asList) null else sortedBy(item))
+        // A rated one says its stars, as its cell shows them; an unrated one, Rate.
+        cell.contentDescription = if (item.stars > 0) Strings.Speak.named(item.title, Strings.Speak.stars(item.stars)) else Strings.Reviews.rateIt(item.title)
         cell.onTap {
             when {
                 picking -> { leftOut = togglePick(leftOut, item.key); paintMode() }
@@ -441,6 +414,14 @@ class FinishedScreen(private val onClose: () -> Unit) : Screen() {
         return cell
     }
 
+    /** A tile's line under its stars: what the books are sorted by, when it is not the stars themselves. */
+    private fun sortedBy(item: FinishedItem): String? = when (app.settings.finishedSort) {
+        FinishedSort.DATE -> dayWords(item.finishedOn)
+        FinishedSort.TITLE -> item.title
+        FinishedSort.AUTHOR -> item.author.ifEmpty { null }
+        else -> null
+    }
+
     // ---------- Picking and selecting ----------
 
     private fun paintMode() {
@@ -453,7 +434,6 @@ class FinishedScreen(private val onClose: () -> Unit) : Screen() {
             }
             cell.show(mode, on)
         }
-        for (head in heads) head.picking(if (picking) tickState(head.keys, leftOut) else null)
         if (selecting) paintSelection() else if (picking) paintPicks()
     }
 

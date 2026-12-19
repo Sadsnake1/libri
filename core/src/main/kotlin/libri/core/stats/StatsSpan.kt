@@ -74,7 +74,7 @@ fun spanKeys(r: SpanRange, today: Long, zone: TimeZone = TimeZone.getDefault()):
 
 internal val MONTHS_LONG = listOf("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
 
-/** "This week", "Week of 9 Nov", "November 2026", "2026", "All time". */
+/** "This week", "Week of 9 Nov 2026", "November 2026", "2026", "All time". */
 fun spanTitle(r: SpanRange, zone: TimeZone = TimeZone.getDefault()): String {
     if (r.span == Span.ALL) return "All time"
     if (r.span == Span.YEAR) return yearOf(r.start, zone).toString()
@@ -82,7 +82,7 @@ fun spanTitle(r: SpanRange, zone: TimeZone = TimeZone.getDefault()): String {
         val c = calendarOf(r.start, zone)
         return "${MONTHS_LONG[c.get(Calendar.MONTH)]} ${c.get(Calendar.YEAR)}"
     }
-    return if (r.offset == 0) "This week" else "Week of ${shortDate(r.start, zone = zone)}"
+    return if (r.offset == 0) "This week" else "Week of ${shortDate(r.start, withYear = true, zone = zone)}"
 }
 
 /** What the one before is called: "last week", "October", "2025". */
@@ -92,7 +92,6 @@ fun previousName(r: SpanRange, zone: TimeZone = TimeZone.getDefault()): String {
     return (yearOf(r.start, zone) - 1).toString()
 }
 
-private fun isOfKind(key: String, kind: String?) = kind == null || key.startsWith(if (kind == StatsKind.READ) "book:" else "audio:")
 
 /** The longest sitting and its day (ms 0 and no day when none was kept). */
 data class Longest(val ms: Long, val key: String?)
@@ -106,16 +105,12 @@ data class SpanTotals(
     val days: Int,
     val activeDays: Int,
     val longest: Longest,
-    /** The longest run of days in a row inside the range. */
-    val bestRun: Int,
     /** Per hour of the day (24). */
     val hours: List<Long>,
     /** Of those, the listening (splitHours). */
     val listenHours: List<Double>,
     /** By weekday (Monday first) and part of the day (partOfDay). */
     val week: List<List<Long>>,
-    /** The most first. */
-    val items: List<Pair<String, ItemTime>>,
 )
 
 /** 0 morning (5–12), 1 afternoon (12–17), 2 evening (17–22), 3 night. */
@@ -141,22 +136,13 @@ fun spanTotals(data: StatsData, r: SpanRange, today: Long, kind: String? = null,
     var listen = 0L
     var pages = 0
     var activeDays = 0
-    var run = 0
-    var bestRun = 0
     var longest = Longest(0, null)
     val hours = LongArray(24)
     val listenHours = DoubleArray(24)
     val week = Array(7) { LongArray(4) }
-    val items = LinkedHashMap<String, ItemTime>()
     for (key in keys) {
         val day = data.days[key]
-        if (timeOf(day, kind) >= ACTIVE_MS) {
-            activeDays++
-            run++
-            bestRun = maxOf(bestRun, run)
-        } else {
-            run = 0
-        }
+        if (timeOf(day, kind) >= ACTIVE_MS) activeDays++
         if (day == null) continue
         if (kind != StatsKind.LISTEN) {
             read += day.read
@@ -175,11 +161,6 @@ fun spanTotals(data: StatsData, r: SpanRange, today: Long, kind: String? = null,
                 }
             }
         }
-        for ((item, time) in day.items ?: emptyMap()) {
-            if (!isOfKind(item, kind)) continue
-            val had = items[item]
-            items[item] = ItemTime((had?.ms ?: 0) + time.ms, (had?.pages ?: 0) + time.pages)
-        }
     }
     return SpanTotals(
         ms = read + listen,
@@ -189,11 +170,9 @@ fun spanTotals(data: StatsData, r: SpanRange, today: Long, kind: String? = null,
         days = keys.size,
         activeDays = activeDays,
         longest = longest,
-        bestRun = bestRun,
         hours = hours.toList(),
         listenHours = listenHours.toList(),
         week = week.map { it.toList() },
-        items = items.entries.map { it.key to it.value }.sortedByDescending { it.second.ms },
     )
 }
 
@@ -218,8 +197,6 @@ fun dayParts(hours: List<Long>, listenHours: List<Double>): DayParts {
 data class Streak(val now: Int, val best: Int)
 
 data class SpanNumbers(
-    /** Whether each of a week's seven days was active; null for a longer period. */
-    val dots: List<Boolean>?,
     val activeDays: Int,
     val days: Int,
     val streak: Streak,
@@ -234,7 +211,6 @@ data class SpanNumbers(
 fun spanNumbers(data: StatsData, r: SpanRange, today: Long, finishedOn: List<Long>, kind: String? = null, zone: TimeZone = TimeZone.getDefault()): SpanNumbers {
     val totals = spanTotals(data, r, today, kind, zone)
     return SpanNumbers(
-        dots = if (r.span == Span.WEEK) spanBars(data, r, today, kind, zone).map { it.ms >= ACTIVE_MS } else null,
         activeDays = totals.activeDays,
         days = totals.days,
         streak = streaks(data, today, kind, zone),

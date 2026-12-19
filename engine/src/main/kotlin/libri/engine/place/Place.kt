@@ -54,7 +54,7 @@ object Cfi {
             if (n <= 0) break
             if (n % 2 == 1) return chunkPlace(dom, chapter, cur, n / 2, if (k == steps.size - 1 && path.offset > 0) path.offset else 0)
             val atIndex = childElement(dom, cur, n / 2)
-            val wanted = if (step.id != null && (atIndex <= 0 || !hasId(dom, atIndex, step.id))) elementWithId(dom, step.id) else -1
+            val wanted = if (step.id != null && (atIndex <= 0 || !hasId(dom, atIndex, step.id))) dom.elementWithId(step.id) else -1
             cur = when {
                 wanted > 0 -> wanted
                 atIndex > 0 -> atIndex
@@ -244,13 +244,6 @@ object Cfi {
     private fun hasId(dom: Dom, node: Int, id: String): Boolean {
         val i = dom.idOf[node]
         return i >= 0 && dom.names.text(i) == id
-    }
-
-    private fun elementWithId(dom: Dom, id: String): Int {
-        val number = dom.names.find(id)
-        if (number < 0) return -1
-        for (node in 1 until dom.size) if (dom.isElement(node) && dom.idOf[node] == number) return node
-        return -1
     }
 
     /** The node that follows everything under `node`, in document order; the tree's size when nothing does. */

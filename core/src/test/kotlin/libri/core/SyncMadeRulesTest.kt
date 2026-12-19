@@ -135,9 +135,11 @@ class SyncMadeRulesTest {
      * (a voice reading sentences 744 to 747 as other sounds), with made seconds 1061 to 1070 another sound too: the window
      * 10 s after sentence 756's own no longer fits, and the one 10 s before it never did. So the middle's look (sentence
      * 752, 3 minutes each side, guessed from the places at 10% and 30%) takes nothing on 756, whose own window still fits
-     * (0.586): it misses on its own sentence's window, at its look and at its one more try, and no place is taken on
-     * another sentence. The pairing is accepted with four places, the middle's not found. The reference gives the same on
-     * this sound; with the agreeing window not asked for, its look takes 756 at second 1045.41 with none agreeing.
+     * (0.586): it misses on its own sentence's window, and no place is taken on another sentence of its minute. Sideways
+     * before wide (the review of 19 December, item 18): it is looked for next at the sentence 180 s of reading on, 861,
+     * found there at its own second, so the pairing is accepted with five places. The reference with item 18 gives the
+     * same on this sound (861 at 1195.89, its true start 1195.91); before it, four places, the middle's not found; with
+     * the agreeing window not asked for, its look takes 756 at second 1045.41 with none agreeing.
      */
     @Test fun aPlaceOnAnotherSentenceNeedsAWindowBesideItAgreeing() {
         val made = MADE
@@ -148,12 +150,13 @@ class SyncMadeRulesTest {
         val s = Search(made.sentences, off, sound(pcm), bar = 0.6, mapBar = null, tried = { tries += it })
         val p = s.pair()
         val middle = tries.filter { it.asked == s.c[752] }
-        assertEquals("the middle's place looked for at its look and its one more try", 2, middle.size)
-        for (t in middle) assertEquals("each misses on its own sentence's window", Search.Miss.MOVED_OFF, t.why)
-        assertTrue("no place is taken on another sentence", tries.all { it.other.isNaN() })
+        assertEquals("the middle's place looked for once on its own sentence", 1, middle.size)
+        assertEquals("it misses on its own sentence's window", Search.Miss.MOVED_OFF, middle[0].why)
+        assertTrue("no place is taken on another sentence of a look", tries.all { it.other.isNaN() })
         assertTrue(p.accepted)
-        assertEquals(4, p.found)
-        assertEquals(listOf(150, 451, 1052, 1353).map { s.c[it] }, s.known.a.map { it.ch })
+        assertEquals(5, p.found)
+        assertEquals("the middle's found 180 s of reading on", listOf(150, 451, 861, 1052, 1353).map { s.c[it] }, s.known.a.map { it.ch })
+        assertEquals(made.starts.getValue(861), s.known.a[2].t, 0.1)
     }
 
     /**

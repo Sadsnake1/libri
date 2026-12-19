@@ -7,6 +7,7 @@ import libri.engine.layout.LayoutSpec
 import libri.engine.place.Cfi
 import libri.engine.place.Place
 import libri.engine.xml.Dom
+import libri.engine.xml.Name
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -48,7 +49,7 @@ class CfiTest {
     @Test fun forgivesWhatNoLongerFits() {
         val s = session()
         val dom = s.tree(1)
-        val ps = (1 until dom.size).filter { dom.isElement(it) && dom.tag[it] == libri.engine.xml.Name.P }
+        val ps = (1 until dom.size).filter { dom.isElement(it) && dom.tag[it] == Name.P }
         assertEquals("a step past the last child goes to the last child", Place(1, ps[2], 0), place(s, "epubcfi(/6/6!/4/2/40/1:0)"))
         assertEquals("an offset past the text goes to its end", Place(1, text(dom, " five"), 5), place(s, "epubcfi(/6/6!/4/2/4[x]/1:500)"))
         assertEquals("an element that moved is found by its id", Place(1, text(dom, "Four"), 0), place(s, "epubcfi(/6/6!/4/2/2[x]/1:0)"))

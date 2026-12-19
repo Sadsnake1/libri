@@ -23,14 +23,15 @@ class UpdatesTest {
     }
 
     @Test fun versionsCompareByNumberNotByLetter() {
-        assertEquals(true, Updates.newer("1.9", "1.10"))
-        assertEquals(false, Updates.newer("1.10", "1.9"))
-        assertEquals(true, Updates.newer("120", "libri-121"))
-        assertEquals(false, Updates.newer("120", "v120"))
-        assertEquals(false, Updates.newer("1.2", "1.2.0"))
-        assertEquals(true, Updates.newer("1.2", "1.2.1"))
-        assertNull(Updates.newer("120", "nightly"))
-        assertNull(Updates.newer("", "121"))
+        fun released(current: String, tag: String) = Updates.answer(current, 200, """{"tag_name":"$tag"}""")
+        assertTrue(released("1.9", "1.10") is Updates.Answer.Out)
+        assertSame(Updates.Answer.Newest, released("1.10", "1.9"))
+        assertTrue(released("120", "libri-121") is Updates.Answer.Out)
+        assertSame(Updates.Answer.Newest, released("120", "v120"))
+        assertSame(Updates.Answer.Newest, released("1.2", "1.2.0"))
+        assertTrue(released("1.2", "1.2.1") is Updates.Answer.Out)
+        assertSame(Updates.Answer.Unread, released("120", "nightly"))
+        assertSame(Updates.Answer.Unread, released("", "121"))
     }
 
     @Test fun aNewerReleaseIsOfferedWithItsVersionAndTag() {
