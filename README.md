@@ -4,6 +4,8 @@
   <a href="https://github.com/Sadsnake1/libri/releases"><img src="https://img.shields.io/github/downloads/Sadsnake1/libri/total?style=flat-square&logo=github&logoColor=white&labelColor=1a1a1a&color=F59E0B" alt="Downloads"></a>
   <img src="https://img.shields.io/badge/Android-13%2B-10B981?style=flat-square&logo=android&logoColor=white&labelColor=1a1a1a" alt="Android 13+">
   <a href="https://github.com/Sadsnake1/libri/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-3B82F6?style=flat-square&logo=opensourceinitiative&logoColor=white&labelColor=1a1a1a" alt="MIT"></a>
+  <img src="https://img.shields.io/badge/made%20with-%E2%99%A5-EC4899?style=flat-square&labelColor=1a1a1a" alt="Made with love">
+  <a href="https://www.buymeacoffee.com/sadsnake1"><img src="https://img.shields.io/badge/buy_me_a-coffee-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=white&labelColor=1a1a1a" alt="Buy me a coffee"></a>
 
   <h1>Libri</h1>
 
