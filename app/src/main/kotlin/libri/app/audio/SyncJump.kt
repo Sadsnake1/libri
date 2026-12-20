@@ -14,6 +14,8 @@ import libri.core.sync.Search
 import libri.core.sync.SyncCancelled
 import libri.core.sync.Timeline
 import libri.core.sync.VoiceStopped
+import libri.core.sync.toAudioBeside
+import libri.core.sync.toBookBeside
 import libri.engine.place.Place
 import java.io.File
 import java.util.concurrent.ExecutionException

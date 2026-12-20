@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Rect
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
@@ -486,6 +487,9 @@ class ReaderScreen(
 
     /** Day to night or back without the page flashing: `apply` sets the new look under the old one's picture. */
     internal fun switchHalf(apply: () -> Unit) = halfFade.switchHalf(apply)
+
+    /** The bands that cross over first when day and night change: the bars while up, an open sheet (window px). */
+    internal fun lookBands(): List<Rect> = host.lookBands(bars.top, listOf(bars.bottom, bars.strip) + listOfNotNull(host.sheets.openPanel))
 
     // ---- the screen's life ----
 

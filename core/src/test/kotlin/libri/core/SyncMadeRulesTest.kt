@@ -104,7 +104,7 @@ class SyncMadeRulesTest {
         val tg = q.known.tOf(q.c[900])
         val m = hidden("minute").invoke(q, q.c[900])!!
         val local = (field(m, "starts") as IntArray)[900 - field(m, "i0") as Int]
-        val under = hidden("hits").invoke(q, field(m, "r"), tg, 180.0) as List<*>
+        val under = hidden("hits").invoke(q, m, tg, 180.0) as List<*>
         return under.size to hidden("mirrored").invoke(q, 900, m, local, tg, under) as Search.ToAudio?
     }
 

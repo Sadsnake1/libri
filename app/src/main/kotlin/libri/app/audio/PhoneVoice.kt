@@ -22,6 +22,8 @@ class PhoneVoice private constructor(private val engine: OfflineVoice, val voice
 
     override fun ahead(sentences: List<String>) = queue.ahead(sentences)
 
+    override fun notAhead() = queue.notAhead()
+
     /** Ends the sentence being read and drops those waiting; the voice is not used again, [close] still lets it go. */
     fun stop() {
         queue.stop()
@@ -103,6 +105,11 @@ class LaterVoice(private val app: App, private val language: String, val name: S
         if (stopped) return ShortArray(0)
         return v?.read(sentence) ?: ShortArray(0)
     }
+
+    /** Read ahead once opened: when pairing goes on with this voice, the other places' readings (core's Search.pair). */
+    override fun ahead(sentences: List<String>) { if (!stopped) opened?.ahead(sentences) }
+
+    override fun notAhead() { opened?.notAhead() }
 
     /** Ends a sentence being read now; nothing is read after. */
     fun stop() {

@@ -3,6 +3,7 @@ package libri.app.screens.reader
 import android.graphics.Color
 import android.os.SystemClock
 import android.os.Trace
+import libri.app.ink.FirstBakes
 import libri.app.kit.Confirm
 import libri.app.kit.Strings
 import libri.app.page.TextPages
@@ -37,6 +38,7 @@ internal fun ReaderScreen.open() {
     // A book still open from its last reading opens from what was kept: no file to open, no package to read.
     val kept = if (visiting) null else KeptBooks.take(app, book)
     CrashLog.step(if (kept != null) "book opened from what was kept" else "book opened from its file")
+    FirstBakes.arm()
     opening = Timings.opening(askedAt, fromFile = kept == null).also { run ->
         // What hyphenation cost the opening, told on its line: the counts now, against those when its line is kept.
         val h = app.hyphens

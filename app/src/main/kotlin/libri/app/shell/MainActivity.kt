@@ -8,7 +8,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.drawable.BitmapDrawable
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
@@ -23,6 +23,7 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -262,14 +263,38 @@ class MainActivity : Activity() {
     }
 
     /**
+     * The bands of the window that cross over first when the look changes ([fadeLook]): from the window's top to `top`'s
+     * foot, and from the highest of `bottom`'s tops to the window's foot, each the window's width; a view not shown gives
+     * none.
+     */
+    fun lookBands(top: View?, bottom: List<View>): List<Rect> {
+        val w = window.decorView.width
+        val h = window.decorView.height
+        val at = IntArray(2)
+        val out = ArrayList<Rect>(2)
+        var topFoot = 0
+        if (top != null && top.isShown && top.height > 0) {
+            top.getLocationInWindow(at)
+            topFoot = (at[1] + top.height).coerceIn(0, h)
+            if (topFoot > 0) out += Rect(0, 0, w, topFoot)
+        }
+        var high = h
+        for (v in bottom) if (v.isShown && v.height > 0) { v.getLocationInWindow(at); high = minOf(high, at[1]) }
+        high = maxOf(high, topFoot)
+        if (high < h) out += Rect(0, high, w, h)
+        return out
+    }
+
+    /**
      * A new look with the whole window fading into it: a picture of the window is laid on the decor view's overlay (which
      * takes no touches, above the night light so its tint is in the picture once), `change` sets the new look under it,
-     * and the picture fades out, eased in and out. With `waitFor` (a book's page making its new paper and ink) the picture
-     * holds until it calls back, [LOOK_WAIT_MS] at most, so the whole screen crosses over at once rather than its bars
-     * first and its page after. `change` gets the picture, or null (no copy, a fade still running, or calm): the look then
-     * changes at once.
+     * and the picture fades out over [LOOK_FADE_MS], eased in and out (2026-12-20: "a fade over 1s, top and bottom bars
+     * first then the page"): the bands `first` gives (the bars, an open sheet; window px) in the fade's first half and a
+     * little, the rest of the window after them. With `waitFor` (a book's page making its new paper and ink) the picture
+     * holds until it calls back, [LOOK_WAIT_MS] at most, so nothing shows the new look half made. `change` gets the
+     * picture, or null (no copy, a fade still running, or calm): the look then changes at once.
      */
-    fun fadeLook(waitFor: ((() -> Unit) -> Unit)? = null, change: (shot: Bitmap?) -> Unit) {
+    fun fadeLook(waitFor: ((() -> Unit) -> Unit)? = null, first: () -> List<Rect> = { emptyList() }, change: (shot: Bitmap?) -> Unit) {
         val decor = window.decorView
         val w = decor.width
         val h = decor.height
@@ -284,7 +309,9 @@ class MainActivity : Activity() {
                     change(null)
                     return@request
                 }
-                val picture = BitmapDrawable(resources, shot).apply { setBounds(0, 0, w, h) }
+                val bands = first()
+                val picture = LookPicture(shot, bands).apply { setBounds(0, 0, w, h) }
+                val banded = bands.isNotEmpty()
                 decor.overlay.add(picture)
                 change(shot)
                 var started = false
@@ -293,9 +320,17 @@ class MainActivity : Activity() {
                     if (started) return
                     started = true
                     decor.removeCallbacks(timeout)
-                    val fade = ValueAnimator.ofInt(255, 0).setDuration(Tokens.ms(LOOK_FADE_MS))
-                    fade.interpolator = PathInterpolator(0.4f, 0f, 0.2f, 1f)
-                    fade.addUpdateListener { picture.alpha = Math.round(255 * (1f - it.animatedFraction)) }
+                    val fade = ValueAnimator.ofFloat(0f, 1f).setDuration(Tokens.ms(LOOK_FADE_MS))
+                    fade.interpolator = LinearInterpolator()
+                    val ease = PathInterpolator(0.4f, 0f, 0.2f, 1f)
+                    fun gone(t: Float) = Math.round(255 * (1f - ease.getInterpolation(t.coerceIn(0f, 1f))))
+                    fade.addUpdateListener {
+                        val t = it.animatedFraction
+                        if (banded) {
+                            picture.bandsAlpha = gone(t / BANDS_PART)
+                            picture.restAlpha = gone((t - (1f - REST_PART)) / REST_PART)
+                        } else picture.restAlpha = gone(t)
+                    }
                     fade.addListener(object : AnimatorListenerAdapter() {
                         override fun onAnimationEnd(animation: Animator) {
                             decor.overlay.remove(picture)
@@ -676,8 +711,11 @@ class MainActivity : Activity() {
         const val TOAST_LEAST_MS = 1500L
         const val TOAST_MOST_MS = 3000L
         const val TOAST_LONG_MS = 5000L
-        /** How long the window takes to fade from its old look into its new one (the page's own fade is as long). */
-        const val LOOK_FADE_MS = 300L
+        /** How long the window takes to fade from its old look into its new one. */
+        const val LOOK_FADE_MS = 1000L
+        /** Of that fade, the share the bars take, from its start, and the share the rest takes, to its end: they meet a little. */
+        private const val BANDS_PART = 0.5f
+        private const val REST_PART = 0.6f
         /** How long the window's picture waits at most for the new look under it before fading. */
         const val LOOK_WAIT_MS = 700L
     }

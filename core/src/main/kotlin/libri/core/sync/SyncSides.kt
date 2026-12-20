@@ -8,6 +8,9 @@ fun interface SyncVoice {
      * must read the same either way.
      */
     fun ahead(sentences: List<String>) {}
+
+    /** The sentences told [ahead] and not read yet are no longer wanted; one a read waits for is still read. */
+    fun notAhead() {}
 }
 
 /** The audiobook's sound, one timeline, 16 kHz mono. Blocks. */

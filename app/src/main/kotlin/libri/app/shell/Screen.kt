@@ -224,6 +224,9 @@ class Sheets(private val host: MainActivity, private val layer: FrameLayout) {
     /** The open sheet's view, or null: what a page key turns first with E-ink on. */
     val openView: View? get() = holder
 
+    /** The open sheet's own panel, or null: where it stands on the screen. */
+    val openPanel: View? get() = panel
+
     /** The keyboard's height over Android's strip, in px (0 when down): sheets stand on it, the screens never move. */
     fun keyboard(px: Int) {
         if (layer.paddingBottom != px) layer.setPadding(0, 0, 0, px)

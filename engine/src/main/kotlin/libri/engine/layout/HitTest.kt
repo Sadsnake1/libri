@@ -271,15 +271,17 @@ object HitTest {
     }
 
     /**
-     * Where the first row of page `page` still seen at `y` px down from its first row's top begins: scrolled text's place
-     * (a row counts once its foot is past `y`). The page's first place at 0.
+     * Where the first row of page `page` seen at `y` px down from its first row's top begins: scrolled text's place. A
+     * row counts while half of it or more is still seen below `y`, so a reopening that puts this row at the top moves
+     * the text at most half a row (a row with a sliver seen counted once, and came back whole: a row lower). The page's
+     * first place at 0.
      */
     fun placeFrom(l: ChapterLayout, chapter: Int, page: Int, y: Float): Place {
         val first = l.pageRow[page]
         val end = l.pageRow[page + 1]
         val top = l.rowY[first]
         var row = first
-        while (row + 1 < end && l.rowY[row] - top + l.rowHeight[row] <= y + 0.5f) row++
+        while (row + 1 < end && l.rowY[row] - top + l.rowHeight[row] / 2 < y) row++
         return startOf(l, chapter, row)
     }
 

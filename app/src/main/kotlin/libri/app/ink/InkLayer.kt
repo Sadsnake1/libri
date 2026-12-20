@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.RenderNode
 import android.graphics.RuntimeShader
 import android.graphics.Shader
+import android.os.SystemClock
 import android.util.Log
 import libri.app.shell.CrashLog
 import libri.core.reader.LabInk
@@ -79,16 +80,20 @@ class InkLayer(private val work: Work) {
                 return@onInkThread
             }
             val foot = if (lab != null && marks != null) FootStrip.shader(marks.lines, height) else null
+            val t0 = SystemClock.uptimeMillis()
             val letters = Baker.renderText(text, width, height)
             var picture: Bitmap? = null
             if (letters != null) {
                 val step = ceil(reachOf(p, given?.thirst ?: NO_SHEET.thirst)).toInt().coerceAtLeast(1)
+                val t1 = SystemClock.uptimeMillis()
                 val cover = Baker.coverage(text, width, height, step)
+                val t2 = SystemClock.uptimeMillis()
                 val inked = RenderNode("ink").neverDarkened()
                 inked.setPosition(0, 0, width, height)
                 val c = inked.beginRecording(width, height)
                 val drawn = try { draw(c, p, page, letters, width.toFloat(), height.toFloat(), given, foot, marks?.cap, cover, step.toFloat()) } finally { inked.endRecording() }
                 if (drawn) picture = Baker.render(inked, width, height)
+                FirstBakes.page(t1 - t0, t2 - t1, SystemClock.uptimeMillis() - t2)
                 if (picture != null && check && Baker.blank(picture)) {
                     CrashLog.step("ink came back blank")
                     picture = null

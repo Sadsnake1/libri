@@ -327,11 +327,16 @@ class PaperPainter(private val work: Work, private val assets: AssetManager) {
     private fun make(key: Key): Baked {
         val moving = key.layers.filter { !it.fixed && it.texture == null }
         val fixed = key.layers.filter { it.fixed && it.texture == null }
+        val t0 = SystemClock.uptimeMillis()
         val drawn = key.layers.mapNotNull { l -> l.texture?.let { tiled(it, l.size, key) } }
+        val t1 = SystemClock.uptimeMillis()
         // The ink's height: an image paper's tile, else the computed paper's own layer to grip.
         val height = key.layers.firstNotNullOfOrNull { l -> l.texture?.let { heightOf(it, l.size, key) } }
             ?: key.layers.firstOrNull { it.grip && it.tile != null }?.let { heightOf(it.tile!!, it.size, key) }
-        return Baked(key, layer(moving, key), layer(fixed, key), drawn, height)
+        val t2 = SystemClock.uptimeMillis()
+        val baked = Baked(key, layer(moving, key), layer(fixed, key), drawn, height)
+        FirstBakes.paper(t1 - t0, t2 - t1, SystemClock.uptimeMillis() - t2)
+        return baked
     }
 
     /** A paper's height for the ink: a repeating gray tile, its key, and its ridges' width on the page in device px. */

@@ -17,6 +17,8 @@ class VoiceQueue(private val speak: (String) -> ShortArray?) : SyncVoice {
     /** Read and not yet taken. */
     private val done = HashMap<String, ShortArray>()
     private var reading: String? = null
+    /** The sentence a [read] waits for, if one does. */
+    private var wanted: String? = null
     private var failedInARow = 0
     private var stopped = false
     private var closed = false
@@ -39,10 +41,15 @@ class VoiceQueue(private val speak: (String) -> ShortArray?) : SyncVoice {
             queue.addFirst(sentence)
         }
         lock.notifyAll()
-        while (!closed) {
-            if (stopped) throw VoiceStopped()
-            done.remove(sentence)?.let { return it }
-            lock.wait()
+        wanted = sentence
+        try {
+            while (!closed) {
+                if (stopped) throw VoiceStopped()
+                done.remove(sentence)?.let { return it }
+                lock.wait()
+            }
+        } finally {
+            wanted = null
         }
         ShortArray(0)
     }
@@ -50,6 +57,11 @@ class VoiceQueue(private val speak: (String) -> ShortArray?) : SyncVoice {
     override fun ahead(sentences: List<String>) = synchronized(lock) {
         for (s in sentences) if (s != reading && s !in done && s !in queue) queue.addLast(s)
         lock.notifyAll()
+    }
+
+    override fun notAhead() = synchronized(lock) {
+        queue.retainAll { it == wanted }
+        Unit
     }
 
     private fun work() {

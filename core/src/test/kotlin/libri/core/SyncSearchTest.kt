@@ -7,6 +7,8 @@ import libri.core.sync.SyncCancelled
 import libri.core.sync.SyncSound
 import libri.core.sync.SyncVoice
 import libri.core.sync.VoiceStopped
+import libri.core.sync.toAudioBeside
+import libri.core.sync.toBookBeside
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull

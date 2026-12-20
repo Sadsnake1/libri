@@ -794,6 +794,13 @@ object Strings {
         const val STEP_HANDED = "first page handed over"
         const val STEP_INKED = "inked"
         const val STEP_UNCOVERED = "uncovered"
+        /** A page's bake in its parts, for the report's timings (FirstBakes). */
+        fun bakeParts(text: Long, cover: Long, ink: Long): String = "text $text ms, coverage $cover ms, ink $ink ms"
+        /** A paper's bake in its parts. */
+        fun paperParts(tiles: Long, height: Long, layers: Long): String = "tiles $tiles ms, height $height ms, layers $layers ms"
+        /** An opening's first two pages' bakes and its paper's (none baked: the paper was ready). */
+        fun firstBakes(pages: List<String>, paper: String?): String =
+            "First bakes: " + pages.mapIndexed { i, p -> "page ${i + 1} $p" }.joinToString("; ") + "; paper ${paper ?: "ready"}"
         /** Which opening a timeline is: from the book's file or from what was kept open, the first since Libri started or not. */
         fun opening(fromFile: Boolean, first: Boolean): String =
             "Opening (${if (fromFile) "from its file" else "from what was kept"}, ${if (first) "first since start" else "again"})"

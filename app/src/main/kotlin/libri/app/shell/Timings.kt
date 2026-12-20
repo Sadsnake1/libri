@@ -85,6 +85,9 @@ object Timings {
         CrashLog.step(line)
     }
 
+    /** A line of its own among the timelines (an opening's first bakes, FirstBakes). */
+    fun note(line: String) = keep(line)
+
     /** The timelines kept, oldest first. */
     fun lines(): List<String> = synchronized(kept) { kept.toList() }
 
