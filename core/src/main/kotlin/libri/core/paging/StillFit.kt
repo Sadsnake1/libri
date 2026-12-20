@@ -38,6 +38,20 @@ object StillFit {
      */
     fun grow(room: Int, used: Int, count: Int): Int = if (count <= 0 || used >= room || used < FULL * room) 0 else (room - used) / count
 
+    /**
+     * How far each of a page's `count` rows moves down when what the room leaves (`room` less `used`) is shared between
+     * them, the first staying, the last ending at the room's foot; then, at [count], how far the first row after the
+     * page moves: the whole of what was left, so it starts past the foot and is never drawn over the page's last row.
+     * Empty when [grow] gives nothing or there is one row.
+     */
+    fun shifts(room: Int, used: Int, count: Int): IntArray {
+        val grow = grow(room, used, count)
+        if (grow <= 0 || count < 2) return IntArray(0)
+        val left = grow * count
+        val gap = left / (count - 1)
+        return IntArray(count + 1) { k -> if (k < count) k * gap else left }
+    }
+
     /** What is left counts as "nearly another row" from this share of a row and its gap. */
     const val NEAR = 0.4f
     /** Rows shrink to this share of their height at most. */

@@ -390,7 +390,7 @@ class SyncSearchTest {
      * place's looks finished. Tried again from that with no clock, the two places kept are known from the start and not
      * looked for again: only the other three are, in their order, and it ends with the five places and the band number
      * of the pairing with no clock, keeping nothing. With no place kept, the first place's looks go on from the first not
-     * finished: the wrong book, all but its last look finished (59 of 60: with nothing to aim by, six more at 10% come
+     * finished: the wrong book, all but its last look finished (53 of 54: with nothing to aim by, six more at 10% come
      * first), makes that one (45 minutes each side of the middle, by 0.8) and is refused. The third place (search_check's THE THIRD PLACE, in THE NEXT TRY): the try stopped with two
      * places is told none; the try after it is told once, at the first place it finds, with three places known.
      */
@@ -441,7 +441,7 @@ class SyncSearchTest {
         val wrongTries = ArrayList<Search.Try>()
         val wrong = Search(made.sentences, SyncVoice { text -> sentence(5000 + text.substring(1, 6).toLong(), 1.0) }, sound, bar = 0.6, mapBar = null,
             parallel = parallel, tried = { wrongTries += it })
-        val w = wrong.pair(earlier = Search.Kept(emptyList(), 1.0, 59))
+        val w = wrong.pair(earlier = Search.Kept(emptyList(), 1.0, 53))
         pool.shutdown()
         assertFalse(w.accepted)
         assertFalse("refused, not out of time", w.outOfTime)
@@ -454,9 +454,11 @@ class SyncSearchTest {
      * The short book (search_check's THE SHORT BOOK): the made book's first 600 sentences and the audiobook to where
      * sentence 600 begins, in sections of 285, 145 and 170 sentences. The middle's place and the one at 70% both move to
      * the middle of the second section, one sentence, and the place found there stands for one of the five only: the one
-     * at 70% is looked for as the others are and refused, out of order, at both its tries. Accepted with four places found,
-     * not five. With a voice taking 0.75 made seconds a sentence it ends out of time with two places (at 10% and 30%);
-     * tried again from what it kept, with no clock, it ends with the same four.
+     * at 70% is looked for as the others are, its narrow find on that sentence refused (out of order), and its next step,
+     * 180 s of reading on, finds a place of its own (the review of 20 December, 1.4: an out-of-order find goes on to the
+     * next step). Accepted with five places, each 60 s or more from the others. With a voice taking 0.75 made seconds a
+     * sentence it ends out of time with two places (at 10% and 30%); tried again from what it kept, with no clock, it ends
+     * with the same five.
      */
     @Test fun countsEachPlaceOnce() {
         val made = MADE
@@ -467,10 +469,10 @@ class SyncSearchTest {
         val sections = cut.zipWithNext { a, b -> short.subList(a, b).sumOf { it.length + 1 } }
         val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
         val parallel = libri.core.sync.SyncParallel { count, task -> (0 until count).map { i -> pool.submit { task(i) } }.forEach { it.get() } }
-        val four = listOf(2009.0 to 59.81, 4699.0 to 209.61, 9332.0 to 468.13, 13580.0 to 704.57)
+        val four = listOf(2009.0 to 59.81, 4699.0 to 209.61, 9332.0 to 468.13, 12155.0 to 625.19, 13580.0 to 704.57)
         // Found from 10% outward; tried again, the two kept first.
-        val rows = listOf(0.1 to true, 0.3 to true, 0.5 to true, 0.7 to false, 0.9 to true)
-        val rowsAgain = listOf(0.3 to true, 0.1 to true, 0.5 to true, 0.7 to false, 0.9 to true)
+        val rows = listOf(0.1 to true, 0.3 to true, 0.5 to true, 0.7 to true, 0.9 to true)
+        val rowsAgain = listOf(0.3 to true, 0.1 to true, 0.5 to true, 0.7 to true, 0.9 to true)
 
         val s = Search(short, voice, sound, bar = 0.6, mapBar = null, parallel = parallel)
         assertEquals(15594, s.c.last().toInt())
@@ -479,10 +481,10 @@ class SyncSearchTest {
         val p = s.pair(sections)
         assertEquals("each place found counted once", s.known.a.size, p.found)
         assertTrue(p.accepted)
-        assertEquals(4, p.found)
+        assertEquals(5, p.found)
         assertEquals(1.0, p.alpha, 0.0)
         assertEquals(rows, p.rows)
-        assertEquals("refused at both its tries", 2, p.unordered.size)
+        assertEquals("its narrow find refused, then found on its step aside", 1, p.unordered.size)
         for (u in p.unordered) {
             assertEquals(0.7, u.share, 0.0)
             assertEquals(9332.0, u.ch, 0.0)
@@ -510,7 +512,7 @@ class SyncSearchTest {
         pool.shutdown()
         assertEquals("tried again, each place found counted once", again.known.a.size, n.found)
         assertTrue(n.accepted)
-        assertEquals(4, n.found)
+        assertEquals(5, n.found)
         assertEquals(1.0, n.alpha, 0.0)
         assertEquals(rowsAgain, n.rows)
         assertEquals(four.map { it.first }, again.known.a.map { it.ch })
@@ -1132,7 +1134,8 @@ class SyncSearchTest {
      * A stand-in audiobook read out of order: 80 sentences round the book's 70%, then 80 round its middle, about four
      * minutes in all. The middle is found first, in the sound's second half; the look at 70%, guessed just after it,
      * reaches the sound's first half and finds the place there, before the middle. It is refused at its look among the
-     * other places and again at the last try, and told both times.
+     * other places and again at the last try; within each, a step that finds it out of order goes on to the next step
+     * (the review of 20 December, 1.4), which finds the same place again: told four times, always that place.
      */
     @Test fun refusesAPlaceOutOfOrderAtPairing() {
         val made = MADE
@@ -1150,7 +1153,7 @@ class SyncSearchTest {
         assertEquals("the middle, kept", listOf(c[middle].toDouble()), s.known.a.map { it.ch })
         assertEquals("the middle, where the sound has it", middleAt, s.known.a[0].t, 0.5)
         assertFalse(p.accepted)
-        assertEquals("told at both tries", 2, p.unordered.size)
+        assertEquals("told at each step that finds it, twice a try, at both tries", 4, p.unordered.size)
         for (u in p.unordered) {
             assertEquals(0.7, u.share, 0.0)
             assertEquals(c[late].toDouble(), u.ch, 0.0)
@@ -1180,9 +1183,10 @@ class SyncSearchTest {
         assertNull(p.kept)
         val bands = listOf(1.0, 1.1, 0.9, 1.2, 1.3, 0.8)
         val three = listOf(0.5, 0.3, 0.7)
-        // Sideways before wide (item 18): after the first three, all five places narrow by the first band number, each
-        // also 180 s of reading on and back (the first three only those two), before any look of 15 or 45 minutes.
-        val aside = listOf(0.57, 0.43, 0.37, 0.23, 0.77, 0.63, 0.1, 0.17, 0.03, 0.9, 0.97, 0.83).map { Triple(it, 180.0, 1.0) }
+        // Sideways before wide (item 18): after the first three, those three narrow by the first band number 180 s of
+        // reading on and back, before any look of 15 or 45 minutes (10% and 90% where the other places are, 3.1 of the
+        // review of 20 December).
+        val aside = listOf(0.57, 0.43, 0.37, 0.23, 0.77, 0.63).map { Triple(it, 180.0, 1.0) }
         val order = bands.map { Triple(0.1, 180.0, it) } + three.map { Triple(it, 180.0, 1.0) } + aside +
             three.flatMap { at -> bands.drop(1).map { Triple(at, 180.0, it) } + bands.map { Triple(at, 900.0, it) } } +
             bands.map { Triple(0.5, 2700.0, it) }

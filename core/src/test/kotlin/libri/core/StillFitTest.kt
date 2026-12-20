@@ -30,6 +30,24 @@ class StillFitTest {
         }
     }
 
+    /**
+     * The review of 20 December, 1.1: a list's page spread to its foot drew the next page's first row over its last. A
+     * table of rows (height, gap below each) in rooms: on each full page the rows moved never overlap, the last ends by
+     * the room's foot, and the first row after starts at or past it.
+     */
+    @Test fun aSpreadPagesRowsNeverOverlapAndTheNextRowStartsPastItsFoot() {
+        for ((height, gap, room) in listOf(Triple(137, 0, 1460), Triple(120, 17, 1460), Triple(96, 12, 1200), Triple(201, 8, 2030), Triple(60, 4, 700))) {
+            val tops = IntArray(40) { it * (height + gap) }
+            val count = tops.indices.last { tops[it] + height <= room } + 1
+            val used = tops[count - 1] + height
+            val s = StillFit.shifts(room, used, count)
+            if (s.isEmpty()) continue
+            for (k in 1 until count) assertTrue("rows $k-1 and $k apart ($height, $gap, $room)", tops[k - 1] + height + s[k - 1] <= tops[k] + s[k])
+            assertTrue("the last ends by the foot ($height, $gap, $room)", tops[count - 1] + height + s[count - 1] <= room)
+            assertTrue("the next row starts past the foot ($height, $gap, $room)", tops[count] + s[count] >= room)
+        }
+    }
+
     @Test fun aListsFullPageGrowsItsRowsAndAShortLastPageStaysAtTheTop() {
         // Ten rows taking 1,370 of 1,460 px: 9 px more each.
         assertEquals(9, StillFit.grow(1460, 1370, 10))

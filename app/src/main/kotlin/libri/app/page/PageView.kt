@@ -274,6 +274,12 @@ class PageView(context: Context) : View(context), PageSource.Listener {
 
     fun scrollText(top: Float, band: Float) = scroll.scrollText(top, band)
 
+    /** Scrolled text: the shown page moved up `y` px, so a line further down it stands at the top. */
+    fun scrollToLine(y: Float) {
+        scroll.toTop(y)
+        invalidate()
+    }
+
     /** The finger moved scrolled text `dy` px; false when nothing moved (ScrolledText.drag). */
     fun pan(dy: Float): Boolean = scroll.drag(dy)
 

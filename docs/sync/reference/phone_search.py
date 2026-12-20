@@ -40,6 +40,8 @@ SHARE = 0.10                  # how unsure a guess is: a tenth of the distance t
 PROBES = 3                    # voice minutes a jump to the book may read
 PLACES = (0.5, 0.3, 0.7, 0.1, 0.9); NEED = 3
 TENTH = 0.1                   # with nothing to aim by, the first place is looked for here first (2026-12-14)
+APART = 60.0                  # a place counts toward the three only this many seconds of sound or more from every place
+                              # counted (2026-12-20: on a short audiobook a step aside reached the next place)
 SIDE = 180.0                  # a place that finds nothing narrow is looked for this many seconds of reading on and back,
                               # narrow, before any wide look (2026-12-19: music or an effect over one place)
 EDGE = 2000.0                 # pairing's places stand at least this many characters inside their section (2026-12-12)
@@ -401,7 +403,7 @@ class Search:
         if not h: return None
         return found(h, tg)
     def to_audio_beside(self, s, back_first=True, step_s=30.0, most=2):
-        """A jump that may land beside the sentence asked for (2026-12-19, tried beside the reference, not yet in the port).
+        """A jump that may land beside the sentence asked for (2026-12-19; ported as Search.toAudioBeside, 8a1d449e).
         First the jump as it is. Not found: the sure sentence nearest a fitting window's middle in the same stretch of
         reading (pairing's anchored, believed as any sentence is, a window beside it agreeing); then the same step_s of
         reading back, step_s on, two steps back, two on (steps of 30 s: the ninth pass found them land nearer than 60). The place found is that sentence's own, never a guess for s: the
@@ -417,7 +419,7 @@ class Search:
             if r is not None: r['beside'] = True; r['minutes'] = minutes; return r
         return None
     def to_book_beside(self, t, step_s=30.0, most=3):
-        """From the sound to the book, landing beside (2026-12-19, tried beside the reference, not yet in the port). First
+        """From the sound to the book, landing beside (2026-12-19; ported as Search.toBookBeside, 8a1d449e). First
         to_book(t) as it is. Not found: the same for the second step_s earlier, then later, then twice that, up to `most`
         steps each side. The sentence found is the one spoken at that other second, never a guess for t: the dict says how
         many seconds off it was asked (`off`) and that it is beside (`beside` True)."""
@@ -645,29 +647,34 @@ class Search:
             every place found before it (Known assumes order, and every later guess starts from it). One out of order is
             taken back and told in unordered: (share, character, second). This only ever refuses.
             Sideways before wide (2026-12-19): not found in its narrow look, the place is looked for narrow at the sentence
-            SIDE seconds of reading on, then back, and only then as wide as today."""
+            SIDE seconds of reading on, then back, and only then as wide as today. A find out of order, or nearer than APART
+            seconds of sound to a place counted (2026-12-20), is taken back and the next step tried."""
             before = list(self.known.a); t = self.aim(self.C[sent(fr)]) if ears else None
-            if t is not None: r = self.to_audio(sent(fr), anchor=True, at=t)
-            else:
-                r = None
-                for k in (0, 1, -1):
-                    r = self.to_audio(aside(fr, k), NARROW, anchor=True)
-                    if r: break
-                if r is None: r = self.to_audio(sent(fr), anchor=True)
-            if r is None: return None
-            ch, t = self.C[r['sentence']], r['start']
-            if all((c < ch and u < t) or (c > ch and u > t) for c, u in before): return r
-            self.known.a = before; unordered.append((fr, float(ch), float(t))); return None
+            def fits(r):
+                if r is None: return False
+                ch, t = self.C[r['sentence']], r['start']
+                if all(((c < ch and u < t) or (c > ch and u > t)) and abs(u - t) >= APART for c, u in before): return True
+                self.known.a = list(before); unordered.append((fr, float(ch), float(t))); return False
+            if t is not None:
+                r = self.to_audio(sent(fr), anchor=True, at=t)
+                return r if fits(r) else None
+            for k in (0, 1, -1):
+                r = self.to_audio(aside(fr, k), NARROW, anchor=True)
+                if fits(r): return r
+            r = self.to_audio(sent(fr), anchor=True)
+            return r if fits(r) else None
         # 1. a first place. Breadth first: the 3-minute look at the middle, then at 30% and at 70%, by the first band number
         #    only, so a place bad in itself (music, a song, an effect) costs one look (the phone readies the three stretches
         #    of sound at once). Then by place, the middle, 30% and 70%: its narrow look by the other band numbers, then its
         #    wide look, a quarter of an hour each side, by every band number. Then once much wider, at the middle, by every
         #    band number, the sound held once. One list, (place, how wide, narrow first, band number): `done` counts into it.
-        #    Sideways before wide (2026-12-19): before any look of 15 or 45 minutes, all five places narrow by the first band
-        #    number, each also SIDE seconds of reading on and back, so music or an effect over a place costs narrow looks
+        #    Sideways before wide (2026-12-19): before any look of 15 or 45 minutes, the middle, 30% and 70% narrow by the
+        #    first band number SIDE seconds of reading on and back, so music or an effect over a place costs narrow looks
         #    beside it, not a wide one. A look is (place, how wide, narrow first, band number, steps aside).
         looks = [(fr, NARROW, True, order[0], 0) for fr in PLACES[:3]]
-        looks += [(fr, NARROW, True, order[0], k) for fr in PLACES for k in ((0, 1, -1) if fr not in PLACES[:3] else (1, -1))]
+        # Sideways for the first place at the middle, 30% and 70% only (2026-12-20): 10% and 90% are looked for, narrow and
+        # sideways, where the other places are, and the list no longer holds the 10% look twice.
+        looks += [(fr, NARROW, True, order[0], k) for fr in PLACES[:3] for k in (1, -1)]
         looks += [(fr, WIDE if wide else NARROW, not wide, alpha, 0) for fr in PLACES[:3] for wide in (False, True) for alpha in order if wide or alpha != order[0]]
         looks += [(PLACES[0], WIDEST, True, alpha, 0) for alpha in order]
         # With nothing to aim by, the first look is at 10%, by every band number (no new reading or sound between them):

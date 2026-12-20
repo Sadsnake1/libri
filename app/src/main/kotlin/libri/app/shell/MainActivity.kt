@@ -23,6 +23,7 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.window.OnBackInvokedDispatcher
@@ -263,10 +264,12 @@ class MainActivity : Activity() {
     /**
      * A new look with the whole window fading into it: a picture of the window is laid on the decor view's overlay (which
      * takes no touches, above the night light so its tint is in the picture once), `change` sets the new look under it,
-     * and the picture fades out. `change` gets the picture, or null (no copy, a fade still running, or calm): the look
-     * then changes at once.
+     * and the picture fades out, eased in and out. With `waitFor` (a book's page making its new paper and ink) the picture
+     * holds until it calls back, [LOOK_WAIT_MS] at most, so the whole screen crosses over at once rather than its bars
+     * first and its page after. `change` gets the picture, or null (no copy, a fade still running, or calm): the look then
+     * changes at once.
      */
-    fun fadeLook(change: (shot: Bitmap?) -> Unit) {
+    fun fadeLook(waitFor: ((() -> Unit) -> Unit)? = null, change: (shot: Bitmap?) -> Unit) {
         val decor = window.decorView
         val w = decor.width
         val h = decor.height
@@ -284,15 +287,29 @@ class MainActivity : Activity() {
                 val picture = BitmapDrawable(resources, shot).apply { setBounds(0, 0, w, h) }
                 decor.overlay.add(picture)
                 change(shot)
-                val fade = ValueAnimator.ofInt(255, 0).setDuration(LOOK_FADE_MS)
-                fade.addUpdateListener { picture.alpha = Math.round(255 * (1f - it.animatedFraction)) }
-                fade.addListener(object : AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation: Animator) {
-                        decor.overlay.remove(picture)
-                        lookFading = false
-                    }
-                })
-                fade.start()
+                var started = false
+                lateinit var timeout: Runnable
+                fun start() {
+                    if (started) return
+                    started = true
+                    decor.removeCallbacks(timeout)
+                    val fade = ValueAnimator.ofInt(255, 0).setDuration(Tokens.ms(LOOK_FADE_MS))
+                    fade.interpolator = PathInterpolator(0.4f, 0f, 0.2f, 1f)
+                    fade.addUpdateListener { picture.alpha = Math.round(255 * (1f - it.animatedFraction)) }
+                    fade.addListener(object : AnimatorListenerAdapter() {
+                        override fun onAnimationEnd(animation: Animator) {
+                            decor.overlay.remove(picture)
+                            lookFading = false
+                        }
+                    })
+                    fade.start()
+                }
+                timeout = Runnable { start() }
+                if (waitFor == null) start() else {
+                    decor.postDelayed(timeout, LOOK_WAIT_MS)
+                    // Started on the next frame after the new look is drawn, so the fade shows it whole.
+                    waitFor { decor.postOnAnimation { start() } }
+                }
             }, Handler(Looper.getMainLooper()))
         } catch (e: IllegalArgumentException) {
             lookFading = false
@@ -660,6 +677,8 @@ class MainActivity : Activity() {
         const val TOAST_MOST_MS = 3000L
         const val TOAST_LONG_MS = 5000L
         /** How long the window takes to fade from its old look into its new one (the page's own fade is as long). */
-        const val LOOK_FADE_MS = 200L
+        const val LOOK_FADE_MS = 300L
+        /** How long the window's picture waits at most for the new look under it before fading. */
+        const val LOOK_WAIT_MS = 700L
     }
 }

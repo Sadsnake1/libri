@@ -255,18 +255,25 @@ open class PageScrollView(context: Context) : ScrollView(context) {
 
     /** Each row's view when it is one whole ([add]). */
     private var rowViews = arrayOfNulls<View>(32)
-    /** The views moved down by [spread], put back by [unspread]; the pages filled so. */
+    /** The views moved down for the page shown ([showSpread]), put back by [unspread]. */
     private val spreadViews = ArrayList<View>()
-    private var spreadPages = BooleanArray(0)
+    /** Each page's spread: its first row, how many rows, and their shifts (StillFit.shifts); null when it has none. */
+    private var spreads = arrayOfNulls<Spread>(0)
+    private class Spread(val first: Int, val count: Int, val shifts: IntArray)
+    /** The page whose rows are moved now; -1 for none. */
+    private var spreadShown = -1
 
     /**
-     * With E-ink on, a page of whole rows that takes most of the room (StillFit.grow) has what is left shared between
-     * its rows, so its last row ends at the page's foot and no band is left over the pager. Rows only move as they are
-     * drawn (translationY): the layout, and so the pages, stay as they are. A page with a text's lines, a band of cells
-     * or rows that touch (a group's shared border) is left as it is, as is a short last page.
+     * With E-ink on, a page of whole rows that takes most of the room (StillFit.shifts) has what is left shared between
+     * its rows, so its last row ends at the page's foot and no band is left over the pager. Only the page shown is moved,
+     * at each page change ([showSpread]), and the first row after it moves past the foot, so it is never drawn over the
+     * page's last row (the review of 20 December, 1.1). Rows only move as they are drawn (translationY): the layout, and
+     * so the pages, stay as they are. A page with a text's lines, a band of cells or rows that touch (a group's shared
+     * border) is left as it is, as is a short last page, and one whose next row cannot be moved.
      */
     private fun spread(p: StillPages, room: Int) {
-        if (spreadPages.size < p.count) spreadPages = BooleanArray(p.count)
+        spreads = arrayOfNulls(p.count)
+        spreadShown = -1
         var i = 0
         for (page in 0 until p.count) {
             val top = p.top(page)
@@ -274,16 +281,28 @@ open class PageScrollView(context: Context) : ScrollView(context) {
             var last = i
             var whole = true
             while (last < rows && bottoms[last] <= top + room) {
-                if (rowViews[last] == null || (last > i && tops[last] < bottoms[last - 1])) whole = false
+                if (rowViews[last] == null || (last > i && tops[last] <= bottoms[last - 1])) whole = false
                 last++
             }
             val count = last - i
-            if (!whole || count < 2) continue
-            val grow = StillFit.grow(room, bottoms[last - 1] - top, count)
-            if (grow <= 0) continue
-            val gap = grow * count / (count - 1)
-            for (k in 1 until count) rowViews[i + k]?.let { v -> v.translationY = (k * gap).toFloat(); spreadViews += v }
-            spreadPages[page] = true
+            // The row after the page must move with it, or it would stand over the page's last row.
+            if (!whole || count < 2 || (last < rows && rowViews[last] == null)) continue
+            val shifts = StillFit.shifts(room, bottoms[last - 1] - top, count)
+            if (shifts.isNotEmpty()) spreads[page] = Spread(i, count, shifts)
+        }
+        showSpread(p.pageAt(scrollY))
+    }
+
+    /** The rows of page `page` moved to their spread, every other row where its layout has it. */
+    private fun showSpread(page: Int) {
+        if (page == spreadShown) return
+        for (v in spreadViews) v.translationY = 0f
+        spreadViews.clear()
+        spreadShown = page
+        val s = spreads.getOrNull(page) ?: return
+        for (k in 1..s.count) {
+            val v = if (s.first + k < rows) rowViews[s.first + k] else null
+            v?.let { it.translationY = s.shifts[k].toFloat(); spreadViews += it }
         }
     }
 
@@ -291,7 +310,8 @@ open class PageScrollView(context: Context) : ScrollView(context) {
     private fun unspread() {
         for (v in spreadViews) v.translationY = 0f
         spreadViews.clear()
-        spreadPages.fill(false)
+        spreads = arrayOfNulls(0)
+        spreadShown = -1
     }
 
     /**
@@ -317,6 +337,7 @@ open class PageScrollView(context: Context) : ScrollView(context) {
         super.onScrollChanged(l, t, oldl, oldt)
         val p = pages ?: return
         placeTold(p)
+        showSpread(p.pageAt(scrollY))
         clipToPage()
     }
 
@@ -338,7 +359,7 @@ open class PageScrollView(context: Context) : ScrollView(context) {
         val room = pagedFor
         // A page filled to its foot ([spread]): its rows, moved down, end there.
         val page = p.pageAt(top)
-        if (page < spreadPages.size && spreadPages[page] && p.top(page) == top) {
+        if (spreads.getOrNull(page) != null && p.top(page) == top) {
             val from = if (scrollY == 0) 0 else paddingTop + coverTop
             shown.set(0, from, width, paddingTop + coverTop + room)
             if (clipBounds != shown) clipBounds = shown

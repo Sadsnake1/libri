@@ -2,11 +2,10 @@ package libri.app.screens.sync
 
 import android.content.Context
 import android.os.SystemClock
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
-import java.util.Locale
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.exp
 import libri.app.audio.SyncJump
 import libri.app.kit.Confirm
@@ -28,6 +27,8 @@ import libri.core.model.BookRecord
 import libri.core.platform.SavedPosition
 import libri.core.sync.Pairing
 import libri.engine.place.Place
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Reading and listening at one place, as the screens use it. "From here" takes your place to the other side and opens
@@ -211,7 +212,8 @@ internal class FindingSheet(private val cancel: () -> Unit) : Sheet() {
         panel.body.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Tokens.dp(context, LoadBar.HEIGHT))
             .apply { topMargin = Tokens.dp(context, Tokens.S4) })
         panel.body.addView(WideKey(context, Strings.Sync.CANCEL, chevron = false).apply { onTap { host.sheets.close() } },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Tokens.dp(context, Tokens.S4) })
+            // At the right, under the bar's end, as a sheet's last key stands.
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Tokens.dp(context, Tokens.S4); gravity = Gravity.END })
         b.post(tick)
         return panel
     }

@@ -220,6 +220,22 @@ class Reader(
     /** The word under (x, y) on page `on`, the page under the finger, selected; null when no word is within a few px. */
     fun selectWord(on: Page, x: Float, y: Float, done: (Selection?) -> Unit) = ask(done, null) { wordUnder(on, x, y) }
 
+    /**
+     * Scrolled text's place: where the first line still seen `y` px down page `on` begins (a line counts once its foot is
+     * past `y`); null when the page is not laid out as shown.
+     */
+    fun placeFrom(on: Page, y: Float, done: (Place?) -> Unit) = ask(done, null) {
+        laidOut(on)?.let { l -> HitTest.placeFrom(l, on.chapter, on.index, y) }
+    }
+
+    /** How far down page `on` the line holding `place` begins, in its px; null when it is not on the page. */
+    fun lineTop(on: Page, place: Place, done: (Float?) -> Unit) = ask(done, null) {
+        if (place.chapter != on.chapter) null else laidOut(on)?.let { l -> HitTest.rowTopOn(l, on.index, place) }
+    }
+
+    /** The place a CFI names in this book; null when it names none. */
+    fun placeOfCfi(cfi: String, done: (Place?) -> Unit) = ask(done, null) { placeOf(cfi) }
+
     /** The words from `anchor` (the end that stays) to the char edge nearest (x, y) on page `on`; null when none lie between. */
     fun selectBetween(on: Page, anchor: Place, x: Float, y: Float, done: (Selection?) -> Unit) = ask(done, null) { between(on, anchor, x, y) }
 

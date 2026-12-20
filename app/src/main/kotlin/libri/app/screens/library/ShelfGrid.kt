@@ -196,7 +196,8 @@ class ShelfGrid(context: Context) : ViewGroup(context), ClipFrame {
     private fun fitToPage(inner: Int, h: Int) {
         if (cellH <= 0) return
         val visible = h - headerHeight() - paddingBottom - stillAir
-        if (rows() * (cellH + gapY) - gapY <= visible) return
+        // One page as pagesFor counts it, under the top's room: left as it is (1.5 of the review of 20 December).
+        if (padTop + pullRoom + rows() * (cellH + gapY) - gapY <= visible) return
         // The first page's room, the least: its rows start under the top's room (padTop), a later page's at its top.
         val room = visible - foot.measuredHeight - Tokens.dp(context, Tokens.GAP) - padTop - pullRoom
         if (room <= 0) return

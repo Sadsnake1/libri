@@ -39,15 +39,15 @@ THE NEXT TRY: the book, a voice taking 0.75 made seconds a sentence: out of time
    character 19585  <->  second 1039.43
    character 27409  <->  second 1475.52
    character 35231  <->  second 1911.97
-THE SHORT BOOK: 15594 characters, 816.80 s, the places at sentences 357, 181, 357, 77, 522; PAIRING: accepted, places found 4 of 5, bands 1.0
-   out of order, not kept: the place at 70%, character 9332 <-> second 468.13
-   out of order, not kept: the place at 70%, character 9332 <-> second 468.13
+THE SHORT BOOK: 15594 characters, 816.80 s, the places at sentences 357, 181, 357, 77, 522; PAIRING: accepted, places found 5 of 5, bands 1.0
+   out of order or too near, not kept: the place at 70%, character 9332 <-> second 468.13
    character 2009  <->  second 59.81
    character 4699  <->  second 209.61
    character 9332  <->  second 468.13
-   character 13580  <->  second 704.57
+   character 12155  <->  second 625.19
+   character 13580  <->  second 704.58
 THE SHORT BOOK, a voice taking 0.75 made seconds a sentence: out of time, places found 2 of 5, bands 1.0; kept: character 2009 <-> second 59.81, character 4699 <-> second 209.61, bands 1.0, 1 of the first place's looks finished; at made second 60.0
-   tried again from what it kept, with no clock: accepted, places found 4 of 5, bands 1.0; the places of the PAIRING above: True
+   tried again from what it kept, with no clock: accepted, places found 5 of 5, bands 1.0; the places of the PAIRING above: True
 THE CHAPTERS: 12 sections against 13 marks: trusted True, 9 runs, laid 1.887, the best rival pace 1.196, pace 0.077390
    character 500: second 75.94 by chapters, 40.27 by the share of the whole
    character 7900: second 607.85 by chapters, 636.20 by the share of the whole

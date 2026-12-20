@@ -21,6 +21,7 @@ internal const val NARROW = 180.0             // every search starts 3 minutes e
 internal const val NEAR_GUESS = 30.0          // a jump given guessFirst looks this far each side of the pair's own guess first (phone_search's at, NEAR_EAR)
 internal const val WIDE = 900.0               // and goes at most 15 minutes each side
 internal const val BESIDE_STEP_S = 30.0       // a jump not found looks beside it by steps of 30 s (phone_search's step_s)
+internal const val APART = 60.0              // pairing: a place counts only this many seconds of sound or more from every place counted
 internal const val SIDE = 180.0               // pairing: a place not found narrow is looked for narrow this many seconds of reading on and back first
 private const val WIDEST = 2700.0            // once, at pairing, when nothing is known: 45 minutes each side
 internal const val SHARE = 0.10               // how unsure a guess is: a tenth of the distance to the nearest known place
@@ -554,6 +555,10 @@ class Search(
      */
     fun toAudioBeside(s: Int, guessFirst: Boolean = false): Beside<ToAudio>? {
         toAudio(s, guessFirst = guessFirst)?.let { return Beside(it, beside = false) }
+        // A text too short for a step beside (it would ask sentence -1): the plain try is all.
+        if (sentences.size < 3) return null
+        // Nothing beside either: the miss said is the asked sentence's own, not the last step's.
+        val own = missed
         val step = BESIDE_STEP_S * cps
         var minutes = 1
         for (d in doubleArrayOf(0.0, -step, step, -2 * step, 2 * step)) {
@@ -561,6 +566,7 @@ class Search(
             if (d != 0.0) minutes++
             toAudio(k, null, narrowFirst = true, anchor = true)?.let { return Beside(it, beside = true, minutes = minutes) }
         }
+        missed = own
         return null
     }
 
@@ -578,11 +584,13 @@ class Search(
      */
     fun toBookBeside(t: Double): Beside<ToBook>? {
         toBook(t)?.let { return Beside(it, beside = false) }
+        val own = missed
         for (k in 1..3) for (d in doubleArrayOf(-k * BESIDE_STEP_S, k * BESIDE_STEP_S)) {
             val t2 = t + d
             if (t2 !in 15.0..(dur - 15.0)) continue
             toBook(t2)?.let { return Beside(it, beside = true, offS = d) }
         }
+        missed = own
         return null
     }
 
@@ -727,20 +735,24 @@ class Search(
         val unordered = ArrayList<Unordered>()
         val on = LinkedHashMap<Double, Int>()
         // Sideways before wide (the review of 19 December, item 18): not found narrow, a place is looked for narrow at the
-        // sentence SIDE seconds of reading on, then back, and only then as wide as before.
+        // sentence SIDE seconds of reading on, then back, and only then as wide as before. A find out of order, or nearer
+        // than APART seconds of sound to a place counted, is taken back and the next step tried (its review of 20
+        // December, 1.4: on a short audiobook a step aside reached the next place, and three places could be two).
         fun kept(fr: Double): Boolean {
             val before = known.a
-            var found: ToAudio? = null
-            for (k in intArrayOf(0, 1, -1)) {
-                found = toAudio(aside(fr, k), NARROW, narrowFirst = true, anchor = true)
-                if (found != null) break
+            fun fits(r: ToAudio?): Boolean {
+                if (r == null) return false
+                val ch = c[r.sentence]
+                if (before.all { ((it.ch < ch && it.t < r.start) || (it.ch > ch && it.t > r.start)) && abs(it.t - r.start) >= APART }) {
+                    on[fr] = r.sentence
+                    return true
+                }
+                known.a = before
+                unordered += Unordered(fr, ch, r.start)
+                return false
             }
-            val r = found ?: toAudio(sent(fr), null, narrowFirst = true, anchor = true) ?: return false
-            val ch = c[r.sentence]
-            if (before.all { (it.ch < ch && it.t < r.start) || (it.ch > ch && it.t > r.start) }) { on[fr] = r.sentence; return true }
-            known.a = before
-            unordered += Unordered(fr, ch, r.start)
-            return false
+            for (k in intArrayOf(0, 1, -1)) if (fits(toAudio(aside(fr, k), NARROW, narrowFirst = true, anchor = true))) return true
+            return fits(toAudio(sent(fr), null, narrowFirst = true, anchor = true))
         }
         val rows = ArrayList<Pair<Double, Boolean>>()
         val med = LinkedHashMap<Double, Double>()
@@ -762,16 +774,16 @@ class Search(
                 known = Known(c.last(), dur, earlier.places, aim, body)
             } else {
                 // 1. a first place. Breadth first: the 3-minute look at 50%, 30%, 70% by the first band number only, so a
-                //    place bad in itself (music, an effect) costs one look. Sideways before wide: then all five places
-                //    narrow by the first band number, each also SIDE seconds of reading on and back. Then by place: its
-                //    3-minute look by the other band numbers, then 15 minutes each side by every one; then once much
-                //    wider at the middle. One list of 54 looks that `done` counts into; with nothing to aim by, 6 more at
-                //    its head: 10% by every band number.
+                //    place bad in itself (music, an effect) costs one look. Sideways before wide: then those three narrow by
+                //    the first band number SIDE seconds of reading on and back (10% and 90% are looked for so where the
+                //    other places are). Then by place: its 3-minute look by the other band numbers, then 15 minutes each
+                //    side by every one; then once much wider at the middle. One list of 48 looks that `done` counts into;
+                //    with nothing to aim by, 6 more at its head: 10% by every band number.
                 place(1)
                 val three = PLACES.take(3)
                 val looks = (if (aim == null) order.map { Look(TENTH, NARROW, true, it) } else emptyList()) +
                     three.map { Look(it, NARROW, true, order[0]) } +
-                    PLACES.flatMap { fr -> (if (fr in three) listOf(1, -1) else listOf(0, 1, -1)).map { k -> Look(fr, NARROW, true, order[0], k) } } +
+                    three.flatMap { fr -> listOf(1, -1).map { k -> Look(fr, NARROW, true, order[0], k) } } +
                     three.flatMap { fr -> listOf(false, true).flatMap { wide -> order.filter { wide || it != order[0] }.map { Look(fr, if (wide) WIDE else NARROW, !wide, it) } } } +
                     order.map { Look(PLACES[0], WIDEST, true, it) }
                 val left = looks.drop(done)

@@ -512,7 +512,8 @@ class PagedScreen(internal val book: BookRecord, internal val visiting: Boolean 
 
     /** Switches the app's day or night (and the books' paper with it); the pages follow unless View chose otherwise. */
     override fun dayNight() {
-        host.fadeLook {
+        // The page made again in the new look before the window crosses over, as a book's reader does.
+        host.fadeLook(waitFor = { go -> page.whenLookReady(go) }) {
             if (closed) return@fadeLook
             val night = !app.palette.dark
             val next = withHalf(app.settings, night).copy(uiNight = night)

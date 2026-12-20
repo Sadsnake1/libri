@@ -125,17 +125,22 @@ private fun ReaderScreen.openKept(k: KeptBooks.Kept) {
 
 private class Opened(val source: ChannelSource, val book: TextBook, val contents: List<ContentsEntry>, val language: String)
 
-/** The book's language as its record keeps it once checked against its text; null before its first opening. */
-private fun ReaderScreen.knownLanguage(): String? = book.language.takeIf { book.languageChecked && it.isNotEmpty() }
+/**
+ * The book's language as its record keeps it once checked against its text ("" when its text could not tell); null
+ * before its first opening.
+ */
+private fun ReaderScreen.knownLanguage(): String? = book.language.takeIf { book.languageChecked }
 
 private fun ReaderScreen.ready(s: ChannelSource, b: TextBook, own: List<ContentsEntry>, language: String, words: ShapedWords? = null) {
     source = s
     text = b
     textLanguage = language
     // The record keeps the language the text bears out (a package naming it wrongly overruled), and that it was checked.
-    if (!visiting && language.isNotEmpty() && (language != book.language || !book.languageChecked)) {
+    // One whose text cannot tell is marked checked too, or its check would run at every opening (1.5 of the review).
+    val kept = language.ifEmpty { book.language }
+    if (!visiting && (kept != book.language || !book.languageChecked)) {
         val id = book.id
-        app.threads.store { app.library.setLanguage(id, language) }
+        app.threads.store { app.library.setLanguage(id, kept) }
     }
     ownContents = own
     val c = withStart(own)
@@ -190,6 +195,8 @@ internal fun ReaderScreen.start() {
     // Opened from the paired audiobook: at the place heard; else where it was left.
     val at = arriving
     arriving = null
+    // Scrolled text lands with the line it was left at on top, not its page's first (landOnLine).
+    lineTarget = at ?: saved?.cfi
     r.open(next, at ?: saved?.cfi, saved?.fraction ?: book.progress)
 }
 

@@ -6,6 +6,7 @@ import libri.app.platform.AudioDecode
 import libri.app.shell.App
 import libri.core.model.AudiobookRecord
 import libri.core.model.BookRecord
+import libri.core.sync.BesideLandings
 import libri.core.sync.Known
 import libri.core.sync.Pairing
 import libri.core.sync.SYNC_BAR
@@ -69,10 +70,11 @@ class SyncJump(private val app: App, private val pair: Pairing, private val book
         if (s >= w.sentences.size) return ctx.noPlace()
         // A jump from here landed beside before (the voice not heard here): straight there, with no search.
         val asked = w.base + w.sentences.subList(0, s).sumOf { it.length + 1.0 }
-        app.sync.beside.near(workKey, false, asked, BESIDE_REACH_S * pace)?.let { b ->
+        app.sync.beside.near(landingKey, false, asked)?.let { b ->
             val guessed = Known(totalChars, timeline.ms / 1000.0, pair.places).tOf(asked)
-            ctx.log(true, Double.NaN, null, lines(Strings.SyncLog.syncFromBook(asked, 100 * asked / totalChars, guessed), Strings.SyncLog.syncRemembered(b.awayS)))
-            return Outcome.ToAudio(b.index, b.ms, beside = true, awayS = b.awayS)
+            val away = BesideLandings.awayS(b, asked, 1.0 / pace)
+            ctx.log(true, Double.NaN, null, lines(Strings.SyncLog.syncFromBook(asked, 100 * asked / totalChars, guessed), Strings.SyncLog.syncRemembered(away)))
+            return Outcome.ToAudio(b.index, b.ms, beside = true, awayS = away)
         }
         val search = ctx.search(w)
         val guess = minOf(maxOf(search.known.tOf(search.c[s]), 15.0), search.dur - 15.0)
@@ -89,8 +91,9 @@ class SyncJump(private val app: App, private val pair: Pairing, private val book
         ctx.done(search, w, r?.fit, lines(from, how, aside))
         if (b == null || r == null) return null
         val at = timeline.at((r.start * 1000).toLong())
-        val away = r.start - guess
-        if (b.beside) app.sync.beside.keep(workKey, BesideLandings.Landing(false, asked, at.index, at.ms, null, away))
+        // How far the landing is from the sentence asked: the reading between them (not from the pair's guess, 1.3).
+        val away = (search.c[r.sentence] - search.c[s]) * search.known.pace()
+        if (b.beside) app.sync.beside.keep(landingKey, BesideLandings.Landing(false, asked, w.base + search.c[r.sentence], at.index, at.ms, null))
         return Outcome.ToAudio(at.index, at.ms, b.beside, away)
     }
 
@@ -102,10 +105,11 @@ class SyncJump(private val app: App, private val pair: Pairing, private val book
         while (c < pair.sections.size - 1 && at + pair.sections[c] <= guess) { at += pair.sections[c]; c++ }
         val w = ctx.window(c) ?: return@run ctx.again()
         // A jump from here landed beside before: straight there, with no search.
-        app.sync.beside.near(workKey, true, t, BESIDE_REACH_S)?.let { b ->
+        app.sync.beside.near(landingKey, true, t)?.let { b ->
             b.cfi?.let { cfi ->
-                ctx.log(true, Double.NaN, null, lines(Strings.SyncLog.syncFromAudio(t, guess, 100 * guess / totalChars), Strings.SyncLog.syncRemembered(b.awayS)))
-                return@run Outcome.ToBook(cfi, null, beside = true, awayS = b.awayS)
+                val away = BesideLandings.awayS(b, t, 0.0)
+                ctx.log(true, Double.NaN, null, lines(Strings.SyncLog.syncFromAudio(t, guess, 100 * guess / totalChars), Strings.SyncLog.syncRemembered(away)))
+                return@run Outcome.ToBook(cfi, null, beside = true, awayS = away)
             }
         }
         val search = ctx.search(w)
@@ -124,7 +128,7 @@ class SyncJump(private val app: App, private val pair: Pairing, private val book
         for (sec in w.sections) {
             if (s < sec.sentences.size) {
                 val cfi = ctx.text.cfi(sec.starts[s])
-                if (b.beside) app.sync.beside.keep(workKey, BesideLandings.Landing(true, t, 0, 0L, cfi, b.offS))
+                if (b.beside) app.sync.beside.keep(landingKey, BesideLandings.Landing(true, t, t + b.offS, 0, 0L, cfi))
                 return@run Outcome.ToBook(cfi, if (b.beside) null else ctx.text.range(sec.starts[s], sec.ends[s]), b.beside, b.offS)
             }
             s -= sec.sentences.size
@@ -134,6 +138,9 @@ class SyncJump(private val app: App, private val pair: Pairing, private val book
 
     /** The pair, for the work its last jump kept ([Pairs.jumpWork]): the book's and audiobook's ids and the voice. */
     private val workKey = "${pair.bookId}|${pair.audioId}|${pair.voice}"
+
+    /** The pair as its landings beside are kept: its files as matched and its making, so a pair made again has none. */
+    private val landingKey = "${pair.bookKey}|${pair.audioKey}|${pair.voice}|${pair.made}"
 
     /** The book's characters, as the pair counted them. */
     private val totalChars = pair.sections.sumOf { it.toLong() }.toDouble()
@@ -242,7 +249,11 @@ class SyncJump(private val app: App, private val pair: Pairing, private val book
         val voice = try { PhoneVoice.open(app, pair.language, pair.voice) } catch (e: Throwable) { letGo(reading); throw e }
             ?: run { letGo(reading); return ended(Strings.SyncLog.syncNoVoice(pair.language), Outcome.NoVoice) }
         if (voice.voice.name != pair.voice) { voice.close(); letGo(reading); return ended(Strings.SyncLog.syncDiffersVoice(pair.voice, voice.voice.name), Outcome.MatchAgain) }
-        val text = try { opened(reading) } catch (e: OutOfMemoryError) { voice.close(); return ended(Strings.SyncLog.SYNC_NO_MEMORY, Outcome.NotFound) }
+        // SyncBook.open catches every Exception: an Error is what reaches here, and the voice is let go with it, not left open.
+        val text = try { opened(reading) } catch (e: Error) {
+            voice.close()
+            return ended(if (e is OutOfMemoryError) Strings.SyncLog.SYNC_NO_MEMORY else Strings.SyncLog.SYNC_BOOK_UNREAD, Outcome.NotFound)
+        }
         if (text == null) { voice.close(); return ended(Strings.SyncLog.SYNC_BOOK_UNREAD, Outcome.MatchAgain) }
         if (text.sections != pair.sections.size) {
             val now = text.sections
@@ -307,7 +318,5 @@ class SyncJump(private val app: App, private val pair: Pairing, private val book
     private companion object {
         /** Characters of the book read each side of the place, at least, so the voice and the search's corrections stay in it. */
         const val MARGIN = 20_000
-        /** A jump from this near where one landed beside goes where it went (seconds of the audiobook, or its reading). */
-        const val BESIDE_REACH_S = 30.0
     }
 }

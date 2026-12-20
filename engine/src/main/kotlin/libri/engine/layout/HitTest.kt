@@ -270,9 +270,31 @@ object HitTest {
         return place.node > node || (place.node == node && place.offset > l.segTo[s1 - 1])
     }
 
+    /**
+     * Where the first row of page `page` still seen at `y` px down from its first row's top begins: scrolled text's place
+     * (a row counts once its foot is past `y`). The page's first place at 0.
+     */
+    fun placeFrom(l: ChapterLayout, chapter: Int, page: Int, y: Float): Place {
+        val first = l.pageRow[page]
+        val end = l.pageRow[page + 1]
+        val top = l.rowY[first]
+        var row = first
+        while (row + 1 < end && l.rowY[row] - top + l.rowHeight[row] <= y + 0.5f) row++
+        return startOf(l, chapter, row)
+    }
+
+    /** How far down page `page` (from its first row's top) the row holding `place` begins; null when it is not on the page. */
+    fun rowTopOn(l: ChapterLayout, page: Int, place: Place): Float? {
+        val row = rowOf(l, place)
+        val first = l.pageRow[page]
+        if (row < first || row >= l.pageRow[page + 1]) return null
+        return l.rowY[row] - l.rowY[first]
+    }
+
     /** The first place on a page: what is saved as "where the reader is". */
-    fun firstPlace(l: ChapterLayout, chapter: Int, page: Int): Place {
-        val row = l.pageRow[page]
+    fun firstPlace(l: ChapterLayout, chapter: Int, page: Int): Place = startOf(l, chapter, l.pageRow[page])
+
+    private fun startOf(l: ChapterLayout, chapter: Int, row: Int): Place {
         val s = l.rowSeg0[row]
         if (l.rowFlags[row] and ChapterLayout.BOX != 0 || s >= l.rowSeg1[row]) return Place(chapter, l.rowNode[row], 0)
         return Place(chapter, l.segNode[s], l.segFrom[s])

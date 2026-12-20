@@ -277,7 +277,7 @@ if __name__ == '__main__':
     scut = (285, 145, 170); ssections = [sum(len(x) + 1 for x in short[a:a + k]) for a, k in zip(np.cumsum((0,) + scut[:-1]), scut)]
     U = Search(short, voice, ssound, sdur, bar=0.6, map_bar=None); u = U.pair(ssections)
     print('THE SHORT BOOK: %d characters, %.2f s, the places at sentences %s; PAIRING: %s' % (int(U.C[-1]), sdur, ', '.join(str(U.at(fr, ssections)) for fr in (0.5, 0.3, 0.7, 0.1, 0.9)), ending(u)))
-    for fr, ch, t in u['unordered']: print('   out of order, not kept: the place at %d%%, character %d <-> second %.2f' % (round(fr * 100), ch, t))
+    for fr, ch, t in u['unordered']: print('   out of order or too near, not kept: the place at %d%%, character %d <-> second %.2f' % (round(fr * 100), ch, t))
     for ch, t in U.known.a: print('   character %d  <->  second %.2f' % (ch, t))
     read, clock = timed(voice, 0.75); M = Search(short, read, ssound, sdur, bar=0.6, map_bar=None, clock=clock); m = M.pair(ssections)
     print('THE SHORT BOOK, a voice taking 0.75 made seconds a sentence: %s; at made second %.1f' % (ending(m), clock()))

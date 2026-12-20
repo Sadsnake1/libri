@@ -40,6 +40,7 @@ import libri.engine.book.TextBook
 import libri.engine.io.BookError
 import libri.engine.io.ChannelSource
 import libri.engine.layout.LayoutSpec
+import libri.engine.place.Place
 import libri.engine.util.Interner
 import libri.engine.xml.Name
 import java.nio.channels.FileChannel
@@ -271,6 +272,8 @@ class ReaderScreen(
         val turned = before != null && (before.chapter != page.chapter || before.index != page.index)
         // A turn ends the selection, its popup and a note.
         if (turned) selection.end()
+        // Another page than the opening's: its line is not this page's to land on.
+        if (turned) lineTarget = null
         shownPage = page
         if (turned) jumps.turned()
         time.page(page.fraction, turned)
@@ -281,6 +284,7 @@ class ReaderScreen(
         val chapter = titleOf(page)
         bars.chapter(chapter)
         showNumbers(page)
+        landOnLine(page)
         // The place, saved at most once a second, as the CFI of the page's first word.
         val r = reader ?: return
         r.cfiOf(page.place) { cfi ->
@@ -351,9 +355,72 @@ class ReaderScreen(
     private fun scrolledTo(y: Float) {
         val tp = pages ?: return
         tp.scrolled = y
+        // The reader's own drag: the opening's line is theirs to leave now (a new layout putting the text at its top is not one).
+        if (!landing && y != 0f) lineTarget = null
+        // The place follows the text once it rests: the first line seen, not the page's first (saveScrolled).
+        root.removeCallbacks(saveScrolled)
+        root.postDelayed(saveScrolled, SCROLL_SAVE_MS)
         selection.reframe(tp.left, tp.top + y, tp.scale)
         // The chapter's end come into view or gone from it: the numbers count its last page, or the shown one again.
         if (page.scrolledToEnd() != numbersToEnd) shownPage?.let { showNumbers(it) }
+    }
+
+    /** The place saved once scrolled text rests: where its first line seen begins. */
+    private val saveScrolled = Runnable {
+        val r = reader ?: return@Runnable
+        val page = shownPage ?: return@Runnable
+        if (closed || !::saver.isInitialized) return@Runnable
+        placeNow(page) { place -> r.cfiOf(place) { cfi -> if (!closed) saver.update(positionAt(cfi, page, titleOf(page))) } }
+    }
+
+    /**
+     * Where the reader is on `page`: its first word, or with the text scrolled, where the first line seen begins
+     * (a page's top can stand a screen above the line read).
+     */
+    internal fun placeNow(page: Page, done: (Place) -> Unit) {
+        val r = reader
+        val tp = pages
+        // How far the shown page is moved up: the scroll's y counts upward as below 0.
+        val up = -(tp?.scrolled ?: 0f)
+        if (r == null || tp == null || !app.settings.scrollText || up <= 0.5f || tp.scale <= 0f) { done(page.place); return }
+        r.placeFrom(page, up / tp.scale) { p -> done(p ?: page.place) }
+    }
+
+    /**
+     * The place the opening goes to, its line to be put at the top of scrolled text when its page comes. Kept while the
+     * same page is shown again (an opening shows it twice: at once, then laid out with its chapter, which puts the text
+     * back at its top), until a turn to another page, a drag, or [LINE_KEPT_MS].
+     */
+    internal var lineTarget: String? = null
+        set(value) {
+            field = value
+            root.removeCallbacks(dropLineTarget)
+            if (value != null) root.postDelayed(dropLineTarget, LINE_KEPT_MS)
+        }
+    private val dropLineTarget = Runnable { lineTarget = null }
+    /** While the landing itself moves the text, so its own move is not taken for the reader's drag. */
+    private var landing = false
+
+    /** Scrolled text: the page come for [lineTarget] moved up so that line stands at the top. */
+    private fun landOnLine(page: Page) {
+        val cfi = lineTarget ?: return
+        val r = reader ?: return
+        val tp = pages ?: return
+        if (!app.settings.scrollText) { lineTarget = null; return }
+        r.placeOfCfi(cfi) { place ->
+            if (place == null || closed) return@placeOfCfi
+            if (place.chapter != page.chapter) { lineTarget = null; return@placeOfCfi }
+            r.lineTop(page, place) { top ->
+                val now = shownPage ?: return@lineTop
+                if (lineTarget == null || now.chapter != page.chapter || now.index != page.index) return@lineTop
+                if (top == null) { lineTarget = null; return@lineTop }
+                if (top > 0.5f) {
+                    landing = true
+                    this.page.scrollToLine(top * tp.scale)
+                    landing = false
+                }
+            }
+        }
     }
 
     /** How many pages on from the shown page the numbers count (scrolled to a chapter's end: its last page). */
@@ -477,10 +544,12 @@ class ReaderScreen(
         val page = shownPage ?: return
         if (!::saver.isInitialized) return
         val chapter = titleOf(page)
-        r.cfiOf(page.place) { cfi ->
-            if (closed) return@cfiOf
-            saver.update(positionAt(cfi, page, chapter))
-            leave()
+        placeNow(page) { place ->
+            r.cfiOf(place) { cfi ->
+                if (closed) return@cfiOf
+                saver.update(positionAt(cfi, page, chapter))
+                leave()
+            }
         }
     }
 
@@ -545,9 +614,11 @@ class ReaderScreen(
         }
         if (r != null && page != null && ::saver.isInitialized) {
             val chapter = titleOf(page)
-            r.cfiOf(page.place) { cfi ->
-                saver.update(positionAt(cfi, page, chapter))
-                finish()
+            placeNow(page) { place ->
+                r.cfiOf(place) { cfi ->
+                    saver.update(positionAt(cfi, page, chapter))
+                    finish()
+                }
             }
             app.threads.later(LAST_PLACE_MS) { finish() }
         } else finish()
@@ -670,6 +741,10 @@ class ReaderScreen(
         const val OPENING_AFTER_MS = 400L
         const val MINUTE_MS = 60_000L
         const val SAVE_MS = 1000L
+        /** How long scrolled text rests before its first line seen is taken as the place. */
+        const val SCROLL_SAVE_MS = 400L
+        /** How long the opening's line is kept for its page shown again. */
+        const val LINE_KEPT_MS = 3000L
         /** How long a book that is left waits for its shown page's place before its reader closes anyway. */
         const val LAST_PLACE_MS = 500L
         /** The fade of the paper-colored sheet over a book's first page once it is inked. */
