@@ -74,6 +74,10 @@ The app itself uses just two: Media3, to play audiobooks, and ML Kit, to transla
 
 Grab the APK from [Releases](../../releases) and open it on your phone. Android 13 or newer.
 
+## Special thanks
+
+- **[s-ishrak](https://github.com/s-ishrak)**, for bringing Libri to Android 13 and up ([#1](https://github.com/Sadsnake1/libri/pull/1)).
+
 ## Bugs
 
 **Settings › About › Report a problem › Copy report**, then paste it in a [new issue](../../issues).
