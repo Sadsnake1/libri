@@ -54,7 +54,7 @@ Pair any audiobook with any book you have and jump to your last position easily.
 A fast online dictionary that just works. Translate a passage right on the phone. Highlights, stats, reviews, an e-ink mode and moooore. Much more.
 
 <div align="center">
-  <img src="readme/reviews.png" alt="Reviews and Insights: the year's wall of finished books with their stars, beside the year's reading and listening time" width="100%">
+  <img src="readme/reviews.png" alt="Reviews and Insights: the year's wall of finished books with their stars, a finished book being rated, and the year's reading and listening time" width="100%">
 </div>
 
 ## Local, and only local
