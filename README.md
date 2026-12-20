@@ -1,6 +1,6 @@
 <div align="center">
 
-  <a href="https://github.com/Sadsnake1/libri/releases/latest"><img src="https://img.shields.io/github/v/release/Sadsnake1/libri?style=flat-square&logo=android&logoColor=white&labelColor=1a1a1a&color=8B5CF6" alt="Version"></a>
+  <a href="https://github.com/Sadsnake1/libri/releases/latest"><img src="https://img.shields.io/github/v/release/Sadsnake1/libri?style=flat-square&labelColor=1a1a1a&color=8B5CF6" alt="Version"></a>
   <a href="https://github.com/Sadsnake1/libri/releases"><img src="https://img.shields.io/github/downloads/Sadsnake1/libri/total?style=flat-square&logo=github&logoColor=white&labelColor=1a1a1a&color=F59E0B" alt="Downloads"></a>
   <img src="https://img.shields.io/badge/Android-13%2B-10B981?style=flat-square&logo=android&logoColor=white&labelColor=1a1a1a" alt="Android 13+">
   <a href="https://github.com/Sadsnake1/libri/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-3B82F6?style=flat-square&logo=opensourceinitiative&logoColor=white&labelColor=1a1a1a" alt="MIT"></a>
