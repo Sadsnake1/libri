@@ -13,6 +13,7 @@ import libri.engine.io.BookError
 import libri.engine.io.Zip
 import libri.engine.layout.LayoutSpec
 import libri.engine.layout.TextPiece
+import libri.engine.place.Place
 import libri.engine.text.Fonts
 import libri.engine.text.GlyphBuffer
 import libri.engine.text.Shaper
@@ -36,7 +37,10 @@ class ReaderTest {
         var indexed = 0
         var of = 0
         var error: BookError? = null
+        /** Each line told ([ReaderListener.onLine]): the page, its top, and how many handovers had come by then. */
+        val lines = ArrayList<Triple<Page, Float, Int>>()
         override fun onPages(previous: Page?, current: Page, next: Page?) { this.previous = previous; this.current = current; this.next = next; handed++; firstOfEach.add(current); nextOfEach.add(next); if (handed == 1) shapedAtFirstPage = text?.shapedRuns ?: -1 }
+        override fun onLine(page: Page, top: Float) { lines.add(Triple(page, top, handed)) }
         override fun onIndexed(known: Int, total: Int) { indexed = known; of = total }
         override fun onError(error: BookError) { this.error = error }
     }
@@ -455,6 +459,41 @@ class ReaderTest {
     }
 
     /** A book whose first chapter is long (some 70,000 characters), then a short one. */
+    // Scrolled text reopened at a line deep in its page (left after a fast fling): the line's top came only when asked
+    // after the page, behind its neighbors' layout, so the page showed from its top and then jumped (2026-12-20). Now it
+    // comes with the first page handed, with the page after, whose lines show under it.
+    @Test fun scrolledTextReopenedAtALineIsToldItsTopWithTheFirstPage() {
+        val made = Kept()
+        val first = Seen()
+        val r = reader(first, made)
+        r.open(spec(), null, 0.0)
+        repeat(7) { r.next() }
+        val left = first.current
+        var line: Place? = null
+        r.placeFrom(left, 65f) { line = it } // the fourth of the page's five lines
+        val place = line!!
+        var top = -1f
+        r.lineTop(left, place) { top = it ?: -1f }
+        assertTrue("the line is below the page's top: $top", top > 0f)
+        var cfi = ""
+        r.cfiOf(place) { cfi = it }
+        r.close()
+
+        val seen = Seen()
+        reader(seen, made).open(spec(), cfi, left.fraction, land = true)
+        assertNull(seen.error)
+        assertEquals(left.index, seen.firstOfEach[0].index)
+        assertTrue("told with the first page handed: ${seen.lines}", seen.lines.isNotEmpty() && seen.lines[0].third == 1)
+        assertEquals(left.index, seen.lines[0].first.index)
+        assertEquals(top, seen.lines[0].second, 0.01f)
+        assertEquals("the page after came with it", left.index + 1, seen.nextOfEach[0]?.index)
+
+        val paged = Seen()
+        reader(paged, made).open(spec(), cfi, left.fraction)
+        assertTrue("not asked for, no line is told", paged.lines.isEmpty())
+        assertNull("and the quick page comes alone, as before", paged.nextOfEach[0])
+    }
+
     private fun longBook(): ByteArray = Books.epub(listOf(paragraphs(1100, 100), paragraphs(5, 20000)))
     private fun longReader(seen: Seen, made: MadeStore = Kept(), text: FakeText = FakeText()): Reader {
         val names = Name.interner()

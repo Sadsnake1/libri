@@ -105,26 +105,36 @@ class Reader(
     // How many chapters the page index being made has still to hand over.
     private var pending = 0
 
+    // Reading thread: the opening's saved place, whose line scrolled text stands at the top ([open] with land); null after.
+    internal var landing: Place? = null
+
     // The tree of the chapter last parsed without being laid out, so its layout or the next note read there reuses it.
     private var tree: Dom? = null
     private var treeChapter = -1
 
-    /** Opens the book for `spec` at a saved place (`cfi`), else at `fraction` of the way through. */
-    fun open(spec: LayoutSpec, cfi: String?, fraction: Double) {
+    /**
+     * Opens the book for `spec` at a saved place (`cfi`), else at `fraction` of the way through. With `land` (scrolled
+     * text), where the saved place's line begins on the page handed is told with it ([ReaderListener.onLine]), and a quick
+     * page whose line is below its top comes with the page after it, so the text stands at its line from the first frame.
+     */
+    fun open(spec: LayoutSpec, cfi: String?, fraction: Double, land: Boolean = false) {
         val r = request.incrementAndGet()
         reading {
             openingCfi = cfi
             openingFraction = fraction
             use(spec)
             val indexed = cfi == null || index!!.complete
-            var shown = indexed && quick(r, fraction)
+            // Known before the quick page, so its line can be handed with it (the chapter's tree is parsed once either way).
             val saved = cfi?.let { placeOf(it) }
+            landing = if (land) saved else null
+            var shown = indexed && quick(r, fraction)
             // From the place's own paragraph only deep in a long chapter, where laying out up to it would take seconds.
             if (!indexed && saved != null) shown = quickPlace(r, saved)
             located = null
             if (saved != null) locate(saved)
             else if (!shown) locate(fraction)
             show(r)
+            landing = null
             anchored()
             makeIndex()
         }
@@ -783,19 +793,22 @@ class Reader(
         val after = if (page + 1 < l.pageCount) build(l, chapter, page + 1) else null
         val waitBefore = before == null && linearBeyond(chapter, -1)
         val waitAfter = after == null && linearBeyond(chapter, 1)
-        hand(r, before, current, after, before != null || waitBefore, after != null || waitAfter)
+        val line = landingTop(l, chapter, page)
+        hand(r, before, current, after, before != null || waitBefore, after != null || waitAfter, line)
         if (!waitBefore && !waitAfter) return
         val b = before ?: build(neighbor(chapter, page, -1))
         val a = after ?: build(neighbor(chapter, page, 1))
-        hand(r, b, current, a, b != null, a != null)
+        hand(r, b, current, a, b != null, a != null, line)
     }
 
-    internal fun hand(r: Int, previous: Page?, current: Page, next: Page?, morePrevious: Boolean, moreNext: Boolean) {
+    /** Hands pages over on the main thread; with a `line` above 0, the opening's saved line begins that far down `current`. */
+    internal fun hand(r: Int, previous: Page?, current: Page, next: Page?, morePrevious: Boolean, moreNext: Boolean, line: Float = -1f) {
         work.main {
             if (r != request.get() || closed) return@main
             hasPrevious = morePrevious
             hasNext = moreNext
             listener.onPages(previous, current, next)
+            if (line > 0f) listener.onLine(current, line)
         }
     }
 

@@ -5,36 +5,19 @@ import android.graphics.Canvas
 import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.PixelFormat
-import android.graphics.Rect
 import android.graphics.drawable.Drawable
 
-/**
- * The window's picture in its old look, over the window while the new look comes in under it (MainActivity.fadeLook):
- * `bands` (the bars, an open sheet; window px, apart) fade by [bandsAlpha], the rest of it by [restAlpha].
- */
-internal class LookPicture(private val shot: Bitmap, private val bands: List<Rect>) : Drawable() {
+/** The window's picture in its old look, over the window while the new look comes in under it (MainActivity.fadeLook). */
+internal class LookPicture(private val shot: Bitmap) : Drawable() {
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
 
-    var bandsAlpha = 255
-        set(v) { if (field != v) { field = v; invalidateSelf() } }
-    var restAlpha = 255
+    var shotAlpha = 255
         set(v) { if (field != v) { field = v; invalidateSelf() } }
 
     override fun draw(canvas: Canvas) {
-        if (restAlpha > 0) {
-            val saved = canvas.save()
-            for (b in bands) canvas.clipOutRect(b)
-            paint.alpha = restAlpha
-            canvas.drawBitmap(shot, 0f, 0f, paint)
-            canvas.restoreToCount(saved)
-        }
-        if (bandsAlpha > 0) for (b in bands) {
-            val saved = canvas.save()
-            canvas.clipRect(b)
-            paint.alpha = bandsAlpha
-            canvas.drawBitmap(shot, 0f, 0f, paint)
-            canvas.restoreToCount(saved)
-        }
+        if (shotAlpha <= 0) return
+        paint.alpha = shotAlpha
+        canvas.drawBitmap(shot, 0f, 0f, paint)
     }
 
     override fun setAlpha(alpha: Int) {}

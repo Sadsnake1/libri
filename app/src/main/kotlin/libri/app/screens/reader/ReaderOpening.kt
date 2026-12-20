@@ -168,6 +168,8 @@ private fun ReaderScreen.ready(s: ChannelSource, b: TextBook, own: List<Contents
             refreshBookmark()
             outlineNext?.let { cfi -> outlineNext = null; marks.outline(cfi) }
         }
+        // Scrolled text: the saved line, found as its page was laid out, stands at the top before the page is first drawn.
+        override fun onLine(page: Page, top: Float) = landAt(page, top)
         override fun onIndexed(known: Int, total: Int) = tp.onIndexed(known, total)
         override fun onError(error: BookError) = tp.onError(error)
         // Chapters that cannot be laid out are passed over; told once while the book is open.
@@ -199,7 +201,7 @@ internal fun ReaderScreen.start() {
     arriving = null
     // Scrolled text lands with the line it was left at on top, not its page's first (landOnLine).
     lineTarget = at ?: saved?.cfi
-    r.open(next, at ?: saved?.cfi, saved?.fraction ?: book.progress)
+    r.open(next, at ?: saved?.cfi, saved?.fraction ?: book.progress, land = app.settings.scrollText)
 }
 
 /** Not opened: `words` said (null when something else is asked instead), and back to where it was opened. */

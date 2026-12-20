@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Rect
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
@@ -402,6 +401,21 @@ class ReaderScreen(
     /** While the landing itself moves the text, so its own move is not taken for the reader's drag. */
     private var landing = false
 
+    /**
+     * Scrolled text's opening: the reader found [lineTarget]'s line `top` px down `page` as it handed it over, so it stands
+     * at the top at once. Asked after the page instead ([landOnLine]), the answer waited behind its neighbors' layout and
+     * the page showed from its top first, then jumped (the report of 2026-12-20). [landOnLine] still answers, the same.
+     */
+    internal fun landAt(page: Page, top: Float) {
+        val tp = pages ?: return
+        if (lineTarget == null || !app.settings.scrollText || top <= 0.5f) return
+        val now = shownPage ?: return
+        if (now.chapter != page.chapter || now.index != page.index) return
+        landing = true
+        this.page.scrollToLine(top * tp.scale)
+        landing = false
+    }
+
     /** Scrolled text: the page come for [lineTarget] moved up so that line stands at the top. */
     private fun landOnLine(page: Page) {
         val cfi = lineTarget ?: return
@@ -487,9 +501,6 @@ class ReaderScreen(
 
     /** Day to night or back without the page flashing: `apply` sets the new look under the old one's picture. */
     internal fun switchHalf(apply: () -> Unit) = halfFade.switchHalf(apply)
-
-    /** The bands that cross over first when day and night change: the bars while up, an open sheet (window px). */
-    internal fun lookBands(): List<Rect> = host.lookBands(bars.top, listOf(bars.bottom, bars.strip) + listOfNotNull(host.sheets.openPanel))
 
     // ---- the screen's life ----
 
