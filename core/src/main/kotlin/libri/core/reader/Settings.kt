@@ -318,7 +318,7 @@ val FONT_WHEEL_LABELS: Map<String, String> = LinkedHashMap(FONT_LABELS).apply {
 private val BUILT_IN_FONTS: List<String> = FONT_LABELS.keys.toList()
 
 val DEFAULT_SETTINGS = AppSettings(
-    // Night first, on true Black: the page off on an OLED screen, gray text, no ink, no paper (Pavel, 20 December).
+    // Night first, on true Black: the page off on an OLED screen, gray text, no ink, no paper.
     theme = "black",
     themes = BUILT_IN_THEMES,
     font = BuiltInFont.LITERATA,
