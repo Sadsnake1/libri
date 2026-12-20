@@ -345,6 +345,8 @@ class MainActivity : Activity() {
         app.saveSettings(withHalfReset(s, isNightHalf(s)))
         repaint(app.lookOf(app.settings))
         screens.all().lastOrNull()?.onSettingsChanged()
+        // The sheet the colors were set in, its bars too, shows them as they now are.
+        sheets.open?.onSettingsChanged()
     }
 
     /** A book's page colors over everything while its reading screen is in front; null gives the theme's back. */

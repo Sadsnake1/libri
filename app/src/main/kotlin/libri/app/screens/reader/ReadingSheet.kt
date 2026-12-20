@@ -92,6 +92,9 @@ class ReadingSheet(private val screen: ReaderScreen, private val startPage: Int,
     private var go: (Int) -> Unit = {}
     private var shown = TEXT
 
+    /** Settings changed from outside (the colors put back): the page shown made afresh, its color bars with it. */
+    override fun onSettingsChanged() = go(shown)
+
     /** Back on a page under Text goes to Text; on Text the sheet closes. */
     override fun onBack(): Boolean {
         if (shown == TEXT) return false

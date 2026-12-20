@@ -207,6 +207,8 @@ abstract class Sheet {
     open fun onPause() {}
     /** Back while the sheet is open: true when the sheet took it itself (a page of it back to its first); else it closes. */
     open fun onBack(): Boolean = false
+    /** The settings changed while it is open, from outside it (the key that puts unreadable colors back): shown afresh. */
+    open fun onSettingsChanged() {}
 }
 
 /** The open sheet, over a flat dim; it leaves on back, a tap on the dim, or slid away (SlideAway). */
