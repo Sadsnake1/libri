@@ -134,35 +134,6 @@ class InkLayer(private val work: Work) {
             return maxOf(rp * 2.4, 2.0 * sigma + 1, 1.2 * u.toDouble(), 2.0).toFloat() + 1.5f
         }
 
-        /**
-         * Readies the ink before a book is opened (the shelf's read-ahead): a blank page of `width` by `height` baked
-         * through it once, on the ink thread, so the shader is made and the renderers stand at the page's size when the
-         * first page comes. On the phone the ink was the largest slice of a cold opening (123 ms of 336, 2026-12-20).
-         * Once a process for each of the two shaders; nothing shown, nothing kept but what the bakes keep anyway. Main thread.
-         */
-        fun warm(work: Work, p: InkParams, width: Int, height: Int) {
-            val lab = p.lab != null
-            if (lab in warmed || !Device.inkRuns || width <= 0 || height <= 0) return
-            warmed += lab
-            Baker.onInkThread(work) {
-                val text = RenderNode("warm").neverDarkened()
-                text.setPosition(0, 0, width, height)
-                text.beginRecording(width, height)
-                text.endRecording()
-                val letters = Baker.renderText(text, width, height) ?: return@onInkThread
-                val step = ceil(reachOf(p, NO_SHEET.thirst)).toInt().coerceAtLeast(1)
-                val cover = Baker.coverage(text, width, height, step)
-                val inked = RenderNode("warm-ink").neverDarkened()
-                inked.setPosition(0, 0, width, height)
-                val c = inked.beginRecording(width, height)
-                val drawn = try { draw(c, p, 0, letters, width.toFloat(), height.toFloat(), null, null, null, cover, step.toFloat()) } finally { inked.endRecording() }
-                if (drawn) Baker.render(inked, width, height)?.recycle()
-                cover?.recycle()
-            }
-        }
-        /** The shaders warmed so far: the lab inks' (true) and the others' (false). */
-        private val warmed = HashSet<Boolean>(2)
-
         private const val CHECKED_PAGES = 3
         /** Whether the blank-page check has been armed in this process (main thread). */
         private var armedOnce = false

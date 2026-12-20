@@ -1,14 +1,10 @@
 package libri.app.screens.reader
 
-import android.content.Context
 import android.graphics.Color
 import android.view.Gravity
 import android.view.View
-import android.view.WindowManager
 import android.widget.FrameLayout
-import libri.app.ink.InkLayer
 import libri.app.ink.InkParams
-import libri.app.ink.PaperPainter
 import libri.app.ink.PaperParams
 import libri.app.kit.Palette
 import libri.app.kit.Tokens
@@ -19,20 +15,6 @@ import libri.core.reader.isNightHalf
 import libri.core.reader.nightLightLevel
 import libri.core.reader.nightLightOf
 import libri.core.reader.themeOf
-
-/**
- * The paper and the ink made ready while the book's file opens, at the window's size (the page fills it): a book opened
- * straight into on a cold start (no shelf before it) waited 123 ms for its ink, 429 ms on an image paper (2026-12-20),
- * begun only once the page had its size. Nothing is made twice: the page's own bake takes the one under way.
- */
-internal fun ReaderScreen.readyLook(context: Context) {
-    val s = app.settings
-    val now = themeOf(s)
-    val bounds = context.getSystemService(WindowManager::class.java)?.currentWindowMetrics?.bounds ?: return
-    val density = context.resources.displayMetrics.density
-    PaperPainter.ahead(app.threads, context.assets, PaperParams.of(now.theme, now.dark, colorOf(now.theme.bg, Color.WHITE)), bounds.width(), bounds.height(), density)
-    InkParams.of(now.theme, now.dark, s.fontSize, density)?.let { InkLayer.warm(app.threads, it, bounds.width(), bounds.height()) }
-}
 
 /** The reading theme's colors on the page, its status lines and everything over it; the bars take the app's palette. */
 internal fun ReaderScreen.paint() {

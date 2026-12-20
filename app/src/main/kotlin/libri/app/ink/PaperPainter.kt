@@ -122,11 +122,6 @@ class PaperPainter(private val work: Work, private val assets: AssetManager) {
         // The paper the last book was read on: a book opened again on it shows its paper at once.
         recent.firstOrNull { it.key == key }?.let { keep(it); show(it); wanted = key; done(); return }
         wanted = key
-        // Being baked ahead (the reader's opening, the shelf): taken from there when it is done, not baked twice.
-        flying[key]?.let { later ->
-            later.add { if (wanted == key) bake(width, height, density, done) else done() }
-            return
-        }
         waiting.add(done)
         if (!baking) next()
     }
@@ -506,16 +501,9 @@ class PaperPainter(private val work: Work, private val assets: AssetManager) {
          */
         fun ahead(work: Work, assets: AssetManager, params: PaperParams, width: Int, height: Int, density: Float) {
             if (width <= 0 || height <= 0 || params.layers.isEmpty()) return
-            val key = Key(params.layers, params.dark, width, height, density)
-            if (key in flying || recent.any { it.key == key }) return
-            flying[key] = ArrayList()
-            PaperPainter(work, assets).apply { set(params) }.bake(width, height, density) {
-                flying.remove(key)?.forEach { it() }
-            }
+            if (recent.any { it.key == Key(params.layers, params.dark, width, height, density) }) return
+            PaperPainter(work, assets).apply { set(params) }.bake(width, height, density) {}
         }
-
-        /** The bakes ahead under way, with what waits for each: a page view asking for one meanwhile. Main thread. */
-        private val flying = HashMap<Key, ArrayList<() -> Unit>>()
 
         /** Lets go of the paper kept for the next book and the image papers' tiles, when memory is short. Main thread. */
         fun forgetRecent() {

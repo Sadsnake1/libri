@@ -97,6 +97,11 @@ abstract class SettingsPage(private val title: String) : Screen() {
         root.setPadding(left, 0, right, 0)
         bar.inset(top)
         strip = bottom
+        // With E-ink on, the pager above Android's strip and its keys, as the stats pages have it (it stood under them).
+        (scroll.foot().layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+            val under = bottom + Tokens.dp(c, Tokens.GAP)
+            if (lp.bottomMargin != under) { lp.bottomMargin = under; scroll.foot().layoutParams = lp }
+        }
         lines()
         body.setPadding(Tokens.dp(c, Tokens.SIDE), Tokens.dp(c, Tokens.S4), Tokens.dp(c, Tokens.SIDE), Tokens.dp(c, Tokens.S7))
     }

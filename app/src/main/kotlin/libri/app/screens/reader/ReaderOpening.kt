@@ -71,11 +71,8 @@ private fun ReaderScreen.openFile() {
         val folderFont = customFamily(app.settings.font)
         // Its language checked against its text at its first opening only (its largest chapters parsed): then kept.
         val known = knownLanguage()
-        val made = if (visiting) null else book.fileKey
         app.threads.reading {
             if (folderFont != null) runCatching { app.fonts.declare(folderFont) }
-            // The hyphenation points this book's last reading kept: its words need no new breaking.
-            app.hyphens.begin(made?.let { app.made.get(HYPHENS_KEPT, it) }) { later -> app.threads.background { later() } }
             Trace.beginSection("Libri package read")
             val parsed = try {
                 runCatching {
@@ -115,10 +112,8 @@ private fun ReaderScreen.openKept(k: KeptBooks.Kept) {
         names = k.names
         val folderFont = customFamily(app.settings.font)
         val known = knownLanguage() ?: k.language
-        val made = book.fileKey
         app.threads.reading {
             if (folderFont != null) runCatching { app.fonts.declare(folderFont) }
-            app.hyphens.begin(app.made.get(HYPHENS_KEPT, made)) { later -> app.threads.background { later() } }
             val language = known ?: runCatching { k.book.checkedLanguage() }.getOrDefault(k.book.details.language)
             app.threads.main {
                 if (closed) { KeptBooks.putBack(app, k); return@main }
@@ -216,9 +211,6 @@ internal fun ReaderScreen.errorWords(e: Throwable): String = when ((e as? BookEr
     BookError.Kind.Unsupported -> if (book.format == "mobi") Strings.Errors.notRead("azw3") else Strings.Errors.DAMAGED
     else -> Strings.Errors.DAMAGED
 }
-
-/** The made files' kind for a book's hyphenation points (Hyphens.begin, Hyphens.end). */
-internal const val HYPHENS_KEPT = "hyphens"
 
 /** The books of text the engine opens here (MOBI stands for AZW too). */
 private val TEXT_FORMATS = setOf("epub", "fb2", "fbz", "mobi")

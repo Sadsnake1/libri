@@ -7,8 +7,6 @@ import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import libri.app.ink.InkLayer
-import libri.app.ink.InkParams
 import libri.app.ink.PaperPainter
 import libri.app.ink.PaperParams
 import libri.app.kit.Confirm
@@ -51,7 +49,6 @@ import libri.core.model.AudiobookRecord
 import libri.core.model.BookRecord
 import libri.core.platform.FolderRef
 import libri.core.reader.AppSettings
-import libri.core.reader.themeOf
 import libri.core.stats.FinishedKind
 import libri.core.stats.itemsForKeys
 
@@ -261,10 +258,6 @@ class LibraryScreen : Screen() {
         val window = host.window.decorView
         PaperPainter.ahead(host.app.threads, window.context.assets, PaperParams.now(host.app.settings),
             window.width, window.height, window.resources.displayMetrics.density)
-        // The ink's shader readied too: with the paper, what a book's first page waited on (2026-12-20).
-        val s = host.app.settings
-        val now = themeOf(s)
-        InkParams.of(now.theme, now.dark, s.fontSize, window.resources.displayMetrics.density)?.let { InkLayer.warm(host.app.threads, it, window.width, window.height) }
     }
 
     /** The Listen shelf read the first time it is shown, so the Read shelf alone is on the way to the first frame. */

@@ -138,7 +138,6 @@ class ReaderScreen(
         root = FrameLayout(context)
         // The book's file asked for first, so it opens while the views are made: its answers come on the main thread after.
         open()
-        readyLook(context)
         page = PageView(context)
         page.gestures = Gestures(context, touches)
         page.onScrolled = { y -> scrolledTo(y) }
@@ -533,9 +532,6 @@ class ReaderScreen(
         val r = reader
         val page = shownPage
         var finished = false
-        // The hyphenation points this reading asked for, kept with the book's made files for its next opening.
-        val points = app.hyphens.end()
-        if (points != null && !visiting) { val key = book.fileKey; app.threads.background { app.made.put(HYPHENS_KEPT, key, points) } }
         val finish = {
             if (!finished) {
                 finished = true
