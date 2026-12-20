@@ -17,7 +17,7 @@ Most reading apps are a web page in a box. Libri is not that!
 No web view, no account, no ads, no dependecies. Yada-yada-yada...
 
 Libri packs an all-new Book engine, an Ink & Paper engine and a fast Audiobook pairing algo! New stuff here...really new stuff!
-Most of all, Libri is simple & easy to use and it thinks fast and it works fast.
+Most of all, Libri is simple & easy to use.
 
 ## The Libri engine
 
@@ -41,7 +41,7 @@ It's not just some filters and a background picture. It's the real deal!
 
 Do you listen to an audiobook in your car or doing the dishes and then you want to read? Done!
 
-Pair any audiobook with any book you have and jump to your last position. It goes both ways!
+Pair any audiobook with any book you have and jump to your last position easily. It goes both ways!
 
 <div align="center">
   <img src="readme/pairing.png" alt="The Moby Dick audiobook in the player beside the book, the sentence heard outlined on the page" width="100%">
