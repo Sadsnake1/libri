@@ -6,7 +6,7 @@ touch. Python's standard library and adb only.
     python tools/screen-tour.py [--package io.github.sadsnake1.libri.debug] [--shots DIR] [--eink] [--book NAME]
 
 Start it with the app installed and a library in it. Exits 1 when a check fails, and says which screen and part.
-`--eink` turns Settings › Screen › E-ink on first and off again at the end (a debug build: the switch's state is read
+`--eink` turns Settings › General › E-ink on first and off again at the end (a debug build: the switch's state is read
 from the app's own settings through run-as). Last, a book is opened (the first on the Read shelf, or the one whose
 name begins with `--book`), the app left for the home screen and brought back: its page must draw as it did (a page
 whose picture was let go while the app was hidden came back without it, 19 December).
@@ -256,13 +256,13 @@ def to_shelf():
 
 
 def set_eink(package, on):
-    """Settings › Screen › E-ink to `on`; false when it would not."""
+    """Settings › General › E-ink to `on`; false when it would not."""
     if eink_on(package) == on:
         return True
     to_shelf()
     tap("Read")
     tap("Settings")
-    tap("Screen")
+    tap("General")
     tap("E-ink")
     time.sleep(1.5)
     to_shelf()
@@ -293,7 +293,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.strip().split("\n")[0])
     ap.add_argument("--package", default="io.github.sadsnake1.libri.debug")
     ap.add_argument("--shots", default="", help="a folder for a screenshot of each screen")
-    ap.add_argument("--eink", action="store_true", help="with Settings › Screen › E-ink on (off again at the end)")
+    ap.add_argument("--eink", action="store_true", help="with Settings › General › E-ink on (off again at the end)")
     ap.add_argument("--book", default="", help="the start of a book's name on the Read shelf for the leave-and-return step")
     args = ap.parse_args()
     PACKAGE[0] = args.package

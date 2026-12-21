@@ -83,7 +83,7 @@ object Strings {
         const val NOT_NOW = "Not now"
         /** E-ink offered on an e-reader's first shelf (StillScreenOffer); the other key is NOT_NOW. */
         const val EINK_OFFER = "This looks like an e-ink screen"
-        const val EINK_OFFER_WORDS = "E-ink turns off every animation, page turns too, and makes lists turn by the page. You can change it in Settings › Screen."
+        const val EINK_OFFER_WORDS = "E-ink turns off every animation, page turns too, and makes lists turn by the page. You can change it in Settings › General."
         const val TURN_EINK_ON = "Turn E-ink on"
         const val ADDING = "Adding…"
         fun foundLine(books: Int, audiobooks: Int): String {
@@ -124,7 +124,6 @@ object Strings {
     }
 
     object Book {
-        const val REMOVE = "Remove from library"
         const val FINISHED = "Mark as finished"
         const val NOT_FINISHED = "Mark as not finished"
         const val REMOVED = "Book removed"
@@ -178,6 +177,19 @@ object Strings {
         const val SPACING = "Spacing"
         const val PAGE_GROUP = "Page"
         const val PAPER_AND_INK = "Ink & Paper"
+        // Aa › Navigation: how the pages move.
+        const val NAVIGATION = "Navigation"
+        const val PAGE_TURN = "Page turn"
+        const val TURN_TAP = "Tap"
+        const val TURN_SCROLL = "Scroll"
+        const val TURN_BOTH = "Tap & scroll"
+        const val TURN_ANIMATION = "Turn animation"
+        const val TURN_SLIDE = "Slide"
+        const val TURN_CURL = "Curl"
+        const val TURN_NONE = "None"
+        const val DIRECTION = "Page direction"
+        const val LTR = "Left to right"
+        const val RTL = "Right to left"
         const val LINE = "Line"
         const val WORD = "Word"
         const val LETTER = "Letter"
@@ -194,6 +206,7 @@ object Strings {
         const val UNDER_PAGE = "Bottom text"
         const val OVER_PAGE = "Top text"
         const val FONT_APP = "Libri's"
+        const val FONT_PHONE = "The phone's font"
         /** The status page's two switches, side by side; said whole to TalkBack (STATUS_PROGRESS_SAID, PHONE_STATUS_BAR_SAID). */
         const val STATUS_PROGRESS = "Progress bar"
         const val PHONE_STATUS_BAR = "Phone bar"
@@ -257,14 +270,9 @@ object Strings {
         const val CLOSE_PICTURE = "Close the picture"
         /** "3 of 12 · The map". */
         fun pictureCount(n: Int, of: Int, words: String): String = if (words.isEmpty()) "$n of $of" else "$n of $of · $words"
-        const val RESET_TEXT = "Reset the text"
-        /** Asked before Reset, which cannot be undone. */
-        const val RESET_TEXT_ASK = "Put the typeface, its size and weight, the spacing and the switches back as Libri ships them?"
-        const val KEEP = "Keep mine"
         const val RESET_MARGINS = "Reset the margins"
         const val RESET_COLORS = "Reset the colors"
         const val SHARE_COPY = "Share a copy"
-        const val SHARE_REVIEW = "Share a review"
         const val MARKED_FINISHED = "Marked as finished"
         const val MARKED_UNFINISHED = "Marked as not finished"
         const val NOT_SHARED = "This book could not be shared. Try again, or share it from your files."
@@ -639,7 +647,6 @@ object Strings {
         fun foundNew(n: Int): String = if (n == 1) "Found 1 new file" else "Found $n new files"
         /** Not the same as finding nothing new. */
         const val FOLDERS_NOT_READ = "Your folders could not be looked through"
-        const val REMOVE = "Remove from library"
         const val REMOVED = "Removed from your library. Its files stay."
         fun removed(n: Int): String = if (n == 1) REMOVED else "$n audiobooks removed. Their files stay."
         /** Asked before audiobooks with bookmarks leave: those go with them, and no Undo brings them back. */
@@ -823,8 +830,7 @@ object Strings {
         const val EXIT_NATIVE = "it crashed in native code"
         fun lastExit(why: String, time: String): String = "Libri last closed: $why, $time"
         const val BACK = "Back"
-        const val NAVIGATION = "Navigation"
-        const val SCREEN = "Screen"
+        const val GENERAL = "General"
         const val FONTS = "Fonts"
         const val DICTIONARY = "Dictionary"
         const val TRANSLATION = "Translation"
@@ -841,7 +847,7 @@ object Strings {
         const val CANCEL = "Cancel"
         const val DELETE = "Delete"
 
-        // Navigation
+        // General: what turns the pages
         const val TURN_WITH = "Turn pages with"
         const val TAP = "Tap"
         const val SWIPE = "Swipe"
@@ -849,23 +855,8 @@ object Strings {
         const val VOLUME_UP = "Volume up goes forward"
         /** The same, short, beside Volume keys. */
         const val UP_FORWARD = "Up goes forward"
-        const val TAP_ON = "A tap on"
-        const val SIDES = "Sides"
-        const val BOTH_FORWARD = "Both forward"
-        // Short, so the three fit their track.
-        const val TOP_BOTTOM = "Top & bottom"
-        const val PAGE_TURN = "Page turn"
-        const val SCROLL = "Scroll"
-        const val TAP_AND_SCROLL = "Tap & scroll"
-        const val DIRECTION = "Page direction"
-        const val LTR = "Left to right"
-        const val RTL = "Right to left"
-        const val TURN_ANIMATION = "Turn animation"
-        const val TURN_SLIDE = "Slide"
-        const val TURN_CURL = "Curl"
-        const val TURN_NONE = "None"
 
-        // Screen
+        // General
         const val WHILE_READING = "While reading"
         const val KEEP_ON = "Keep screen on"
         const val STILL = "E-ink"
@@ -1168,18 +1159,12 @@ object Strings {
         fun rateIt(title: String): String = "$title: rate it"
 
         // Rate
-        const val MORE = "More"
-        const val UNFINISH = "Mark as unfinished"
-        const val SHARE_BOOK = "Share this book"
-        const val REMOVE_REVIEW = "Remove the review"
         const val HALF_HINT = "Tap a star again for a half"
         const val SAVED = "Review saved"
-        const val REMOVED = "Review removed"
         const val NOT_SAVED = "Not saved. Try again."
         const val YOUR_STARS = "Your stars"
         fun finishedOn(day: String): String = "Finished $day"
         fun readBy(narrator: String): String = "read by $narrator"
-        fun backAt(percent: Int, kept: Boolean): String = "Back on your shelf at $percent%${if (kept) ", review kept" else ""}"
         fun count(n: Int, most: Int): String = "$n / $most"
         fun stars(n: Int): String = if (n == 1) "1 star" else "$n stars"
 
@@ -1211,26 +1196,28 @@ object Strings {
         const val NOTHING_MATCHES = "Nothing matches."
         const val UNRATED = "Unrated"
         const val RATE = "Rate"
-        /** The head's line: "9 books · 3 audiobooks", each where there is one. */
-        fun headLine(books: Int, audiobooks: Int): String =
-            listOfNotNull(if (books > 0) Library.books(books) else null, if (audiobooks > 0) Listen.audiobooks(audiobooks) else null).joinToString(" · ")
         const val SHOW_ALL = "Show all"
         const val SORT_BY_STARS = "Sort by stars"
+        /** Remove review, in Reviews' selection and by a rating sheet's day: the stars go, the book stays, told apart from Delete, which takes it out of Reviews. */
+        const val REMOVE_REVIEW = "Remove review"
+        const val REMOVE = "Remove"
+        const val REMOVE_ONE = "Remove this review?"
+        const val REMOVED_ONE = "Review removed"
+        fun removeMany(n: Int): String = "Remove $n reviews?"
+        fun removedMany(n: Int): String = "$n reviews removed"
         const val DELETE_ONE = "Delete this review?"
         const val DELETED_ONE = "Review deleted"
         const val DELETE_MANY_WHAT = "They leave Reviews, with their stars and finished day. Those in your library stay there, no longer marked finished."
         fun cannotUndo(what: String): String = "$what This can't be undone."
         fun rateWithout(n: Int): String = if (n == 1) "Rate 1 without stars" else "Rate $n without stars"
-        fun nothingFinished(phrase: String): String = "Nothing finished $phrase yet."
+        const val NOTHING_FINISHED = "Nothing finished yet."
         fun picked(n: Int): String = "$n picked"
         fun selected(n: Int): String = "$n selected"
         fun deleteMany(n: Int): String = if (n == 1) "Delete 1 review?" else "Delete $n reviews?"
         fun deletedMany(n: Int): String = if (n == 1) "1 review deleted" else "$n reviews deleted"
         fun deleteOneWhat(title: String, gone: Boolean): String =
-            "“$title” leaves Reviews, with its stars, words and finished day. " +
+            "“$title” leaves Reviews, with its stars and finished day. " +
                 "${if (gone) "It is no longer in your library either." else "It stays in your library, no longer marked finished."}"
-        fun shown(n: Int, audio: Boolean): String =
-            "${String.format(Locale.UK, "%,d", n)} ${if (audio) (if (n == 1) "audiobook" else "audiobooks") else (if (n == 1) "book" else "books")}"
         fun rateIt(title: String): String = "$title: rate it"
     }
 
@@ -1274,6 +1261,10 @@ object Strings {
     /** About › What's new: each release's changes, the latest first. */
     object WhatsNew {
         val RELEASES: List<Pair<String, List<String>>> = listOf(
+            "Version 103" to listOf(
+                "Improved settings.",
+                "UI polish.",
+            ),
             "Version 102" to listOf(
                 "E-ink improvements.",
                 "Better drop caps.",

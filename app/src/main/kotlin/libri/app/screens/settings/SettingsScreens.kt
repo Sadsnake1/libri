@@ -145,25 +145,21 @@ abstract class SettingsPage(private val title: String) : Screen() {
     protected fun toast(words: String) = host.toast(words)
 }
 
-/** Settings as one short page: its pages as keys in three groups told apart by air, then Day or night. */
+/** Settings as one short page: its pages as keys in one joined box, then Day or night. */
 class SettingsScreen : SettingsPage(Strings.Settings.TITLE) {
     override fun fill(context: Context) {
         val s = Strings.Settings
-        group(context, listOf(
-            Triple(Icon.Turning, s.NAVIGATION) { NavigationPage() },
-            Triple(Icon.Screen, s.SCREEN) { ScreenPage() },
-        ))
-        group(context, listOf(
-            Triple(Icon.Folder, s.FOLDERS) { FoldersPage() },
-            Triple(Icon.Text, s.FONTS) { FontsPage() },
-            Triple(Icon.Search, s.DICTIONARY) { DictionaryPage() },
-            Triple(Icon.Translate, s.TRANSLATION) { TranslationPage() },
-            Triple(Icon.Backup, s.BACKUP) { BackupPage() },
-        ))
-        group(context, listOf(
-            Triple(Icon.Support, s.SUPPORT) { SupportPage() },
-            Triple(Icon.Info, s.ABOUT) { AboutPage() },
-        ))
+        val box = JoinedRows(context)
+        fun row(icon: Icon, words: String, page: () -> Screen) =
+            box.row(WideKey(context, words, icon = icon).apply { onTap { host.screens.push(page()) } })
+        row(Icon.Screen, s.GENERAL) { GeneralPage() }
+        row(Icon.Folder, s.FOLDERS) { FoldersPage() }
+        row(Icon.Text, s.FONTS) { FontsPage() }
+        row(Icon.Search, s.DICTIONARY) { DictionaryPage() }
+        row(Icon.Translate, s.TRANSLATION) { TranslationPage() }
+        row(Icon.Backup, s.BACKUP) { BackupPage() }
+        row(Icon.Info, s.ABOUT) { AboutPage() }
+        add(box)
         dayOrNight(context)
     }
 
@@ -178,11 +174,5 @@ class SettingsScreen : SettingsPage(Strings.Settings.TITLE) {
         val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END; clipChildren = false }
         row.addView(halves, LinearLayout.LayoutParams(Tokens.dp(context, 112f), ViewGroup.LayoutParams.WRAP_CONTENT))
         add(row, Tokens.GROUP_GAP)
-    }
-
-    private fun group(context: Context, rows: List<Triple<Icon, String, () -> Screen>>) {
-        val box = JoinedRows(context)
-        for ((icon, words, page) in rows) box.row(WideKey(context, words, icon = icon).apply { onTap { host.screens.push(page()) } })
-        add(box, if (body.childCount > 0) Tokens.GROUP_GAP else 0f)
     }
 }

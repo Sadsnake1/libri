@@ -12,7 +12,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.animation.OvershootInterpolator
-import android.widget.FrameLayout
 import android.widget.LinearLayout
 import java.util.Calendar
 import kotlin.math.cos
@@ -22,173 +21,62 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import libri.app.kit.DayPicker
 import libri.app.kit.Icon
-import libri.app.kit.Key
 import libri.app.kit.Label
-import libri.app.kit.Menu
 import libri.app.kit.SheetPanel
 import libri.app.kit.Strings
 import libri.app.kit.Tokens
 import libri.app.kit.WideKey
 import libri.app.kit.libri
+import libri.app.kit.shapeRoom
 import libri.app.kit.textPaint
 import libri.app.shell.Sheet
 import libri.core.model.Review
-import libri.core.stats.FinishedInclude
 import libri.core.stats.FinishedItem
-import libri.core.stats.FinishedPeriod
 import libri.core.stats.dayOf
-import libri.core.stats.reviewToSave
+import libri.core.stats.rateSave
 import libri.core.stats.starsLabel
 import libri.core.stats.tapStar
 import libri.core.util.keepTogether
 import libri.core.util.shortDate
 
 /**
- * The Rate sheet: [RateForm] and a ⋮ menu; no Save: what was changed is saved as the sheet closes. `after` runs
- * once the review is saved or removed, or the book is marked unfinished.
+ * The Rate sheet: [RateForm] over [DateRow]; no Save: what was changed is saved as the sheet closes. `review` is the
+ * record's; `after` runs once a review is saved or removed.
  */
-class RateSheet(private val item: FinishedItem, private val record: Record, private val after: () -> Unit) : Sheet() {
-    /** What the sheet needs of the item's record: its review, how far it is, and whether it can go back to the shelf. */
-    class Record(val review: Review?, val progress: Double, val canUnfinish: Boolean)
-
+class RateSheet(private val item: FinishedItem, private val review: Review?, private val after: () -> Unit) : Sheet() {
     private lateinit var form: RateForm
-    private var saving = false
-    /** A menu action took care of the review (saved, removed, unfinished): closing saves nothing more. */
-    private var handled = false
     /** The review as saved last: the record's, then what closing or leaving Libri saved. */
-    private var last: Review? = record.review
+    private var last: Review? = review
 
     override fun create(context: Context): View {
-        val frame = FrameLayout(context)
         val panel = SheetPanel(context, null, host.bottomInset())
-        form = RateForm(context, CoverSubject.of(item), item.title, item.author, item.narrator, record.review, item.finishedOn)
-        val top = FrameLayout(context).apply { clipChildren = false; clipToPadding = false }
-        top.addView(form, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Tokens.dp(context, 6f) })
-        val menu = menuItems()
-        if (menu.isNotEmpty()) {
-            val more = Key(context, Icon.More, Strings.Stats.MORE)
-            more.onTap {
-                val m = Menu(context)
-                for (item in menu) m.item(item.words, item.icon, sub = item.sub) { item.act() }
-                m.show(more)
-            }
-            top.addView(more, FrameLayout.LayoutParams(Tokens.dp(context, Tokens.TOUCH), Tokens.dp(context, Tokens.TOUCH), Gravity.END or Gravity.TOP).apply {
-                topMargin = -Tokens.dp(context, 10f)
-                rightMargin = -Tokens.dp(context, 6f)
-            })
-        }
-        panel.body.addView(top, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        // The day at the foot, its key opening the calendar over it; no Save: closing saves.
-        panel.body.addView(dateAndKey(context, form, null),
+        form = RateForm(context, CoverSubject.of(item), item.title, item.author, item.narrator, review, item.finishedOn)
+        panel.body.addView(form, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Tokens.dp(context, 6f) })
+        panel.body.addView(DateRow(context) { form },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Tokens.dp(context, Tokens.S4) })
-        frame.addView(panel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        return frame
+        return panel
     }
 
-    private class MenuItem(val words: String, val icon: Icon, val sub: String?, val act: () -> Unit)
-
-    private fun menuItems(): List<MenuItem> {
-        val out = ArrayList<MenuItem>()
-        val current = record.review
-        if (record.canUnfinish) {
-            val percent = (record.progress * 100).toInt().coerceIn(0, 99)
-            out += MenuItem(Strings.Stats.UNFINISH, Icon.Undo, Strings.Stats.backAt(percent, current != null)) { saveAndUnfinish() }
-        }
-        out += MenuItem(Strings.Stats.SHARE_BOOK, Icon.Share, null) { saveAndShare() }
-        if (current != null) out += MenuItem(Strings.Stats.REMOVE_REVIEW, Icon.Trash, null) { saveAndClose(null) }
-        return out
-    }
-
-    /** Closed by Back, a swipe or a tap outside: stars or a day changed are saved, with the toast Save gave. */
+    /** Closed by Back, a swipe or a tap outside: what was changed is saved, with a toast. */
     override fun onClose() = saveChanged(told = true)
 
     /** Libri left with the sheet open: saved as closing would, quietly, before the library's copies are written. */
     override fun onPause() = saveChanged(told = false)
 
-    /** Stars or a day changed since the last save are saved ([reviewToSave]); `told`: with the toast Save gave. */
+    /** What changed since the last save is saved ([rateSave]); `told`: with a toast. */
     private fun saveChanged(told: Boolean) {
-        if (handled || saving) return
         val before = last
-        val review = reviewToSave(before, form.review()) ?: return
-        last = review
+        val save = rateSave(before, form.review(), form.removed) ?: return
+        last = save.review
         val app = host.app
         val h = host
-        app.threads.load({ runCatching { FinishedParts.saveReview(app, item, review) } }) { result ->
+        app.threads.load({ runCatching { FinishedParts.saveReview(app, item, save.review) } }) { result ->
             if (result.isFailure) { last = before; h.toast(Strings.Stats.NOT_SAVED); return@load }
-            if (told) h.toast(Strings.Stats.SAVED)
-            after()
-        }
-    }
-
-    private fun saveAndClose(review: Review?, then: (() -> Unit)? = null) {
-        if (saving) return
-        handled = true
-        saving = true
-        val app = host.app
-        val h = host
-        app.threads.load({ runCatching { FinishedParts.saveReview(app, item, review) } }) { result ->
-            saving = false
-            if (result.isFailure) { h.toast(Strings.Stats.NOT_SAVED); return@load }
-            h.toast(if (review != null) Strings.Stats.SAVED else Strings.Stats.REMOVED)
-            if (h.sheets.open === this) h.sheets.close()
-            after()
-            then?.invoke()
-        }
-    }
-
-    private fun saveAndShare() {
-        handled = true
-        val h = host
-        val open = { h.screens.push(ShareScreen(ShareStart(FinishedPeriod.YEAR, 0, FinishedInclude.BOTH, one = item.key))) }
-        val review = form.review()
-        if (review.stars > 0) { saveAndClose(review, open); return }
-        h.sheets.close()
-        open()
-    }
-
-    /** What was entered is kept (a review stays on the record), then the book goes back to the shelf. */
-    private fun saveAndUnfinish() {
-        if (saving) return
-        handled = true
-        val current = record.review
-        val review = form.review()
-        val changed = review.stars != (current?.stars ?: 0.0) || (current != null && review.finishedOn != current.finishedOn)
-        val entered = review.stars > 0
-        saving = true
-        val app = host.app
-        val h = host
-        app.threads.load({
-            runCatching {
-                if (changed && entered) FinishedParts.saveReview(app, item, review)
-                FinishedParts.setUnfinished(app, item)
-            }
-        }) { result ->
-            saving = false
-            if (result.isFailure) { h.toast(Strings.Stats.NOT_SAVED); return@load }
-            if (h.sheets.open === this) h.sheets.close()
+            if (told) h.toast(if (save.review != null) Strings.Stats.SAVED else Strings.Reviews.REMOVED_ONE)
             after()
         }
     }
 }
-
-/** What the share screen opens on. */
-data class ShareStart(
-    /** A FinishedPeriod. */
-    val period: String,
-    val offset: Int,
-    /** A FinishedInclude: what the screen you came from was showing. */
-    val include: String,
-    /** One book to share (its picture), by its key. */
-    val one: String? = null,
-    /** Exactly these books (picked on Reviews, or on the shelf). */
-    val picked: List<FinishedItem>? = null,
-    /** From Reviews: a period's books, so Year is on offer. */
-    val fromReviews: Boolean = false,
-    val onTakeOff: ((String) -> Unit)? = null,
-    val onPutBack: ((String) -> Unit)? = null,
-    /** A review or a book changed there: the screen underneath draws itself again. */
-    val onChanged: (() -> Unit)? = null,
-)
 
 /** The Rate layout: cover, title, author, stars and the day finished (the review's, else `finishedOn`); unclipped for the shadows. */
 class RateForm(
@@ -206,10 +94,23 @@ class RateForm(
     private var day: Long = dayOf(if (current != null && current.finishedOn > 0) current.finishedOn else finishedOn)
     /** Told the day's words when another day is picked, for the key at the sheet's foot that shows them. */
     var onDay: ((String) -> Unit)? = null
+    /** Whether it had stars since it was opened and Remove review has not taken them off. */
+    var removable: Boolean = (current?.stars ?: 0.0) > 0
+        private set(value) { if (field != value) { field = value; onRemovable?.invoke(value) } }
+    /** Told when [removable] changes, for the key at the sheet's foot. */
+    var onRemovable: ((Boolean) -> Unit)? = null
+    /** Remove review took the stars off, and none were given since: the review goes as the sheet saves. */
+    var removed: Boolean = false
+        private set
+    private var onStars: ((Double) -> Unit)? = null
     /** A review's written line: kept in the record as it is, shown nowhere. */
     private val kept = current?.line ?: ""
 
     init {
+        stars.onChange = { n ->
+            if (n > 0) { removed = false; removable = true }
+            onStars?.invoke(n)
+        }
         orientation = VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
         clipChildren = false
@@ -268,7 +169,14 @@ class RateForm(
 
     fun review(): Review = Review(stars.value, day, kept)
 
-    fun onStars(action: (Double) -> Unit) { stars.onChange = action }
+    fun onStars(action: (Double) -> Unit) { onStars = action }
+
+    /** Remove review: the stars go; what is saved of it goes as the sheet saves. */
+    fun remove() {
+        removed = true
+        removable = false
+        stars.clear()
+    }
 }
 
 /**
@@ -344,6 +252,8 @@ class StarRow(context: Context, start: Double) : View(context) {
         }
         return true
     }
+
+    fun clear() = rate(0, 0.0)
 
     private fun rank(fill: String) = when (fill) { Stars.FULL -> 2; Stars.HALF -> 1; else -> 0 }
 
@@ -449,31 +359,57 @@ class StarRow(context: Context, start: Double) : View(context) {
 }
 
 /**
- * The foot of a rating sheet: the day finished, a key that opens the calendar, and `key` beside it
- * or none (no Save or Done: the sheets save as they close). `form` is the form the day belongs to, asked each time: the
- * one in front, where they page.
+ * The foot of a rating sheet: the day finished, a key that opens the calendar, and Remove review beside it, or under it
+ * where the font is too large for both. No Save or Done: the sheets save as they close, a removal too, so stars taken
+ * off by mistake are tapped on again. `form` is the form the row belongs to, asked each time: the one in front, where
+ * they page.
  */
-internal fun dateAndKey(context: Context, form: () -> RateForm?, key: View?): DateRow = DateRow(context, form, key)
-
-internal fun dateAndKey(context: Context, form: RateForm, key: View?): DateRow = DateRow(context, { form }, key)
-
-internal class DateRow(context: Context, private val form: () -> RateForm?, key: View?) : LinearLayout(context) {
+internal class DateRow(context: Context, private val form: () -> RateForm?) : LinearLayout(context) {
     private val date = WideKey(context, "", icon = Icon.Calendar, chevron = false)
+    private val remove = WideKey(context, Strings.Reviews.REMOVE_REVIEW, chevron = false)
 
     init {
-        orientation = HORIZONTAL
         clipChildren = false
         clipToPadding = false
         date.onTap { form()?.pickDay() }
-        addView(date, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        if (key != null) addView(key, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = Tokens.dp(context, Tokens.S3) })
+        remove.onTap { form()?.remove() }
+        addView(date)
+        addView(remove)
+        stack(false)
         follow()
     }
 
-    /** Shows the day of the form in front, and follows its picks. */
+    private fun stack(on: Boolean) {
+        orientation = if (on) VERTICAL else HORIZONTAL
+        val gap = Tokens.dp(context, Tokens.GAP)
+        date.layoutParams = if (on) LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            else LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        remove.layoutParams = if (on) LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = gap }
+            else LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = gap }
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val any = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        date.measure(any, any)
+        remove.measure(any, any)
+        // The date's words may stand a little smaller beside the key, as a key's words do.
+        fun shapeW(key: View) = key.measuredWidth - 2 * key.shapeRoom
+        val tight = shapeW(date) * LEAST + Tokens.dp(context, Tokens.GAP) + shapeW(remove) > MeasureSpec.getSize(widthMeasureSpec)
+        if (tight != (orientation == VERTICAL)) stack(tight)
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+
+    /** Shows the day of the form in front and whether it has stars to take off, and follows both. */
     fun follow() {
         val f = form() ?: return
         date.text = f.dateWords()
         f.onDay = { words -> date.text = words }
+        remove.isEnabled = f.removable
+        f.onRemovable = { on -> remove.isEnabled = on }
+    }
+
+    private companion object {
+        /** The least of its own width the date's key may have beside the other. */
+        const val LEAST = 0.85f
     }
 }

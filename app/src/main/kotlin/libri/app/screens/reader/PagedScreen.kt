@@ -467,7 +467,6 @@ class PagedScreen(internal val book: BookRecord, internal val visiting: Boolean 
     override fun more(anchor: View) {
         BookMenu.show(host, anchor, book.id, flush = { leave() }) { menu ->
             if (isPdf) menu.item(Strings.Reader.SEARCH_IN_BOOK, Icon.Search) { host.sheets.show(SearchSheet(contentsHost)) }
-            menu.item(Strings.Reader.GO_TO_PAGE, Icon.Turning) { pageNumber() }
             if (visiting) menu.item(Strings.Reader.ADD_TO_SHELF, Icon.Plus) { (host.screens.all().firstOrNull() as? LibraryScreen)?.addFromIntent(book.file.uri) }
         }
     }

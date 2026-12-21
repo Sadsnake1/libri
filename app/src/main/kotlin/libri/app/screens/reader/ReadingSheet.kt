@@ -62,8 +62,8 @@ import java.util.Locale
 private const val PAGE_CARD_W = 300f
 
 /**
- * The reading settings (Aa): Text, with keys to the Spacing, Page and Ink & Paper pages; or, opened at LIGHT, the Light
- * sheet alone. The page stays visible behind (no dim), so each change shows at once.
+ * The reading settings (Aa): Text, with keys to the Spacing, Page, Ink & Paper and Navigation pages; or, opened at
+ * LIGHT, the Light sheet alone. The page stays visible behind (no dim), so each change shows at once.
  */
 class ReadingSheet(private val screen: ReaderScreen, private val startPage: Int, private val opensAt: Int = TEXT) : Sheet() {
     override val clear: Boolean get() = true
@@ -80,6 +80,7 @@ class ReadingSheet(private val screen: ReaderScreen, private val startPage: Int,
             panel.body.addView(when (which) {
                 SPACING -> under(context, Strings.Reader.SPACING, spacingPage(context))
                 PAGE -> under(context, Strings.Reader.PAGE_GROUP, pagePage(context))
+                TURNING -> under(context, Strings.Reader.NAVIGATION, turningPage(context, { app.settings }, ::change))
                 COLOR -> colorPage(context)
                 else -> textPage(context)
             })
@@ -88,7 +89,7 @@ class ReadingSheet(private val screen: ReaderScreen, private val startPage: Int,
         return panel
     }
 
-    /** Shows one page of the sheet, made afresh from the settings: TEXT, SPACING, PAGE or COLOR. */
+    /** Shows one page of the sheet, made afresh from the settings: TEXT, SPACING, PAGE, COLOR or TURNING. */
     private var go: (Int) -> Unit = {}
     private var shown = TEXT
 
@@ -151,30 +152,10 @@ class ReadingSheet(private val screen: ReaderScreen, private val startPage: Int,
 
         page.addView(pair(context, groupKey(context, Strings.Reader.SPACING, SPACING, Icon.Spacing), groupKey(context, Strings.Reader.PAGE_GROUP, PAGE, Icon.PageText)),
             gap(context, 12f))
-        // Ink & Paper and Reset on one row; the fonts beyond the wheel are in Settings › Fonts.
-        val lastRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        lastRow.addView(groupKey(context, Strings.Reader.PAPER_AND_INK, COLOR, Icon.InkPaper),
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        lastRow.addView(WideKey(context, Strings.Reader.RESET, icon = Icon.Undo, chevron = false).apply {
-            contentDescription = Strings.Reader.RESET_TEXT
-            onTap { resetText() }
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = Tokens.dp(context, 10f) })
-        page.addView(lastRow, gap(context, 10f))
+        // The fonts beyond the wheel are in Settings › Fonts.
+        page.addView(pair(context, groupKey(context, Strings.Reader.NAVIGATION, TURNING, Icon.Turning), groupKey(context, Strings.Reader.PAPER_AND_INK, COLOR, Icon.InkPaper)),
+            gap(context, 10f))
         return page
-    }
-
-    /** The type as Libri ships it; the margins and the status bar keep theirs (each has its own Reset). */
-    private fun resetText() {
-        Confirm(host, Strings.Reader.RESET_TEXT_ASK, Strings.Reader.RESET, Strings.Reader.KEEP).show { yes ->
-            if (!yes) return@show
-            val d = DEFAULT_SETTINGS
-            change(app.settings.copy(
-                font = d.font, fontSize = d.fontSize, fontWeight = d.fontWeight, lineHeight = d.lineHeight,
-                wordSpacing = d.wordSpacing, letterSpacing = d.letterSpacing, paragraphSpacing = d.paragraphSpacing,
-                paragraphIndent = d.paragraphIndent, justify = d.justify, hyphenate = d.hyphenate, dropCaps = d.dropCaps,
-            ))
-            go(TEXT)
-        }
     }
 
     /** Spacing in two rows of numbers under one minus and one plus: a tap picks a number, the keys step it. */
@@ -394,6 +375,7 @@ class ReadingSheet(private val screen: ReaderScreen, private val startPage: Int,
         const val COLOR = 1
         const val SPACING = 3
         const val PAGE = 4
+        const val TURNING = 5
         /** The sun's sheet, shown alone. */
         const val LIGHT = 2
     }
@@ -525,7 +507,9 @@ internal fun backKey(context: Context, back: () -> Unit): View =
 private fun readFaces(app: App, fonts: List<String>, faces: Array<Typeface?>, wheel: Wheel) {
     // A face already made is shown at once: a row waiting for its face is drawn in the interface's font, heavier than a
     // light book face such as Readerly's, so the wheel would show a font as it is not.
-    fonts.forEachIndexed { i, f -> faces[i] = if (f in FONT_LABELS) app.fonts.keptShippedFace(f) else customFamily(f)?.let { app.fonts.keptLabelFace(it) } }
+    fonts.forEachIndexed { i, f ->
+        faces[i] = if (f == StatusFont.SYSTEM) Typeface.DEFAULT else if (f in FONT_LABELS) app.fonts.keptShippedFace(f) else customFamily(f)?.let { app.fonts.keptLabelFace(it) }
+    }
     // The rest on the faces thread, the three rows shown first, then the shipped fonts, then the fonts folder's (a file
     // there can be slow to read). The wheel is drawn again twice, once the rows shown have their faces and at the end,
     // not once a font: with E-ink on each draw is a paint. A turn of the wheel meanwhile shows the faces come so far.
@@ -606,16 +590,17 @@ class StatusSheet(private val screen: ReaderScreen) : Sheet() {
         }
         lineChoice.onPick { i -> over = i == 1; for (r in refreshers) r() }
         card.addView(places, params(8f))
-        // The fonts ticked in Settings › Fonts and the phone's own; a stored "system" stands as the phone's font.
+        // The fonts ticked in Settings › Fonts and the phone's own.
         val inFolder = app.fonts.families().map { CUSTOM_PREFIX + it.family }.toSet()
-        val now = if (s.statusFont == StatusFont.SYSTEM) BuiltInFont.PHONE else s.statusFont
-        val fonts = (s.wheelFonts.filter { it in FONT_LABELS || it in inFolder } + BuiltInFont.PHONE + now).distinct()
+        val fonts = (s.wheelFonts.filter { it in FONT_LABELS || it in inFolder } + StatusFont.SYSTEM + s.statusFont).distinct()
         val faces = arrayOfNulls<Typeface>(fonts.size)
-        val fontNames = fonts.map { FONT_WHEEL_LABELS[it] ?: customFamily(it) ?: if (it == StatusFont.UI) Strings.Reader.FONT_APP else it }
+        val fontNames = fonts.map { f ->
+            FONT_WHEEL_LABELS[f] ?: customFamily(f) ?: when (f) { StatusFont.UI -> Strings.Reader.FONT_APP; StatusFont.SYSTEM -> Strings.Reader.FONT_PHONE; else -> f }
+        }
         val wheel = Wheel(context, fontNames) { i -> faces.getOrNull(i) }
         wheel.peekDp = 23f
         wheel.contentDescription = Strings.Reader.FONT
-        wheel.selected = fonts.indexOf(now).coerceAtLeast(0)
+        wheel.selected = fonts.indexOf(s.statusFont).coerceAtLeast(0)
         wheel.onPick { i -> if (fonts[i] != app.settings.statusFont) change(app.settings.copy(statusFont = fonts[i])) }
         readFaces(app, fonts, faces, wheel)
         // As the Aa sheet's fonts: the wheel at the left, the size (whole points) and the weight at the right.

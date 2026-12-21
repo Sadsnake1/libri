@@ -256,12 +256,13 @@ class WideKey(context: Context, text: String, private val icon: Icon? = null, pr
             return
         }
         if (chevron) {
-            // Words too wide go without the icon, then a little smaller, before they would end in dots.
             var x = shape.left + pad
-            val textRoom = shape.width() - pad * 3 - Tokens.dpf(context, 18f)
-            val iconRoom = Tokens.dpf(context, 20f + Tokens.S3)
-            val withIcon = icon != null && words.measureText(text) <= textRoom - iconRoom
-            if (withIcon) icon?.let { ic ->
+            val s = Tokens.dp(context, 18f)
+            val ax = shape.right - pad + Tokens.dpf(context, 2f) - s
+            // Up to the chevron's box: the chevron itself stands well inside it.
+            var room = ax - Tokens.dpf(context, Tokens.S2) - x
+            val fit = keyFit(words.measureText(text), if (icon != null) Tokens.dpf(context, 20f + Tokens.S3) else 0f, room)
+            if (fit.withIcon) icon?.let { ic ->
                 val s = Tokens.dp(context, 20f)
                 val d = lead ?: ic.drawable(context, fg, 20f).also { lead = it }
                 d.setTint(fg)
@@ -270,33 +271,29 @@ class WideKey(context: Context, text: String, private val icon: Icon? = null, pr
                 d.draw(canvas)
                 canvas.restore()
                 x += s + Tokens.dpf(context, Tokens.S3)
+                room -= s + Tokens.dpf(context, Tokens.S3)
             }
-            val room = shape.right - x - pad * 2 - Tokens.dpf(context, 18f)
             val size = words.textSize
-            val wide = words.measureText(text)
-            if (wide > room && wide > 0f) words.textSize = size * maxOf(SMALLEST_WORDS, room / wide * 0.96f)
+            words.textSize = size * fit.share
             val sfm = words.fontMetrics
             canvas.drawText(TextUtils.ellipsize(text, words, room, TextUtils.TruncateAt.END).toString(),
                 x, shape.centerY() - (sfm.ascent + sfm.descent) / 2f, words)
             words.textSize = size
-            val s = Tokens.dp(context, 18f)
             val a = arrow ?: Icon.ChevronRight.drawable(context, p.muted, Tokens.CHEVRON).also { arrow = it }
             a.setTint(p.muted)
-            val ax = shape.right - pad + Tokens.dpf(context, 2f) - s
             canvas.save()
             canvas.translate(ax, shape.centerY() - s / 2f)
             a.draw(canvas)
             canvas.restore()
             return
         }
-        // Inside the frame by the pad: words too wide a little smaller, then without the icon, before they end in dots.
+        // Inside the frame by the pad.
         val room = shape.width() - pad * 2
         val iconPx = if (icon != null) Tokens.dpf(context, 20f + Tokens.S3) else 0f
         val size = words.textSize
-        val wide = words.measureText(text)
-        // A little under the room's share: a size scaled to fit exactly can still measure a hair over it, and end in dots.
-        if (iconPx + wide > room && wide > 0f) words.textSize = size * maxOf(SMALLEST_WORDS, (room - iconPx) / wide * 0.98f)
-        val withIcon = icon != null && iconPx + words.measureText(text) <= room
+        val fit = keyFit(words.measureText(text), iconPx, room)
+        words.textSize = size * fit.share
+        val withIcon = fit.withIcon
         val shown = TextUtils.ellipsize(text, words, room - if (withIcon) iconPx else 0f, TextUtils.TruncateAt.END).toString()
         var x = shape.centerX() - ((if (withIcon) iconPx else 0f) + words.measureText(shown)) / 2f
         if (withIcon) icon?.let { ic ->
@@ -398,6 +395,21 @@ class Switch(context: Context, text: String) : Part(context, Tokens.LIFT_KEY_WID
 
 /** The least share of its size a wide key's words are drawn at to fit, before they would end in dots. */
 private const val SMALLEST_WORDS = 0.8f
+
+/** How a wide key's words stand: at which share of their size, and whether its icon stands before them. */
+internal class KeyFit(val share: Float, val withIcon: Boolean)
+
+/**
+ * `words` wide in `room`, after an icon `icon` wide with its gap (0: none). Too wide, they are a little smaller, then go
+ * without the icon, before they end in dots: a key among others with icons keeps its own as long as it can.
+ */
+internal fun keyFit(words: Float, icon: Float, room: Float): KeyFit {
+    // A little under the room's share: a size scaled to fit exactly can still measure a hair over it, and end in dots.
+    fun share(left: Float) = if (words <= left) 1f else maxOf(SMALLEST_WORDS, left / words * 0.98f)
+    val beside = share(room - icon)
+    if (icon > 0f && words * beside <= room - icon) return KeyFit(beside, true)
+    return KeyFit(share(room), false)
+}
 
 /** A typeface's paint at a size, for views that draw their own words. */
 fun textPaint(context: Context, size: Float, weight: Int = 400, italic: Boolean = false): TextPaint =

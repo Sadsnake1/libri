@@ -406,7 +406,6 @@ object SharePictures {
             BuiltInFont.MERRIWEATHER -> variable(if (italic) "fonts/Merriweather-Italic-latin.ttf" else "fonts/Merriweather-latin.ttf")
             BuiltInFont.LEXEND -> variable("fonts/Lexend.ttf")
             BuiltInFont.READERLY -> plain("Readerly")
-            BuiltInFont.PHONE -> Typeface.create(Typeface.DEFAULT, weight, italic)
             // A fonts-folder family: its face for names, at the weight and slant asked.
             else -> customFamily(font)?.let { family ->
                 runCatching { context.libri.fonts.labelFace(family) }.getOrNull()?.let { Typeface.create(it, weight, italic) }

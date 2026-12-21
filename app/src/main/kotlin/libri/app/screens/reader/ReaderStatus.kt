@@ -22,7 +22,7 @@ internal class ReaderStatus(private val screen: ReaderScreen) {
     private var statusFaceOf = ""
     private var statusFaceRead: Typeface? = null
     fun statusFace(font: String): Typeface? {
-        val shipped = font in FONT_LABELS && font != BuiltInFont.LITERATA && font != BuiltInFont.PHONE
+        val shipped = font in FONT_LABELS && font != BuiltInFont.LITERATA
         val folder = customFamily(font)
         if (!shipped && folder == null) return null
         if (statusFaceOf == font) return statusFaceRead

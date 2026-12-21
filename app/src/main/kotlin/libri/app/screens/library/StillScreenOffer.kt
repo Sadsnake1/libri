@@ -58,7 +58,7 @@ internal class StillScreenOffer private constructor(private val answered: (on: B
             }
         }
 
-        /** Kept as asked; turned on only by its key, as Settings › Screen turns it on (withStillScreen), with no fade. */
+        /** Kept as asked; turned on only by its key, as Settings › General turns it on (withStillScreen), with no fade. */
         private fun answer(host: MainActivity, on: Boolean) {
             val app = host.app
             val asked = app.settings.copy(stillScreenAsked = true)

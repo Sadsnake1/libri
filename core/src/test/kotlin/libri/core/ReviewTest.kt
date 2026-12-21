@@ -5,7 +5,7 @@ import libri.core.stats.REVIEW_LINE_MAX
 import libri.core.stats.RateSaves
 import libri.core.stats.halfStars
 import libri.core.stats.parseReview
-import libri.core.stats.reviewToSave
+import libri.core.stats.rateSave
 import libri.core.stats.starsLabel
 import libri.core.stats.tapStar
 import org.junit.Assert.assertEquals
@@ -61,32 +61,52 @@ class ReviewTest {
             Triple(r(3.0, day), r(0.0, day), false), // stars taken off: not a removal
         )
         for ((last, now, saves) in table) {
-            val got = reviewToSave(last, now)
-            if (saves) assertEquals("${last?.stars} to ${now.stars}", now, got) else assertNull("${last?.stars} to ${now.stars}", got)
+            val got = rateSave(last, now, removed = false)
+            if (saves) assertEquals("${last?.stars} to ${now.stars}", now, got!!.review) else assertNull("${last?.stars} to ${now.stars}", got)
         }
+    }
+
+    /** Remove review takes a saved review away; with none saved, or stars given again, there is nothing to remove. */
+    @Test fun removeReviewTakesAwayWhatWasSaved() {
+        val day = 1_765_000_000_000L
+        val none = Review(0.0, day, "")
+        val three = Review(3.0, day, "")
+        assertNull(rateSave(three, none, removed = true)!!.review)
+        assertNull("nothing was saved", rateSave(null, none, removed = true))
+        assertNull("its stars are gone already", rateSave(none, none, removed = true))
+
+        val saves = RateSaves()
+        saves.answered(0, saves.toSave(0, three, removed = false)!!, worked = true)
+        val gone = saves.toSave(0, none, removed = true)!!
+        assertFalse("not rated any more", saves.rated(0))
+        saves.answered(0, gone, worked = false)
+        assertTrue("not removed after all", saves.rated(0))
+        saves.answered(0, saves.toSave(0, none, removed = true)!!, worked = true)
+        assertNull("removed once", saves.toSave(0, none, removed = true))
+        assertEquals("the same stars again are new", 3.0, saves.toSave(0, three, removed = false)!!.review!!.stars, 0.0)
     }
 
     /** Rate one by one: a failed save leaves a page as its last save that worked, rated if one did. */
     @Test fun aFailedSaveOnRateOneByOneKeepsTheEarlierSaveThatWorked() {
         val day = 1_765_000_000_000L
         val saves = RateSaves()
-        val three = saves.toSave(0, Review(3.0, day, ""))!!
+        val three = saves.toSave(0, Review(3.0, day, ""), removed = false)!!
         saves.answered(0, three, worked = true)
-        val four = saves.toSave(0, Review(4.0, day, ""))!!
+        val four = saves.toSave(0, Review(4.0, day, ""), removed = false)!!
         saves.answered(0, four, worked = false)
         assertTrue("its three stars are stored", saves.rated(0))
-        assertNull("three stars again: as stored, nothing to save", saves.toSave(0, Review(3.0, day, "")))
-        assertEquals(4.0, saves.toSave(0, Review(4.0, day, ""))!!.stars, 0.0)
+        assertNull("three stars again: as stored, nothing to save", saves.toSave(0, Review(3.0, day, ""), removed = false))
+        assertEquals(4.0, saves.toSave(0, Review(4.0, day, ""), removed = false)!!.review!!.stars, 0.0)
 
-        val first = saves.toSave(1, Review(2.0, day, ""))!!
+        val first = saves.toSave(1, Review(2.0, day, ""), removed = false)!!
         saves.answered(1, first, worked = false)
         assertFalse("nothing of it stored", saves.rated(1))
 
         // A later save on its way when an earlier one fails keeps its place.
-        val a = saves.toSave(2, Review(2.0, day, ""))!!
-        val b = saves.toSave(2, Review(5.0, day, ""))!!
+        val a = saves.toSave(2, Review(2.0, day, ""), removed = false)!!
+        val b = saves.toSave(2, Review(5.0, day, ""), removed = false)!!
         saves.answered(2, a, worked = false)
-        assertNull("five stars are on their way", saves.toSave(2, Review(5.0, day, "")))
+        assertNull("five stars are on their way", saves.toSave(2, Review(5.0, day, ""), removed = false))
         saves.answered(2, b, worked = true)
         assertTrue(saves.rated(2))
     }

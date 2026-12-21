@@ -191,11 +191,11 @@ object BoardKind {
 
 val BOARDS: List<Pair<String, String>> = listOf(BoardKind.WALL to "Wall", BoardKind.TIERS to "Tiers", BoardKind.YEAR to "Year", BoardKind.ONE to "One book")
 
-/** The Wall and One book always; Tiers with a book rated; Year for a month or a year, not for books picked on the shelf. */
-fun boardsOffered(stars: List<Double>, period: String, fromShelf: Boolean): List<String> {
+/** The Wall and One book always; Tiers with a book rated; Year for a month or a year. */
+fun boardsOffered(stars: List<Double>, period: String): List<String> {
     val kinds = arrayListOf(BoardKind.WALL)
     if (stars.any { it > 0 }) kinds += BoardKind.TIERS
-    if (!fromShelf && (period == FinishedPeriod.YEAR || period == FinishedPeriod.MONTH)) kinds += BoardKind.YEAR
+    if (period == FinishedPeriod.YEAR || period == FinishedPeriod.MONTH) kinds += BoardKind.YEAR
     kinds += BoardKind.ONE
     return kinds
 }

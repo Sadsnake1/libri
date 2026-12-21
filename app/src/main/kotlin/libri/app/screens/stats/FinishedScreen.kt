@@ -15,7 +15,6 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import kotlin.math.min
-import libri.app.kit.Card
 import libri.app.kit.DockAction
 import libri.app.kit.DockBar
 import libri.app.kit.EmptyPlace
@@ -27,6 +26,7 @@ import libri.app.kit.SearchField
 import libri.app.kit.SheetPanel
 import libri.app.kit.Strings
 import libri.app.kit.Tokens
+import libri.app.kit.TopRow
 import libri.app.kit.WideKey
 import libri.app.kit.emptyLine
 import libri.app.kit.libri
@@ -44,15 +44,11 @@ import libri.core.stats.FINISHED_SORTS
 import libri.core.stats.FINISHED_SORT_LABELS
 import libri.core.stats.FinishedInclude
 import libri.core.stats.FinishedItem
-import libri.core.stats.FinishedPeriod
 import libri.core.stats.FinishedSort
 import libri.core.stats.finishedDiffers
 import libri.core.stats.finishedSortWords
-import libri.core.stats.inRange
 import libri.core.stats.only
-import libri.core.stats.periodPhrase
-import libri.core.stats.periodRange
-import libri.core.stats.periodShort
+import libri.core.stats.periodHolding
 import libri.core.stats.pickLine
 import libri.core.stats.pickedOf
 import libri.core.stats.setPicked
@@ -60,9 +56,9 @@ import libri.core.stats.sortFinished
 import libri.core.stats.togglePick
 
 /**
- * Reviews: a period's finished books as a grid or a list, by date a card per month; a book opens the Rate sheet.
- * Share picks here: all shown starts picked and only what is left out is remembered, so the period, filter, sort and
- * search narrow the pick. A hold starts selecting. `onClose` runs when the screen is left.
+ * Reviews: every finished book as a grid or a list, by date a card per month; a book opens the Rate sheet. Share picks
+ * here: all shown starts picked and only what is left out is remembered, so the filter, sort and search narrow the pick.
+ * A hold starts selecting. `onClose` runs when the screen is left.
  */
 class FinishedScreen(private val onClose: () -> Unit) : Screen() {
     private lateinit var app: App
@@ -71,15 +67,13 @@ class FinishedScreen(private val onClose: () -> Unit) : Screen() {
     private lateinit var backButton: Key
 
     private var include = FinishedInclude.BOTH
-    /** The search's words, lowercased; empty: every one in the period shows. */
+    /** The search's words, lowercased; empty: every one shows. */
     private var query = ""
-    private var period = FinishedPeriod.YEAR
-    private var offset = 0
     private var allItems: List<FinishedItem> = emptyList()
     private var read = false
-    /** The books of the period and the filter, before the search. */
+    /** The books of the filter, before the search. */
     private var ofKind: List<FinishedItem> = emptyList()
-    /** The books on screen (period, filter and search), in their order. */
+    /** The books on screen (filter and search), in their order. */
     private var shownItems: List<FinishedItem> = emptyList()
     private var unratedNow: List<FinishedItem> = emptyList()
 
@@ -95,8 +89,6 @@ class FinishedScreen(private val onClose: () -> Unit) : Screen() {
     private lateinit var shareButton: Key
     private lateinit var pickAllButton: WideKey
     private lateinit var search: SearchField
-    private lateinit var head: Card
-    private lateinit var periodPill: PeriodPill
     private lateinit var rateBox: RateBox
     private lateinit var rateRow: FrameLayout
     private lateinit var pills: LinearLayout
@@ -108,14 +100,14 @@ class FinishedScreen(private val onClose: () -> Unit) : Screen() {
     private lateinit var selectBar: DockBar
     private lateinit var shareAction: DockAction
     private lateinit var unfinishAction: DockAction
+    private lateinit var removeAction: DockAction
     private lateinit var deleteAction: DockAction
     private var searchWait: (() -> Unit)? = null
 
     /** How far the list has drawn [shownItems] (a chunk at a time as it is scrolled), and whether as rows. */
     private var drawn = 0
     private var asList = false
-    /** The one card the rows go in, with no heading; the grid the tiles go in, with no card round it. */
-    private var card: Card? = null
+    /** The grid the tiles go in; a list's rows go straight in [list]. */
     private var box: ViewGroup? = null
     private val cells = ArrayList<ReviewCell>()
 
@@ -150,35 +142,23 @@ class FinishedScreen(private val onClose: () -> Unit) : Screen() {
                 render()
             }
         }
-        body.addView(search,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = Tokens.dp(context, Tokens.S4) })
+        // How far the row under the bar goes up into the body's own air and the bar's, to stand as the shelf's does.
+        val up = Tokens.dp(context, Tokens.S4 + (Tokens.TOP_ROW - TopRow.BAR) / 2)
+        body.addView(search, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = up })
 
-        periodPill = PeriodPill(context, PERIOD_KINDS.filter { it.first != FinishedPeriod.WEEK },
-            holds = { from, to -> allItems.any { it.finishedOn in from until to } },
-            firstYear = { allItems.minOfOrNull { yearOf(it.finishedOn) } },
-            titled = true,
-        ) { kind, newOffset ->
-            period = kind
-            offset = newOffset
-            render()
-        }
-        head = Card(context, "", noteAtEnd = true).apply { visibility = View.GONE }
-        head.lead(periodPill.view)
-        head.noteCentered()
-        rateBox = RateBox(context, bare = true)
+        // As the shelf's sort row, only while there is one: the pills of what differs from the usual.
+        pills = looseRow(context).apply { visibility = View.GONE; minimumHeight = Tokens.dp(context, Pills.ROW) }
+        body.addView(pills, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = -up })
+        rateBox = RateBox(context)
         rateBox.onTap { rateAll() }
         rateRow = FrameLayout(context).apply {
-            val side = Tokens.dp(context, Tokens.S5)
-            setPadding(side, 0, side, Tokens.dp(context, Tokens.S2))
+            clipChildren = false
+            clipToPadding = false
             addView(rateBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        head.section(rateRow, bare = true)
-        body.addView(head, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-
-        pills = looseRow(context).apply { visibility = View.GONE; minimumHeight = Tokens.dp(context, Pills.ROW) }
-        body.addView(pills, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Tokens.dp(context, Tokens.S2) })
+        body.addView(rateRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         list = looseColumn(context)
-        body.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Tokens.dp(context, Tokens.S5) })
+        body.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         empty = emptyLine(context, EmptyPlace.SCREEN).apply { visibility = View.GONE }
         body.addView(empty, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = Tokens.dp(context, Tokens.S7)
@@ -204,8 +184,9 @@ class FinishedScreen(private val onClose: () -> Unit) : Screen() {
         selectBar = DockBar(context)
         shareAction = DockAction(context, Strings.Reviews.SHARE, Icon.Share).also { it.onTap { shareSelection() } }
         unfinishAction = DockAction(context, Strings.Reviews.UNFINISHED, Icon.Undo).also { it.onTap { unfinishSelection() } }
+        removeAction = DockAction(context, Strings.Reviews.REMOVE_REVIEW, Icon.Unrate).also { it.onTap { removeSelection() } }
         deleteAction = DockAction(context, Strings.Reviews.DELETE, Icon.Trash).also { it.onTap { deleteSelection() } }
-        listOf(shareAction, unfinishAction, deleteAction).forEachIndexed { i, a ->
+        listOf(shareAction, unfinishAction, removeAction, deleteAction).forEachIndexed { i, a ->
             selectBar.addView(a, LinearLayout.LayoutParams(0, Tokens.dp(context, DockAction.HEIGHT), 1f).apply { if (i > 0) leftMargin = Tokens.dp(context, Tokens.S3) })
         }
         root.addView(selectBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
@@ -292,34 +273,28 @@ class FinishedScreen(private val onClose: () -> Unit) : Screen() {
     private fun render(keepPlace: Boolean = false) {
         if (!read || !this::list.isInitialized) return
         val s = app.settings
-        val now = System.currentTimeMillis()
-        val range = periodRange(period, offset, now)
-        ofKind = only(inRange(allItems, range), include)
+        ofKind = only(allItems, include)
         val found = if (query.isEmpty()) ofKind else ofKind.filter { it.title.lowercase().contains(query) || it.author.lowercase().contains(query) }
         shownItems = sortFinished(found, s.finishedSort).let { if (s.finishedSortReverse) it.reversed() else it }
-        head.visibility = View.VISIBLE
-        periodPill.set(period, offset, periodShort(range))
-        head.note.text = headLine(shownItems, app.palette.ink)
         val differs = finishedDiffers(s.finishedSort, s.finishedSortReverse, include)
         paintPills(differs.filter, differs.sort)
         unratedNow = ofKind.filter { it.stars == 0.0 }
         rateBox.text = Strings.Reviews.rateWithout(unratedNow.size)
         showMode()
-        // What is selected and no longer shown (another period, the filter) is let go.
+        // What is selected and no longer shown (the filter, the search) is let go.
         if (selecting) selected = selected.filter { k -> shownItems.any { it.key == k } }.toSet()
         drawList(s.finishedView == ShelfView.LIST, keepPlace)
         empty.visibility = if (shownItems.isEmpty()) View.VISIBLE else View.GONE
-        empty.text = if (ofKind.isNotEmpty() && query.isNotEmpty()) Strings.Reviews.NOTHING_MATCHES else Strings.Reviews.nothingFinished(periodPhrase(range, now))
+        empty.text = if (ofKind.isNotEmpty() && query.isNotEmpty()) Strings.Reviews.NOTHING_MATCHES else Strings.Reviews.NOTHING_FINISHED
         shareButton.isEnabled = shownItems.isNotEmpty()
     }
 
-    /** The filter's pill while it differs, the sort's while it is not the usual one, and how many show. */
+    /** The filter's pill while it differs, and the sort's while it is not the usual one. */
     private fun paintPills(filter: Boolean, sort: Boolean) {
         val c = root.context
         pills.removeAllViews()
         val s = app.settings
-        if (!filter && !sort) { pills.visibility = View.GONE; return }
-        pills.visibility = View.VISIBLE
+        pills.visibility = if (filter || sort) View.VISIBLE else View.GONE
         if (filter) {
             val name = KINDS.firstOrNull { it.first == include }?.second ?: Strings.Reviews.ALL
             pills.addView(OnPill(c, name, Strings.Reviews.SHOW_ALL, { openSort() }) { include = FinishedInclude.BOTH; render() })
@@ -331,9 +306,6 @@ class FinishedScreen(private val onClose: () -> Unit) : Screen() {
                 if (filter) leftMargin = Tokens.dp(c, Tokens.S3)
             })
         }
-        pills.addView(View(c), LinearLayout.LayoutParams(0, 1, 1f))
-        pills.addView(Label(c, Tokens.KEY_TEXT, muted = true).apply { text = Strings.Reviews.shown(shownItems.size, include == FinishedInclude.AUDIO) }.oneLine(),
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = Tokens.dp(c, Tokens.S3) })
     }
 
     /** What stands where while looking, picking and selecting. */
@@ -343,6 +315,11 @@ class FinishedScreen(private val onClose: () -> Unit) : Screen() {
         sortButton.visibility = View.VISIBLE
         shareButton.visibility = if (mode) View.GONE else View.VISIBLE
         rateRow.visibility = if (mode || unratedNow.isEmpty()) View.GONE else View.VISIBLE
+        // Air over the Rate card and over the books; none where one stands first under the bar, which has its own.
+        val pilled = pills.visibility == View.VISIBLE
+        fun air(over: View, dp: Float) { (over.layoutParams as LinearLayout.LayoutParams).topMargin = Tokens.dp(over.context, dp); over.requestLayout() }
+        air(rateRow, if (pilled) Tokens.S2 else 0f)
+        air(list, if (pilled || rateRow.visibility == View.VISIBLE) Tokens.S5 else 0f)
         pickBar.visibility = if (picking) View.VISIBLE else View.GONE
         selectBar.visibility = if (selecting) View.VISIBLE else View.GONE
         pickAllButton.visibility = if (mode) View.VISIBLE else View.GONE
@@ -361,7 +338,6 @@ class FinishedScreen(private val onClose: () -> Unit) : Screen() {
         list.removeAllViews()
         cells.clear()
         box = null
-        card = null
         drawn = 0
         asList = listView
         if (!keepPlace) frame.scroll.scrollTo(0, 0)
@@ -376,17 +352,10 @@ class FinishedScreen(private val onClose: () -> Unit) : Screen() {
             val item = shownItems[i]
             val cell = bookCell(c, item)
             if (asList) {
-                // One card with no heading holds the rows, in the order chosen.
-                val holder = card ?: Card(c, "").apply { heading(null) }.also { list.addCard(it); card = it }
-                // Its pressed shape 8 dp in from the card's sides, its words PAD further in, so 16 dp.
+                // As the shelf's list, no frame: the cover on the bar's left line, so the pressed shape stands PAD out of it.
                 cell.inBox = true
-                holder.section(FrameLayout(c).apply {
-                    val side = Tokens.dp(c, Tokens.S5 - ReviewCell.PAD)
-                    setPadding(side, 0, side, 0)
-                    clipChildren = false
-                    clipToPadding = false
-                    addView(cell, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                }, bare = true)
+                val out = -Tokens.dp(c, ReviewCell.PAD)
+                list.addView(cell, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = out; rightMargin = out })
             } else (box ?: GridBox(c).also { box = it; list.addCard(it) }).addView(cell)
         }
         drawn = end
@@ -452,7 +421,7 @@ class FinishedScreen(private val onClose: () -> Unit) : Screen() {
     private fun shareBooks(picked: List<FinishedItem>, onTakeOff: (String) -> Unit, onPutBack: (String) -> Unit) {
         if (picked.isEmpty()) return
         host.screens.push(ShareScreen(ShareStart(
-            period, offset, include, picked = picked, fromReviews = true,
+            periodHolding(picked, System.currentTimeMillis()), picked,
             onChanged = { reload() },
             onTakeOff = { key -> onTakeOff(key); paintMode() },
             onPutBack = { key -> onPutBack(key); paintMode() },
@@ -484,6 +453,7 @@ class FinishedScreen(private val onClose: () -> Unit) : Screen() {
         shareAction.isEnabled = items.isNotEmpty()
         deleteAction.isEnabled = items.isNotEmpty()
         unfinishAction.isEnabled = items.any { !it.gone }
+        removeAction.isEnabled = items.any(FinishedParts::reviewed)
         setPickAll(items.size == shownItems.size && shownItems.isNotEmpty())
     }
 
@@ -492,6 +462,8 @@ class FinishedScreen(private val onClose: () -> Unit) : Screen() {
     }
 
     private fun unfinishSelection() = FinishedParts.unfinishAll(host, selectedItems()) { endSelecting(); reload() }
+
+    private fun removeSelection() = FinishedParts.removeAll(host, selectedItems()) { endSelecting(); reload() }
 
     private fun deleteSelection() = FinishedParts.deleteAll(host, selectedItems()) { endSelecting(); reload() }
 

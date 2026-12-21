@@ -65,11 +65,16 @@ internal class StackedBars(context: Context, private val range: SpanRange, priva
     private val density = resources.displayMetrics.density
     private var down = -1
 
-    private val chartH get() = Tokens.dpf(context, if (range.span == Span.WEEK) 100f else 80f)
+    /** The chart's height over its labels, in px: its own, or what an exact height leaves it. */
+    private var chartH = 0f
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val labelH = -label.fontMetrics.ascent + label.fontMetrics.descent
-        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), (chartH + Tokens.dpf(context, 8f) + labelH).toInt())
+        val rest = Tokens.dpf(context, 8f) + labelH
+        val exact = MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.EXACTLY
+        chartH = if (exact) (MeasureSpec.getSize(heightMeasureSpec) - rest).coerceAtLeast(Tokens.dpf(context, 40f))
+            else Tokens.dpf(context, if (range.span == Span.WEEK) 100f else 80f)
+        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), if (exact) MeasureSpec.getSize(heightMeasureSpec) else (rest + chartH).toInt())
     }
 
     private fun slot(): Float = (width + Tokens.dpf(context, 3f)) / bars.size.coerceAtLeast(1)

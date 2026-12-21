@@ -6,8 +6,6 @@ import libri.app.shell.App
 import libri.app.shell.MainActivity
 import libri.core.audio.Audiobooks
 import libri.core.library.Library
-import libri.core.library.isFinished
-import libri.core.library.sortable
 import libri.core.model.Review
 import libri.core.stats.FinishedItem
 import libri.core.stats.FinishedKind
@@ -15,13 +13,31 @@ import libri.core.stats.finishedItems
 
 /**
  * Loading and changing finished books and audiobooks. Each call taking a [Library] and [Audiobooks] is what the one
- * taking the [App] does, for tests; all but [unfinishAll], [deleteAll] and [rate] run on the database thread.
+ * taking the [App] does, for tests; all but [unfinishAll], [removeAll], [deleteAll] and [rate] run on the database thread.
  */
 object FinishedParts {
     /** Back on the shelf where they were, reviews kept (those taken off the shelf are left as they are); `done` when any was. */
     fun unfinishAll(host: MainActivity, items: List<FinishedItem>, done: () -> Unit) {
         host.app.threads.load({ unfinish(host.app, items) }) { marked -> if (marked > 0) done() }
     }
+
+    /** Asks once, then the stars of those that have any go, their books staying in Reviews; `done` once they are gone. */
+    fun removeAll(host: MainActivity, items: List<FinishedItem>, done: () -> Unit) {
+        val rated = items.filter(::reviewed)
+        if (rated.isEmpty()) return
+        val single = rated.size == 1
+        val question = if (single) Strings.Reviews.REMOVE_ONE else Strings.Reviews.removeMany(rated.size)
+        Confirm(host, question, Strings.Reviews.REMOVE, Strings.Reviews.CANCEL).show { yes ->
+            if (!yes) return@show
+            host.app.threads.load({ for (item in rated) saveReview(host.app, item, null) }) {
+                host.toast(if (single) Strings.Reviews.REMOVED_ONE else Strings.Reviews.removedMany(rated.size))
+                done()
+            }
+        }
+    }
+
+    /** Whether an item has a review to remove: its stars. */
+    fun reviewed(item: FinishedItem): Boolean = item.stars > 0
 
     /** Asks once, then each review goes, and its book or audiobook leaves Reviews; `done` once they are gone. */
     fun deleteAll(host: MainActivity, items: List<FinishedItem>, done: () -> Unit) {
@@ -57,19 +73,12 @@ object FinishedParts {
         for (item in items) if (item.kind == FinishedKind.BOOK) library.forgetReview(item.id) else audiobooks.forgetReview(item.id)
     }
 
-    /** Back on the shelf where it was, its review kept on its record. */
-    fun setUnfinished(app: App, item: FinishedItem) = setUnfinished(app.library, app.audiobooks, item)
-
-    internal fun setUnfinished(library: Library, audiobooks: Audiobooks, item: FinishedItem) {
-        if (item.kind == FinishedKind.BOOK) library.setFinished(item.id, false) else audiobooks.setFinished(item.id, false)
-    }
-
     /** Marks these unfinished, except those taken off the shelf; how many were marked. */
     fun unfinish(app: App, items: List<FinishedItem>): Int = unfinish(app.library, app.audiobooks, items)
 
     internal fun unfinish(library: Library, audiobooks: Audiobooks, items: List<FinishedItem>): Int {
         val onShelf = items.filter { !it.gone }
-        for (item in onShelf) setUnfinished(library, audiobooks, item)
+        for (item in onShelf) if (item.kind == FinishedKind.BOOK) library.setFinished(item.id, false) else audiobooks.setFinished(item.id, false)
         return onShelf.size
     }
 
@@ -80,15 +89,16 @@ object FinishedParts {
         if (item.kind == FinishedKind.BOOK) library.setReview(item.id, review) else audiobooks.setReview(item.id, review)
     }
 
-    /** The Rate sheet for a finished item; `after` runs once its review is saved or removed, or it is marked unfinished. Main thread. */
+    /** The Rate sheet for a finished item; `after` runs once its review is saved or removed. Main thread. */
     fun rate(host: MainActivity, item: FinishedItem, after: () -> Unit) {
         val app = host.app
         app.threads.load({
-            if (item.kind == FinishedKind.BOOK) app.library.book(item.id)?.let { RateSheet.Record(it.review, it.progress, isFinished(sortable(it)) && !it.removed && !it.missing) }
-            else app.audiobooks.get(item.id)?.let { RateSheet.Record(it.review, it.progress, isFinished(sortable(it)) && !it.removed && !it.missing) }
-        }) { record ->
-            if (record == null) return@load
-            host.sheets.show(RateSheet(item, record, after))
+            if (item.kind == FinishedKind.BOOK) app.library.book(item.id)?.let { Found(it.review) } else app.audiobooks.get(item.id)?.let { Found(it.review) }
+        }) { found ->
+            if (found != null) host.sheets.show(RateSheet(item, found.review, after))
         }
     }
+
+    /** A record there is, its review or none. */
+    private class Found(val review: Review?)
 }

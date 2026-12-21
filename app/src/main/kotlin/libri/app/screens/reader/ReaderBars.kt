@@ -20,7 +20,6 @@ import libri.app.kit.Style
 import libri.app.kit.Tokens
 import libri.app.kit.TopRow
 import libri.app.kit.libri
-import libri.core.reader.BuiltInFont
 import libri.core.reader.StatusFont
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -244,7 +243,7 @@ class StatusLine(context: Context) : View(context) {
     fun font(font: String, size: Double, weight: Double, face: Typeface?) {
         // A loaded font comes as `face`; till then, and for Libri's own, the interface's.
         val base = face ?: when (font) {
-            StatusFont.SYSTEM, BuiltInFont.PHONE -> Typeface.DEFAULT
+            StatusFont.SYSTEM -> Typeface.DEFAULT
             StatusFont.LITERATA -> context.libri.type.serif()
             else -> context.libri.type.ui()
         }

@@ -11,8 +11,6 @@ import libri.app.kit.SheetPanel
 import libri.app.kit.Strings
 import libri.app.screens.settings.SettingsScreen
 import libri.app.screens.stats.FinishedParts
-import libri.app.screens.stats.ShareScreen
-import libri.app.screens.stats.ShareStart
 import libri.app.shell.MainActivity
 import libri.app.shell.Sheet
 import libri.core.library.dayWords
@@ -23,8 +21,6 @@ import libri.core.library.kindTag
 import libri.core.library.sizeLabel
 import libri.core.library.sortable
 import libri.core.model.BookRecord
-import libri.core.stats.FinishedInclude
-import libri.core.stats.FinishedPeriod
 import libri.core.stats.itemsForKeys
 import java.io.File
 
@@ -52,10 +48,9 @@ internal object BookMenu {
             own(menu)
             if (book != null) {
                 val finished = isFinished(sortable(book))
-                menu.item(Strings.Reader.BOOK_DETAILS, Icon.Info) { host.sheets.show(BookFacts(book, passedOver())) }
                 menu.item(if (finished) Strings.Book.NOT_FINISHED else Strings.Book.FINISHED, if (finished) Icon.Undo else Icon.Check) { setFinished(host, book, !finished, flush) }
                 menu.item(Strings.Reader.SHARE_COPY, Icon.Share) { shareCopy(host, book) }
-                menu.item(Strings.Reader.SHARE_REVIEW, Icon.Star) { shareReview(host, book) }
+                menu.item(Strings.Reader.BOOK_DETAILS, Icon.Info) { host.sheets.show(BookFacts(book, passedOver())) }
             }
             menu.item(Strings.Settings.TITLE, Icon.Settings) { host.screens.push(SettingsScreen()) }
             menu.show(anchor)
@@ -94,12 +89,6 @@ internal object BookMenu {
         } catch (e: Exception) {
             host.toast(Strings.Reader.NOT_SHARED)
         }
-    }
-
-    /** The share screen on this book alone, finished or not. */
-    private fun shareReview(host: MainActivity, book: BookRecord) {
-        host.screens.push(ShareScreen(ShareStart(
-            FinishedPeriod.YEAR, 0, FinishedInclude.BOTH, one = "book:${book.id}")))
     }
 
     private fun mimeOf(format: String): String = when (format) {

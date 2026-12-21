@@ -132,7 +132,7 @@ class LibraryScreen : Screen() {
         pickUndone = action(Icon.Undo, Strings.Library.PICK_UNFINISHED) { finishPicked() }
         pickInfo = action(Icon.Info, Strings.Library.PICK_DETAILS) {
             if (audio.selecting) audio.pickedBooks().singleOrNull()?.let { host.sheets.show(AudiobookFacts(it, null)) }
-            else shelf.pickedBooks().singleOrNull()?.let { host.sheets.show(BookSheet(this, it)) }
+            else shelf.pickedBooks().singleOrNull()?.let { host.sheets.show(BookSheet(it)) }
         }
         pickShare = action(Icon.Share, Strings.Library.PICK_SHARE) {
             if (audio.selecting) audio.pickedBooks().singleOrNull()?.let { shareAudioFiles(host, it) }
@@ -626,7 +626,7 @@ class LibraryScreen : Screen() {
      * shelves at once with Undo on a card, and leave Libri only when the card goes by itself. A second removal while a
      * card is up sends the first on its way at once; a Libri closed under the card leaves them in Libri. Main thread.
      */
-    fun removeLater(books: List<BookRecord>, audiobooks: List<AudiobookRecord>) {
+    private fun removeLater(books: List<BookRecord>, audiobooks: List<AudiobookRecord>) {
         if (books.isEmpty() && audiobooks.isEmpty()) return
         val app = host.app
         app.threads.load({ marksGoing(books, audiobooks) }) { question ->

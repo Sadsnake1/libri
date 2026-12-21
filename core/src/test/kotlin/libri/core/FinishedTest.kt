@@ -17,9 +17,9 @@ import libri.core.stats.finishedDay
 import libri.core.stats.finishedItems
 import libri.core.stats.inRange
 import libri.core.stats.only
+import libri.core.stats.periodHolding
 import libri.core.stats.periodPhrase
 import libri.core.stats.periodRange
-import libri.core.stats.periodShort
 import libri.core.stats.periodTitle
 import libri.core.stats.stillShared
 import org.junit.Assert.assertEquals
@@ -98,9 +98,6 @@ class FinishedTest {
         assertEquals("November 2026", periodTitle(periodRange(FinishedPeriod.MONTH, 0, now, ZONE), ZONE))
         assertEquals("This week", periodTitle(week, ZONE))
         assertEquals("Week of 9 Nov 2026", periodTitle(periodRange(FinishedPeriod.WEEK, -1, now, ZONE), ZONE))
-        assertEquals("Nov 2026", periodShort(periodRange(FinishedPeriod.MONTH, 0, now, ZONE), ZONE))
-        assertEquals("Sep 2026", periodShort(periodRange(FinishedPeriod.MONTH, -2, now, ZONE), ZONE))
-        assertEquals("This week", periodShort(week, ZONE))
         assertEquals("in November", periodPhrase(periodRange(FinishedPeriod.MONTH, 0, now, ZONE), now, ZONE))
         assertEquals("in December 2025", periodPhrase(periodRange(FinishedPeriod.MONTH, -11, now, ZONE), now, ZONE))
         assertEquals("in 2026", periodPhrase(periodRange(FinishedPeriod.YEAR, 0, now, ZONE), now, ZONE))
@@ -126,6 +123,18 @@ class FinishedTest {
         val all = periodRange(FinishedPeriod.ALL, 0, day(2026, 11, 18), ZONE)
         assertEquals(2, inRange(listOf(item("book:old", day(2001, 1, 1)), item("book:new", day(2026, 11, 1))), all).size)
         assertEquals("All time", periodTitle(all, ZONE))
+    }
+
+    /** Reviews has no year to pick: a picture shared from it is named by its books, and Year is offered for one year's. */
+    @Test fun aPictureIsOfTheYearItsBooksAreAllOfElseOfAllTime() {
+        val now = day(2026, 12, 21)
+        fun of(vararg days: Long) = periodHolding(days.mapIndexed { i, d -> item("book:$i", d) }, now, ZONE)
+        assertEquals("2026", periodTitle(of(day(2026, 1, 1), day(2026, 12, 31)), ZONE))
+        val last = of(day(2025, 12, 31), day(2025, 3, 2))
+        assertEquals("2025", periodTitle(last, ZONE))
+        assertEquals(listOf(FinishedPeriod.YEAR, -1), listOf(last.period, last.offset))
+        assertEquals("All time", periodTitle(of(day(2025, 12, 31), day(2026, 1, 1)), ZONE))
+        assertEquals("All time", periodTitle(of(), ZONE))
     }
 }
 

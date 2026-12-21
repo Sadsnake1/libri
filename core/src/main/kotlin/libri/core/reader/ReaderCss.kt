@@ -18,7 +18,6 @@ typealias BookFonts = Map<String, BookFont>
 
 /** A bundled font's family, then the system's serif or sans for a letter it lacks. */
 private fun fontStack(fonts: BookFonts, font: String): String {
-    if (font == BuiltInFont.PHONE) return "sans-serif"
     val name = "\"${fonts.getValue(font).family}\""
     return if (font == BuiltInFont.SANS || font == BuiltInFont.LEXEND) "$name, system-ui, sans-serif" else "$name, Georgia, serif"
 }

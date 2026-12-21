@@ -37,13 +37,22 @@ import libri.core.stats.PeriodRange
 import libri.core.stats.SharedRecords
 import libri.core.stats.boardsOffered
 import libri.core.stats.finishedItems
-import libri.core.stats.inRange
 import libri.core.stats.itemsForKeys
-import libri.core.stats.only
-import libri.core.stats.periodRange
 import libri.core.stats.periodTitle
 import libri.core.stats.stillShared
 import libri.core.stats.titleSize
+
+/** What the share screen opens on: books picked on Reviews. */
+class ShareStart(
+    /** The time a picture of them is of, for its title and the Year board. */
+    val range: PeriodRange,
+    /** One or more. */
+    val picked: List<FinishedItem>,
+    val onTakeOff: (String) -> Unit,
+    val onPutBack: (String) -> Unit,
+    /** A review or a book changed there: the screen underneath draws itself again. */
+    val onChanged: () -> Unit,
+)
 
 /**
  * The share screen: the picture, the boards that can be made from the books, the books' picker, Save and Share. Pictures
@@ -83,13 +92,12 @@ class ShareScreen(private val start: ShareStart) : Screen() {
     private var cancelTitle: (() -> Unit)? = null
     private lateinit var prep: SharePrep
 
-    private val range: PeriodRange = periodRange(start.period, start.offset, System.currentTimeMillis())
+    private val range: PeriodRange get() = start.range
     internal var books: List<FinishedItem> = emptyList()
         private set
     private var single: FinishedItem? = null
     /** Those finished when the screen opened: one found unfinished later has gone back to the shelf. */
     private var finishedAtStart: Set<String> = emptySet()
-    private val fromShelf = start.picked != null && !start.fromReviews
     internal val leftOut = LinkedHashSet<String>()
     /** Null: each board's own. */
     private var typedTitle: String? = null
@@ -121,7 +129,7 @@ class ShareScreen(private val start: ShareStart) : Screen() {
         return books.firstOrNull { it.key == s.key } ?: s
     }
 
-    private fun offered(): List<String> = boardsOffered(onPicture.map { it.stars }, range.period, fromShelf)
+    private fun offered(): List<String> = boardsOffered(onPicture.map { it.stars }, range.period)
     private val pictureAsks = object : PictureView.Asks {
         override fun titleFor(board: String) = this@ShareScreen.titleFor(board)
         override fun placeTitle() = this@ShareScreen.placeTitle()
@@ -172,7 +180,7 @@ class ShareScreen(private val start: ShareStart) : Screen() {
 
         // One line of room for either, so swapping them does not resize the picture.
         under = FrameLayout(context).apply { clipChildren = false; clipToPadding = false }
-        unratedLine = RateBox(context, raised = true)
+        unratedLine = RateBox(context)
         unratedLine.onTap { rateAll(unratedNow) }
         pickedRow = looseRow(context).apply { visibility = View.GONE }
         under.addView(unratedLine, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Tokens.dp(context, Tokens.TOUCH)))
@@ -186,7 +194,7 @@ class ShareScreen(private val start: ShareStart) : Screen() {
         bar = FootPill(context)
         saveButton = Key(context, Icon.Download, Strings.Share.SAVE)
         saveButton.onTap { save() }
-        booksButton = RateBox(context, star = false, raised = true).apply { text = Strings.Share.BOOKS }
+        booksButton = RateBox(context, star = false).apply { text = Strings.Share.BOOKS }
         booksButton.onTap { host.sheets.show(BooksPicker(this, one = kind == BoardKind.ONE)) }
         shareButton = Key(context, Icon.Share, Strings.Share.SHARE)
         shareButton.onTap { sharePicture() }
@@ -210,32 +218,19 @@ class ShareScreen(private val start: ShareStart) : Screen() {
 
     private fun load() {
         app.threads.load({
-            val shared = readShared(app)
-            val picked = start.picked
-            val (list, one) = if (!picked.isNullOrEmpty()) {
-                picked to (if (picked.size == 1) picked[0] else null)
-            } else {
-                val all = FinishedParts.load(app)
-                val inPeriod = only(inRange(all, range), start.include)
-                val s = all.firstOrNull { it.key == start.one }
-                (if (s != null && inPeriod.none { it.key == s.key }) listOf(s) + inPeriod else inPeriod) to s
-            }
-            Loaded(list, one, shared.finished)
-        }) { l ->
+            readShared(app).finished
+        }) { finished ->
             if (closed) return@load
-            books = l.books
-            single = l.single
-            finishedAtStart = l.finished
+            books = start.picked
+            single = books.singleOrNull()
+            finishedAtStart = finished
             // The board used last when it is on offer; One book when there is one book to show.
-            val oneFirst = start.one != null || (single != null && books.size == 1)
-            kind = if (oneFirst) BoardKind.ONE else if (app.settings.shareBoard in offered()) app.settings.shareBoard else BoardKind.WALL
+            kind = if (single != null) BoardKind.ONE else if (app.settings.shareBoard in offered()) app.settings.shareBoard else BoardKind.WALL
             loaded = true
             paintBoards()
             draw()
         }
     }
-
-    private class Loaded(val books: List<FinishedItem>, val single: FinishedItem?, val finished: Set<String>)
 
     /** Every book and audiobook's item as its record is now, and which are finished. Database thread. */
     private fun readShared(app: App): SharedRecords {
@@ -428,10 +423,10 @@ class ShareScreen(private val start: ShareStart) : Screen() {
         if (off == item.key in leftOut) return
         if (off) {
             leftOut += item.key
-            start.onTakeOff?.invoke(item.key)
+            start.onTakeOff(item.key)
         } else {
             leftOut -= item.key
-            start.onPutBack?.invoke(item.key)
+            start.onPutBack(item.key)
         }
     }
 
@@ -515,7 +510,7 @@ class ShareScreen(private val start: ShareStart) : Screen() {
         app.threads.load({ readShared(app) }) { shared ->
             if (closed) return@load
             books = stillShared(books, finishedAtStart, shared)
-            start.onChanged?.invoke()
+            start.onChanged()
             if (books.isEmpty()) {
                 if (host.screens.top === this) host.screens.pop()
                 return@load

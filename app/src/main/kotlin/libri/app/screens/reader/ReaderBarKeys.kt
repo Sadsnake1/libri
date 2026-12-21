@@ -52,7 +52,6 @@ internal class ReaderBarKeys(private val screen: ReaderScreen) : ReaderBars.Acti
     private fun menu(anchor: View, pairable: Boolean, pair: Pairing?, heard: Boolean) {
         BookMenu.show(screen.host, anchor, screen.book.id, flush = { screen.leave() }, passedOver = { screen.reader?.passedOver ?: 0 }) { menu ->
             menu.item(Strings.Reader.SEARCH_IN_BOOK, Icon.Search) { screen.host.sheets.show(SearchSheet(screen)) }
-            menu.item(Strings.Reader.GO_TO_PAGE, Icon.Turning) { pageNumber() }
             if (screen.visiting) menu.item(Strings.Reader.ADD_TO_SHELF, Icon.Plus) {
                 (screen.host.screens.all().firstOrNull() as? LibraryScreen)?.addFromIntent(screen.book.file.uri)
             }

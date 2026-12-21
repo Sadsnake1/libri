@@ -6,7 +6,6 @@ import android.view.View
 import libri.app.kit.Icon
 import libri.app.kit.Menu
 import libri.app.kit.Strings
-import libri.app.screens.library.LibraryScreen
 import libri.app.screens.stats.FinishedParts
 import libri.app.screens.sync.PairSheet
 import libri.app.screens.sync.ReadAndListen
@@ -19,7 +18,7 @@ import libri.core.stats.FinishedKind
 import libri.core.stats.itemsForKeys
 import libri.core.sync.Pairing
 
-/** The player's three dots: pairing, the book's facts, finished or not, shared, unpaired, or removed from Libri. */
+/** The player's three dots, in the order of a book's: pairing, finished or not, shared, its facts. Removing is the shelf's. */
 internal class MoreMenu(private val screen: PlayerScreen) {
     fun open(anchor: View) {
         val b = screen.book ?: return
@@ -43,11 +42,9 @@ internal class MoreMenu(private val screen: PlayerScreen) {
             menu.item(Strings.Sync.UNPAIR, Icon.Unlink) { unpair(pair.audioId) }
         } else menu.item(Strings.Sync.PAIR_WITH_BOOK, Icon.Link) { screen.host.sheets.show(PairSheet.forAudio(b)) }
         menu
-            .item(Strings.Player.AUDIOBOOK_DETAILS, Icon.Info) { screen.host.sheets.show(AudiobookFacts(b, screen.state)) }
-            .item(if (finished) Strings.Listen.MARK_UNFINISHED else Strings.Listen.MARK_FINISHED, Icon.Done) { setFinished(!finished) }
+            .item(if (finished) Strings.Listen.MARK_UNFINISHED else Strings.Listen.MARK_FINISHED, if (finished) Icon.Undo else Icon.Check) { setFinished(!finished) }
             .item(Strings.Player.SHARE, Icon.Share) { shareAudioFiles(screen.host, b) }
-        menu
-            .item(Strings.Listen.REMOVE, Icon.Trash) { removeBook(b) }
+            .item(Strings.Player.AUDIOBOOK_DETAILS, Icon.Info) { screen.host.sheets.show(AudiobookFacts(b, screen.state)) }
             .show(anchor)
     }
 
@@ -87,15 +84,6 @@ internal class MoreMenu(private val screen: PlayerScreen) {
         missing = held.missing, removed = held.removed, finished = fresh.finished, review = held.review, finishedAt = fresh.finishedAt,
         edited = held.edited, startOver = held.startOver,
     )
-
-    /** Out of Libri, its files left on the phone: the player closes and the shelf removes it with Undo. */
-    private fun removeBook(b: AudiobookRecord) {
-        if (screen.destroyed) return
-        val host = screen.host
-        val shelf = host.screens.all().firstOrNull() as? LibraryScreen ?: return
-        host.screens.pop()
-        shelf.removeLater(emptyList(), listOf(b))
-    }
 }
 
 /** An audiobook's files handed to another app through the share sheet. */

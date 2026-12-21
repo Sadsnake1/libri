@@ -27,8 +27,7 @@ internal fun ReaderScreen.readingFamily(): String {
         if (app.fonts.isDeclared(folderFont)) return customFaceName(folderFont)
         app.fonts.declareSoon(folderFont) { ok -> if (ok && !closed && reader != null) applySettings() }
     }
-    val shipped = builtInFont(app.settings.font) ?: BuiltInFont.LITERATA
-    return if (shipped == BuiltInFont.PHONE) "sans-serif" else shipped
+    return builtInFont(app.settings.font) ?: BuiltInFont.LITERATA
 }
 
 private fun ReaderScreen.folderBookFont(): BookFont? =

@@ -176,13 +176,12 @@ class FontsFolder(private val app: App) {
     /** A folder font's label face if [labelFace] has made it already, else null; nothing is read. Any thread. */
     fun keptLabelFace(family: String): Typeface? = labels[FOLDER_LABEL + family]
 
-    /** A shipped font's label face if [shippedFace] has made it already (or needs no file), else null. Any thread. */
-    fun keptShippedFace(font: String): Typeface? = if (font == BuiltInFont.PHONE) Typeface.DEFAULT else labels[font]
+    /** A shipped font's label face if [shippedFace] has made it already, else null. Any thread. */
+    fun keptShippedFace(font: String): Typeface? = labels[font]
 
     /** A shipped font's upright face at 400 for its name on the page (Literata is the app's own). Off the main thread. */
     fun shippedFace(font: String): Typeface? {
         if (font == BuiltInFont.LITERATA) return app.type.serif(400)
-        if (font == BuiltInFont.PHONE) return Typeface.DEFAULT
         labels[font]?.let { return it }
         val path = SHIPPED_FILES[font] ?: return null
         val typeface = try {

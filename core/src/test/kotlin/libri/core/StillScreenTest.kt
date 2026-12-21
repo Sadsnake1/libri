@@ -14,7 +14,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Settings › Screen › E-ink, the still screen: one switch. */
+/** Settings › General › E-ink, the still screen: one switch. */
 class StillScreenTest {
     @Test fun isOffAtFirstAndKeptWhenStored() {
         assertFalse(DEFAULT_SETTINGS.stillScreen)

@@ -176,6 +176,6 @@ class FontsPage : SettingsPage(Strings.Settings.FONTS) {
 
         /** The shipped fonts in the order every list shows them. */
         val SHIPPED_ORDER = listOf(BuiltInFont.LITERATA, BuiltInFont.READERLY, BuiltInFont.BASKERVILLE, BuiltInFont.MERRIWEATHER, BuiltInFont.SANS,
-            BuiltInFont.LEXEND, BuiltInFont.PHONE)
+            BuiltInFont.LEXEND)
     }
 }

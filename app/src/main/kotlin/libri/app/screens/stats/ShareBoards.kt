@@ -354,7 +354,6 @@ object ShareBoards {
     // ---------- Tiers ----------
 
     private const val ROW_STARS_SIZE = 25f
-    private const val ROW_LINE = 1f
     private const val ROW_GAP = 12f
     private const val TIER_COVER_MAX = 64f
     private const val TIER_COVER_MIN = 8f
@@ -377,7 +376,7 @@ object ShareBoards {
 
     /**
      * A row per star count, "5 ★" big at its left; every cover shows its own score too, so a whole star is not read as
-     * missing beside the half ones. Rows wrap rather than shrink their covers to slivers.
+     * missing beside the half ones. Rows wrap rather than shrink their covers to slivers; air alone parts them, no line.
      */
     private fun tiersBoard(pen: Pen, items: List<FinishedItem>, top: Float, bottom: Float) {
         val rows = tierRows(items)
@@ -385,7 +384,7 @@ object ShareBoards {
         val lead = rows.maxOf { measureShortStars(pen, it.stars.toDouble(), ROW_STARS_SIZE).width } + 14
         val rowW = CONTENT_W - lead
         fun planAt(coverW: Float) = rows.map { row -> planTier(row, coverW, rowW) }
-        fun heightOf(plan: List<TierPlan>) = plan.fold(0f) { sum, tier -> sum + tier.height + TIER_COVER_GAP + ROW_LINE + ROW_GAP }
+        fun heightOf(plan: List<TierPlan>) = plan.fold(0f) { sum, tier -> sum + tier.height + TIER_COVER_GAP + ROW_GAP }
         var coverW = min(TIER_COVER_MAX, rowW)
         while (coverW > TIER_COVER_MIN && heightOf(planAt(coverW)) > bottom - top) coverW -= 1
         val loaded = coversByKey(pen, rows.flatMap { it.items }, coverW)
@@ -402,9 +401,7 @@ object ShareBoards {
                 }
                 y = base + TIER_COVER_GAP
             }
-            pen.fill.color = SharePictures.mix(pen.look.fg, pen.look.bg, 0.15)
-            pen.canvas.drawRect((MARGIN + lead) * U, (y - 1.5f) * U, (MARGIN + lead + rowW) * U, (y - 1.5f + 0.9f) * U, pen.fill)
-            y += ROW_LINE + ROW_GAP
+            y += ROW_GAP
         }
     }
 

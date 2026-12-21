@@ -16,6 +16,7 @@ import libri.app.kit.Strings
 import libri.app.kit.Tokens
 import libri.app.kit.libri
 import libri.app.kit.textPaint
+import libri.app.screens.library.BookCell
 import libri.app.screens.library.CoverFrame
 import libri.app.screens.library.drawCornerTick
 import libri.core.library.dayWords
@@ -24,12 +25,12 @@ import libri.core.stats.FinishedKind
 import libri.core.stats.starsLabel
 
 /**
- * A book of Reviews as a grid tile (the cover in a 108 by 146 frame, its stars or a small Rate under it, and under them
- * `under`, what the books are sorted by: the day, the title or the author) or a list row (a small cover, title, day,
+ * A book of Reviews as a grid tile (the cover as the shelf's or of `ratio`, its stars or a small Rate under it, and
+ * under them `under`, what the books are sorted by: the day, the title or the author) or a list row (a small cover, title, day,
  * author and stars, its words [PAD] in from its pressed shape). While picking or selecting a tick sits in the cover's top
  * left corner and a left-out cover fades. Rate is its star and word, no frame round them.
  */
-internal class ReviewCell(context: Context, val item: FinishedItem, private val row: Boolean, private val under: String? = null) :
+internal class ReviewCell(context: Context, val item: FinishedItem, private val row: Boolean, private val under: String? = null, private val ratio: Float = BookCell.RATIO) :
     Part(context, if (row) Tokens.LIFT_KEY_WIDE else Tokens.LIFT_CARD, raisable = false) {
     private val app = context.libri
     private fun dp(v: Float) = v * density
@@ -77,12 +78,13 @@ internal class ReviewCell(context: Context, val item: FinishedItem, private val 
         return d
     }
 
-    private fun frameH(w: Float) = w * 146f / 108f
+    private fun frameH(w: Float) = w * ratio
 
     /** A tile's score band: as tall as its small Rate where it has no stars yet, else the stars' own height. */
     private fun scoreH() = if (item.stars <= 0) RATE_TILE_H else STARS_H
     private fun coverW() = dp(BookRow.COVER)
-    private fun coverH() = if (audio) coverW() else coverW() * 1.5f
+    private fun coverH() = if (audio) coverW() else coverW() * BookCell.RATIO
+    private fun wordsH() = dp(1f) + lineH(title) + dp(5f) + lineH(small) + dp(9f) + (if (item.stars > 0) dp(14f) else dp(RATE_H))
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = max(1, MeasureSpec.getSize(widthMeasureSpec) - 2 * room)
@@ -93,8 +95,8 @@ internal class ReviewCell(context: Context, val item: FinishedItem, private val 
             return
         }
         val pad = dp(PAD)
-        val h = dp(1f) + lineH(title) + dp(5f) + lineH(small) + dp(9f) + (if (item.stars > 0) dp(14f) else dp(RATE_H))
-        measureShape(w, (max(coverH(), h) + 2 * pad).toInt() + 1, widthMeasureSpec, heightMeasureSpec)
+        // Every row as high as a book's, an audiobook's square cover too, as on the shelf.
+        measureShape(w, (max(coverW() * BookCell.RATIO, wordsH()) + 2 * pad).toInt() + 1, widthMeasureSpec, heightMeasureSpec)
     }
 
     private fun lineH(p: Paint): Float = p.fontMetrics.let { it.descent - it.ascent }
@@ -158,9 +160,10 @@ internal class ReviewCell(context: Context, val item: FinishedItem, private val 
     private fun drawRow(canvas: Canvas, p: Palette) {
         val pad = dp(PAD)
         val cx = shape.left + pad
-        val cy = shape.top + pad
         val cw = coverW()
         val ch = coverH()
+        // The cover and the words each in the row's middle, as the shelf's.
+        val cy = shape.centerY() - ch / 2
         painter.open(canvas, key, item.hasCover, item.title, item.author, cx, cy, cw, ch, CoverFrame.cornerOf(cw, density), 1f, small = true)
         if (mode != LOOKING && !on) painter.fade(canvas)
         painter.close(canvas)
@@ -169,7 +172,7 @@ internal class ReviewCell(context: Context, val item: FinishedItem, private val 
         val x = cx + cw + dp(BookRow.GAP)
         val right = shape.right - pad
         val textW = right - x
-        var y = cy + dp(1f)
+        var y = shape.centerY() - wordsH() / 2 + dp(1f)
         val day = dayWords(item.finishedOn)
         tiny.color = ink(p.muted, 0.55f)
         val dayW = tiny.measureText(day)

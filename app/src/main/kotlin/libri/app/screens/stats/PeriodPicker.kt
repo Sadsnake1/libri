@@ -42,7 +42,7 @@ import libri.core.stats.weeksOf
 import libri.core.stats.yearsFrom
 
 /**
- * The period's name with a down arrow, on a small pill or as a card's title (`titled`); a tap opens the picker. `kinds`
+ * The period's name with a down arrow, a key of a bar; a tap opens the picker. `kinds`
  * are the screen's periods (FinishedPeriod / Span values) with their names; `holds` says whether a stretch has anything.
  */
 class PeriodPill(
@@ -50,10 +50,10 @@ class PeriodPill(
     private val kinds: List<Pair<String, String>>,
     private val holds: Holds,
     private val firstYear: () -> Int?,
-    titled: Boolean = false,
     private val onPick: (kind: String, offset: Int) -> Unit,
 ) {
-    val view: Part = if (titled) PeriodTitle(context) else SmallBox(context, "", Icon.ChevronDown)
+    val view: Part get() = box
+    private val box = SmallBox(context, "", Icon.ChevronDown)
     private var kind = kinds.first().first
     private var offset = 0
 
@@ -64,45 +64,8 @@ class PeriodPill(
     fun set(kind: String, offset: Int, label: String) {
         this.kind = kind
         this.offset = offset
-        when (val v = view) {
-            is SmallBox -> v.text = label
-            is PeriodTitle -> v.text = label
-        }
-        view.contentDescription = Strings.Stats.changePeriod(label)
-    }
-}
-
-/** The period as a card's title: its name and a gray down arrow, with no shape of its own. */
-private class PeriodTitle(context: Context) : Part(context, Tokens.LIFT_WELL, raisable = false) {
-    var text: String = ""
-        set(value) { field = value; requestLayout(); invalidate() }
-    private val words = textPaint(context, Tokens.BODY, HeadLine.TITLE_WEIGHT)
-    private var arrow: Drawable? = null
-
-    override val paintsShape: Boolean get() = false
-
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val w = words.measureText(text) + Tokens.dpf(context, ARROW_GAP + ARROW)
-        measureShape(w.toInt() + 1, Tokens.dp(context, Tokens.TOUCH), widthMeasureSpec, heightMeasureSpec)
-    }
-
-    override fun drawContent(canvas: Canvas, p: Palette) {
-        words.color = p.ink
-        val fm = words.fontMetrics
-        canvas.drawText(text, shape.left, shape.centerY() - (fm.ascent + fm.descent) / 2f, words)
-        val s = Tokens.dp(context, ARROW)
-        val d = arrow ?: Icon.ChevronDown.drawable(context, p.muted, ARROW).also { arrow = it }
-        d.setTint(p.muted)
-        val left = (shape.right - s).toInt()
-        val top = (shape.centerY() - s / 2f).toInt()
-        d.setBounds(left, top, left + s, top + s)
-        d.draw(canvas)
-    }
-
-    private companion object {
-        /** The arrow's size and its gap after the name, in dp. */
-        const val ARROW = Tokens.CHEVRON
-        const val ARROW_GAP = 4f
+        box.text = label
+        box.contentDescription = Strings.Stats.changePeriod(label)
     }
 }
 

@@ -636,7 +636,7 @@ class RateAllSheet(private val items: List<FinishedItem>, private val onDone: ()
     private lateinit var flow: CoverFlow
     private lateinit var count: Label
     private lateinit var steps: Steps
-    /** The foot: the day of the book in front, and Done. */
+    /** The foot: the day of the book in front, and Remove review. */
     private lateinit var actions: DateRow
     /** The page in front, saved when it is left. */
     private var shown = 0
@@ -670,9 +670,9 @@ class RateAllSheet(private val items: List<FinishedItem>, private val onDone: ()
             told()
         }
         body.addView(pager, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        // As the one-book sheet's foot: the day of the book in front; no Skip (a swipe or the covers go
-        // on) and no Done (each book is saved as it is left, the last as the sheet closes).
-        actions = dateAndKey(context, { forms[shown] }, null)
+        // The one-book sheet's foot, for the book in front; no Skip (a swipe or the covers go on) and no Done (each book
+        // is saved as it is left, the last as the sheet closes).
+        actions = DateRow(context) { forms[shown] }
         body.addView(actions,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Tokens.dp(context, Tokens.S4) })
         told()
@@ -699,15 +699,16 @@ class RateAllSheet(private val items: List<FinishedItem>, private val onDone: ()
         if (this::actions.isInitialized) actions.follow()
     }
 
-    /** Page `i`'s stars and day saved, when it has stars and they or the day changed since its last save ([RateSaves]). */
+    /** Page `i`'s stars and day saved, or its review removed, when that changed since its last save ([RateSaves]). */
     private fun save(i: Int) {
-        val review = saved.toSave(i, forms[i]?.review() ?: return) ?: return
+        val form = forms[i] ?: return
+        val save = saved.toSave(i, form.review(), form.removed) ?: return
         pending++
         val item = items[i]
         val app = host.app
-        app.threads.load({ runCatching { FinishedParts.saveReview(app, item, review) } }) { result ->
+        app.threads.load({ runCatching { FinishedParts.saveReview(app, item, save.review) } }) { result ->
             pending--
-            saved.answered(i, review, result.isSuccess)
+            saved.answered(i, save, result.isSuccess)
             if (result.isFailure) host.toast(Strings.Stats.NOT_SAVED)
             if (closed && pending == 0) onDone()
         }

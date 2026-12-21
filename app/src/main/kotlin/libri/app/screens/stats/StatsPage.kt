@@ -151,8 +151,10 @@ class StatsPage(context: Context, private val host: () -> MainActivity) : FrameL
         val read = s.books || !s.audiobooks
         val listen = s.audiobooks
         val kind = if (read && listen) null else if (read) StatsKind.READ else StatsKind.LISTEN
-        body.addCard(reviewsCard())
-        body.addCard(insightsCard(stats, read, listen, kind))
+        val reviews = reviewsCard()
+        body.addCard(reviews)
+        // As tall as Reviews with its covers; a card of one line there is no measure for a chart.
+        body.addCard(insightsCard(stats, read, listen, kind).apply { if (finished.isNotEmpty()) asTallAs = reviews })
         body.addCard(libraryCard())
     }
 
@@ -200,7 +202,7 @@ class StatsPage(context: Context, private val host: () -> MainActivity) : FrameL
                 clipToPadding = false
             }
             finished.getOrNull(i)?.let { item ->
-                val tile = ReviewCell(context, item, row = false)
+                val tile = ReviewCell(context, item, row = false, ratio = CARD_RATIO)
                 // A rated one says its stars, as its tile shows them; an unrated one, Rate.
                 tile.contentDescription = if (item.stars > 0) Strings.Speak.named(item.title, Strings.Speak.stars(item.stars)) else Strings.Stats.rateIt(item.title)
                 tile.onTap {
@@ -218,7 +220,7 @@ class StatsPage(context: Context, private val host: () -> MainActivity) : FrameL
      * Insights: the chart of the period picked (span): this week's Monday to Sunday, each day's time over its bar; a month's
      * days, a year's months or every year as Insights draws them, a bar opening Insights on that period.
      */
-    private fun insightsCard(stats: StatsData, read: Boolean, listen: Boolean, kind: String?): View {
+    private fun insightsCard(stats: StatsData, read: Boolean, listen: Boolean, kind: String?): StatsCard {
         val today = System.currentTimeMillis()
         val note = when (span) {
             Span.MONTH -> Strings.Stats.THIS_MONTH
@@ -234,7 +236,9 @@ class StatsPage(context: Context, private val host: () -> MainActivity) : FrameL
             clipToPadding = false
         }
         card.section(chart, bare = true)
-        val full = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        // The chart takes the height the card is given (StatsCard.asTallAs), its own where it is given none.
+        (chart.layoutParams as LinearLayout.LayoutParams).weight = 1f
+        val full = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         if (span != Span.WEEK) {
             val range = spanRange(span, 0, today, stats)
             val bars = spanSplits(stats, range, today, kind)
@@ -294,12 +298,19 @@ private class WeekPlot(context: Context, private val points: List<StatsPoint>, p
 
     private fun dp(v: Float) = v * density
 
+    /** The grooves' height, in px, as measured. */
+    private var grooveH = 0f
+
     private fun total(p: StatsPoint) = (if (read) p.read else 0L) + (if (listen) p.listen else 0L)
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         // WIDTH only where the width is unspecified; EDGE keeps room for the grooves' lip.
         val w = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED) dp(WIDTH + 2 * EDGE).toInt() else MeasureSpec.getSize(widthMeasureSpec)
-        setMeasuredDimension(w, (valueRoom + dp(EDGE + GROOVE_H + 4f + LETTER_H + EDGE)).toInt())
+        // The grooves take what an exact height leaves them.
+        val rest = valueRoom + dp(EDGE + 4f + LETTER_H + EDGE)
+        val exact = MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.EXACTLY
+        grooveH = if (exact) (MeasureSpec.getSize(heightMeasureSpec) - rest).coerceAtLeast(dp(GROOVE_LEAST)) else dp(GROOVE_H)
+        setMeasuredDimension(w, if (exact) MeasureSpec.getSize(heightMeasureSpec) else (rest + grooveH).toInt())
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -310,7 +321,7 @@ private class WeekPlot(context: Context, private val points: List<StatsPoint>, p
         val span = width - 2 * e
         val share = span / points.size.coerceAtLeast(1)
         val gw = (share / 2f).coerceIn(dp(GROOVE_W), dp(GROOVE_MOST))
-        val gh = dp(GROOVE_H)
+        val gh = grooveH
         val inset = Grooves.inset(pal, density)
         val first = e + (share - gw) / 2f
         // The letters shrink to fit their column and row at the largest font sizes.
@@ -368,6 +379,7 @@ private class WeekPlot(context: Context, private val points: List<StatsPoint>, p
         const val GROOVE_W = 12f
         const val GROOVE_MOST = 40f
         const val GROOVE_H = 76f
+        const val GROOVE_LEAST = 24f
         /** Between a day's time and the bar under it, in dp. */
         const val VALUE_GAP = 5f
         const val LETTER_H = 14f
@@ -377,6 +389,8 @@ private class WeekPlot(context: Context, private val points: List<StatsPoint>, p
 
 /** How many of the latest the Reviews card holds on an upright phone. */
 private const val LATEST = 4
+/** The tiles' covers there, height over width: a little lower than the shelf's, so the card stays short. */
+private const val CARD_RATIO = 146f / 108f
 
 /** The room each of the latest wants in a wider column, in dp. */
 private const val LATEST_DP = 110

@@ -41,11 +41,15 @@ enum class Icon(val res: Int) {
     /** The player's sleep timer: Lucide's moon with three z's in its hollow, Libri's own. */
     SleepTimer(R.drawable.ic_libri_sleep),
     /** The sleep timer's key while a timer runs. */
-    Hourglass(R.drawable.ic_hourglass), Speed(R.drawable.ic_gauge), Star(R.drawable.ic_star), Trash(R.drawable.ic_trash_2),
+    Hourglass(R.drawable.ic_hourglass), Speed(R.drawable.ic_gauge), Star(R.drawable.ic_star),
+    /** Lucide's star-off: a review taken away. */
+    Unrate(R.drawable.ic_star_off), Trash(R.drawable.ic_trash_2),
     Folder(R.drawable.ic_folder), FolderAdd(R.drawable.ic_folder_plus), FileAdd(R.drawable.ic_file_plus), Export(R.drawable.ic_file_up),
     Backup(R.drawable.ic_save), Refresh(R.drawable.ic_rotate_cw), Undo(R.drawable.ic_undo_2),
     Image(R.drawable.ic_image), Calendar(R.drawable.ic_calendar), Download(R.drawable.ic_download),
     Info(R.drawable.ic_info), Done(R.drawable.ic_circle_check), Support(R.drawable.ic_coffee),
+    /** Lucide's eye-closed, for About's Privacy. */
+    Private(R.drawable.ic_eye_closed),
     Screen(R.drawable.ic_smartphone), Fonts(R.drawable.ic_type), Navigation(R.drawable.ic_sliders_vertical),
     Turning(R.drawable.ic_chevrons_left_right),
     ArrowUp(R.drawable.ic_arrow_up), ArrowDown(R.drawable.ic_arrow_down),
@@ -54,7 +58,7 @@ enum class Icon(val res: Int) {
     StatusBar(R.drawable.ic_panel_bottom),
     /** Lucide Lab's list-chevrons-up-down, for Spacing. */
     Spacing(R.drawable.ic_list_chevrons_up_down),
-    /** Lucide's square-text, for the reading sheet's Page. */
+    /** Lucide's square-text, for the reading sheet's Page and About's Licenses. */
     PageText(R.drawable.ic_square_text),
     /** Lucide's droplet, in outline, for Ink & Paper. */
     InkPaper(R.drawable.ic_droplet),

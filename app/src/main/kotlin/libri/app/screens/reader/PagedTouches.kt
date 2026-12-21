@@ -7,7 +7,6 @@ import libri.app.platform.PdfLink
 import libri.core.reader.PageMove
 import libri.core.reader.PdfMark
 import libri.core.reader.TapAction
-import libri.core.reader.TapZones
 import libri.core.reader.tapAction
 import kotlin.math.abs
 
@@ -43,9 +42,9 @@ internal class PagedTouches(private val screen: PagedScreen) : Gestures.Listener
         if (p.zoomed && !Tokens.still) { p.unzoom(); return }
         if (!p.zoomed) screen.pdf?.linkAt(x, y)?.let { follow(it); return }
         val s = screen.app.settings
-        when (tapAction(s.tapToTurn, x.toDouble(), screen.page.width.toDouble(), screen.page.height.toDouble(), s.tapZones, y.toDouble())) {
-            TapAction.PREV -> if (s.tapZones == TapZones.SIDES) screen.sideways(-1) else screen.onward(false)
-            TapAction.NEXT -> if (s.tapZones == TapZones.SIDES) screen.sideways(1) else screen.onward(true)
+        when (tapAction(s.tapToTurn, x.toDouble(), screen.page.width.toDouble())) {
+            TapAction.PREV -> screen.sideways(-1)
+            TapAction.NEXT -> screen.sideways(1)
             else -> if (p.zoomed) p.unzoom() else screen.showBars(true)
         }
     }
@@ -55,7 +54,7 @@ internal class PagedTouches(private val screen: PagedScreen) : Gestures.Listener
         if (screen.bars.shown || screen.pages?.zoomed == true) return false
         if (screen.pdf?.linkAt(x, y) != null) return false
         val s = screen.app.settings
-        return tapAction(s.tapToTurn, x.toDouble(), screen.page.width.toDouble(), screen.page.height.toDouble(), s.tapZones, y.toDouble()) == TapAction.MENU
+        return tapAction(s.tapToTurn, x.toDouble(), screen.page.width.toDouble()) == TapAction.MENU
     }
 
     override fun onLongPress(x: Float, y: Float) = screen.selection.onLongPress(x, y)

@@ -5,7 +5,6 @@ import libri.core.library.sortable
 import libri.core.model.AudiobookRecord
 import libri.core.model.BookRecord
 import libri.core.model.Review
-import libri.core.util.MONTHS_SHORT
 import libri.core.util.shortDate
 import java.text.Collator
 import java.util.Calendar
@@ -110,7 +109,7 @@ fun finishedItems(
     Arrange.DATE,
 )
 
-/** The items for these keys, finished or not: the books picked on the shelf to share a review of. */
+/** The items for these keys, finished or not: books just marked finished, to be rated; those a picture was made of. */
 fun itemsForKeys(
     books: List<BookRecord>,
     audiobooks: List<AudiobookRecord>,
@@ -170,6 +169,12 @@ fun periodRange(period: String, offset: Int, now: Long, zone: TimeZone = TimeZon
     return PeriodRange(period, offset, localDate(y, m, monday, zone), localDate(y, m, monday + 7, zone))
 }
 
+/** The period books are of, for a picture of them: the year they were all finished in, or all time when they span more. */
+fun periodHolding(items: List<FinishedItem>, now: Long, zone: TimeZone = TimeZone.getDefault()): PeriodRange {
+    val years = items.mapTo(HashSet()) { yearOf(it.finishedOn, zone) }
+    return if (years.size == 1) periodRange(FinishedPeriod.YEAR, years.first() - yearOf(now, zone), now, zone) else periodRange(FinishedPeriod.ALL, 0, now, zone)
+}
+
 fun inRange(items: List<FinishedItem>, r: PeriodRange): List<FinishedItem> = items.filter { it.finishedOn >= r.start && it.finishedOn < r.end }
 
 fun only(items: List<FinishedItem>, include: String): List<FinishedItem> =
@@ -199,12 +204,6 @@ fun periodTitle(r: PeriodRange, zone: TimeZone = TimeZone.getDefault()): String 
     FinishedPeriod.YEAR -> yearOf(r.start, zone).toString()
     FinishedPeriod.MONTH -> monthYear(r.start, zone)
     else -> if (r.offset == 0) "This week" else "Week of ${shortDate(r.start, withYear = true, zone = zone)}"
-}
-
-/** For the period pill: a month as "Nov 2026" ("Sep", not en-GB's "Sept"); the rest as periodTitle. */
-fun periodShort(r: PeriodRange, zone: TimeZone = TimeZone.getDefault()): String {
-    if (r.period != FinishedPeriod.MONTH) return periodTitle(r, zone)
-    return "${MONTHS_SHORT[calendarAt(r.start, zone).get(Calendar.MONTH)]} ${yearOf(r.start, zone)}"
 }
 
 /** After a count: "this week", "the week of 10 Nov 2026", "in November", "in November 2025", "in 2026". */

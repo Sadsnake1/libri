@@ -10,7 +10,6 @@ import libri.core.reader.FontStyle
 import libri.core.reader.RangeKey
 import libri.core.reader.StatusItem
 import libri.core.reader.TapAction
-import libri.core.reader.TapZones
 import libri.core.reader.formatSetting
 import libri.core.reader.groupFontFiles
 import libri.core.reader.halfTheme
@@ -20,6 +19,7 @@ import libri.core.reader.parseColor
 import libri.core.reader.parseFontName
 import libri.core.reader.parseSettings
 import libri.core.reader.parseThemes
+import libri.core.reader.settingsRecord
 import libri.core.reader.snap
 import libri.core.reader.tapAction
 import libri.core.reader.themeOf
@@ -91,13 +91,10 @@ class ReaderSettingsTest {
         // One way to turn pages always stays on.
         parseSettings(mapOf("tapToTurn" to false, "swipeToTurn" to false)).let { assertEquals(listOf(true, false), listOf(it.tapToTurn, it.swipeToTurn)) }
         parseSettings(mapOf("tapToTurn" to false)).let { assertEquals(listOf(false, true), listOf(it.tapToTurn, it.swipeToTurn)) }
-        // Settings that are gone (paragraph size) and tap zones of an older name are left behind.
-        assertEquals(DEFAULT_SETTINGS, parseSettings(mapOf("tapZones" to "forward", "paragraphSize" to 160)))
-        // Tap zones and keeping the screen on are settings: read back.
-        parseSettings(mapOf("tapZones" to "topbottom", "keepScreenOn" to false)).let {
-            assertEquals("topbottom", it.tapZones)
-            assertFalse(it.keepScreenOn)
-        }
+        // Settings that are gone (paragraph size, where a tap turns the page) are left behind.
+        assertEquals(DEFAULT_SETTINGS, parseSettings(mapOf("tapZones" to "topbottom", "paragraphSize" to 160)))
+        assertFalse("and not written again", "tapZones" in settingsRecord(DEFAULT_SETTINGS, mapOf("tapZones" to "both")))
+        assertFalse(parseSettings(mapOf("keepScreenOn" to false)).keepScreenOn)
         // The way pages go is the book's (the reader's ⋮ menu), not a setting; the slide button's setting is gone too.
         assertEquals(DEFAULT_SETTINGS, parseSettings(mapOf("comicDirection" to "rtl", "slideMode" to false)))
         // The clock, the battery and the switch for the phone's status bar are settings: kept.
@@ -226,6 +223,16 @@ class ReaderSettingsTest {
         assertSame(one, withWheelFont(one, "custom:Lora"))
     }
 
+    /** The phone's own font was one of the reading fonts up to Libri 102. */
+    @Test fun thePhonesFontIsNoReadingFontAndAStoredOneReadsAsLiterata() {
+        assertFalse("phone" in FONT_LABELS)
+        val s = parseSettings(mapOf("font" to "phone", "wheelFonts" to listOf("phone", "lexend"), "statusFont" to "phone"))
+        assertEquals("literata", s.font)
+        assertEquals(listOf("lexend"), s.wheelFonts)
+        assertEquals("the status line keeps it", "system", s.statusFont)
+        assertEquals("the only one ticked: the wheel as it comes", DEFAULT_SETTINGS.wheelFonts, parseSettings(mapOf("wheelFonts" to listOf("phone"))).wheelFonts)
+    }
+
     @Test fun tellsABooksAlphabetAndWhichFontsHaveIt() {
         assertEquals(libri.core.reader.Script.CYRILLIC, libri.core.reader.scriptOf("ru"))
         assertEquals(libri.core.reader.Script.CYRILLIC, libri.core.reader.scriptOf("uk-UA"))
@@ -235,7 +242,6 @@ class ReaderSettingsTest {
         assertNull(libri.core.reader.scriptOf("ro"))
         assertNull(libri.core.reader.scriptOf(""))
         assertTrue(libri.core.reader.fontHas("literata"))
-        assertTrue(libri.core.reader.fontHas("phone"))
         assertTrue("a fonts-folder one is not looked into", libri.core.reader.fontHas("custom:Lora"))
         assertFalse(libri.core.reader.fontHas("merriweather"))
         assertFalse(libri.core.reader.fontHas("sans"))
@@ -327,19 +333,11 @@ class ReaderSettingsTest {
     }
 
     @Test fun turnsTapsIntoPageTurnsLeftBackRightForwardTheMiddleTheMenus() {
-        assertEquals(TapAction.PREV, tapAction(true, 10.0, 400.0, 800.0))
-        assertEquals(TapAction.NEXT, tapAction(true, 390.0, 400.0, 800.0))
-        assertEquals(TapAction.MENU, tapAction(true, 200.0, 400.0, 800.0))
-        assertEquals(TapAction.MENU, tapAction(false, 10.0, 400.0, 800.0))
-    }
-
-    @Test fun turnsTapsTheOtherWaysTooBothSidesForwardOrTheTopBackAndTheBottomForward() {
-        assertEquals(TapAction.NEXT, tapAction(true, 10.0, 400.0, 800.0, TapZones.BOTH))
-        assertEquals(TapAction.NEXT, tapAction(true, 390.0, 400.0, 800.0, TapZones.BOTH))
-        assertEquals(TapAction.MENU, tapAction(true, 200.0, 400.0, 800.0, TapZones.BOTH))
-        assertEquals(TapAction.PREV, tapAction(true, 10.0, 400.0, 800.0, TapZones.TOPBOTTOM, 100.0))
-        assertEquals(TapAction.NEXT, tapAction(true, 390.0, 400.0, 800.0, TapZones.TOPBOTTOM, 700.0))
-        assertEquals(TapAction.MENU, tapAction(true, 10.0, 400.0, 800.0, TapZones.TOPBOTTOM, 400.0))
+        assertEquals(TapAction.PREV, tapAction(true, 10.0, 400.0))
+        assertEquals(TapAction.NEXT, tapAction(true, 390.0, 400.0))
+        assertEquals(TapAction.MENU, tapAction(true, 200.0, 400.0))
+        assertEquals(TapAction.MENU, tapAction(false, 10.0, 400.0))
+        assertEquals("not laid out yet", TapAction.MENU, tapAction(true, 0.0, 0.0))
     }
 
     // describe('the paragraph indent')

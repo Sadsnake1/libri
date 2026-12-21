@@ -44,10 +44,9 @@ class BoardLayoutTest {
         val rated = listOf(4.0, 0.0)
         val none = listOf(0.0, 0.0)
         val (wall, tiers, year, one) = listOf(BoardKind.WALL, BoardKind.TIERS, BoardKind.YEAR, BoardKind.ONE)
-        assertEquals(listOf(wall, tiers, year, one), boardsOffered(rated, FinishedPeriod.YEAR, fromShelf = false))
-        assertEquals(listOf(wall, year, one), boardsOffered(none, FinishedPeriod.MONTH, fromShelf = false))
-        assertEquals(listOf(wall, tiers, one), boardsOffered(rated, FinishedPeriod.ALL, fromShelf = false))
-        assertEquals(listOf(wall, tiers, one), boardsOffered(rated, FinishedPeriod.YEAR, fromShelf = true))
+        assertEquals(listOf(wall, tiers, year, one), boardsOffered(rated, FinishedPeriod.YEAR))
+        assertEquals(listOf(wall, year, one), boardsOffered(none, FinishedPeriod.MONTH))
+        assertEquals(listOf(wall, tiers, one), boardsOffered(rated, FinishedPeriod.ALL))
     }
 }
 

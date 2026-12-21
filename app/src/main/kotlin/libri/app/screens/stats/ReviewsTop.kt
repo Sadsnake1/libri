@@ -3,31 +3,23 @@ package libri.app.screens.stats
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Typeface
 import android.graphics.drawable.Drawable
-import android.text.SpannableStringBuilder
 import android.text.TextPaint
 import android.text.TextUtils
-import android.text.style.ForegroundColorSpan
-import android.text.style.StyleSpan
 import android.view.MotionEvent
 import libri.app.kit.Icon
 import libri.app.kit.Pills
 import libri.app.kit.Palette
 import libri.app.kit.Part
-import libri.app.kit.Strings
 import libri.app.kit.Tokens
 import libri.app.kit.textPaint
-import libri.core.stats.FinishedItem
-import libri.core.stats.FinishedKind
 import kotlin.math.max
 
 /**
- * A row that opens something, 44 dp high: an outlined star (unless `star` is off), its words, a gray count ([trailing])
- * and a chevron. Flat as a key in a box; `raised`, a pill of its own; `bare`, plain words with no shape, set at its left edge.
+ * A row that opens something, a box of its own 44 dp high: an outlined star (unless `star` is off), its words, a gray
+ * count ([trailing]) and a chevron.
  */
-internal class RateBox(context: Context, private val bare: Boolean = false, private val star: Boolean = true, raised: Boolean = false) :
-    Part(context, Tokens.LIFT_KEY_WIDE, raisable = !bare) {
+internal class RateBox(context: Context, private val star: Boolean = true) : Part(context, Tokens.LIFT_KEY_WIDE) {
     var text: String = ""
         set(value) { field = value; contentDescription = value; invalidate() }
     var trailing: String = ""
@@ -37,12 +29,6 @@ internal class RateBox(context: Context, private val bare: Boolean = false, priv
     private val small = textPaint(context, Tokens.SMALL).apply { fontFeatureSettings = "'tnum'" }
     private var chevron: Drawable? = null
 
-    init {
-        inBox = !raised
-    }
-
-    override val paintsShape: Boolean get() = !bare
-
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         measureShape(max(0, MeasureSpec.getSize(widthMeasureSpec) - 2 * room), Tokens.dp(context, Tokens.TOUCH), widthMeasureSpec, heightMeasureSpec)
     }
@@ -50,7 +36,7 @@ internal class RateBox(context: Context, private val bare: Boolean = false, priv
     override fun drawContent(canvas: Canvas, p: Palette) {
         val fg = if (isEnabled) p.ink else p.second
         val lead = Tokens.dpf(context, 18f)
-        val left = shape.left + if (bare) 0f else Tokens.dpf(context, Tokens.S5)
+        val left = shape.left + Tokens.dpf(context, Tokens.S5)
         var x = left
         if (star) {
             Stars.draw(canvas, Stars.OUTLINE, left, shape.centerY() - lead / 2, lead, fg)
@@ -113,16 +99,3 @@ internal class OnPill(context: Context, private val label: String, clearLabel: S
         Pills.drawContent(canvas, context, shape.left, shape.centerY(), label, d, words, p)
     }
 }
-
-/** What a period holds, for the head of Reviews: "9 books · 3 audiobooks", its counts bold in the ink. */
-internal fun headLine(items: List<FinishedItem>, ink: Int): CharSequence {
-    val books = items.count { it.kind == FinishedKind.BOOK }
-    val line = SpannableStringBuilder(Strings.Reviews.headLine(books, items.size - books))
-    for (m in COUNT.findAll(line)) {
-        line.setSpan(StyleSpan(Typeface.BOLD), m.range.first, m.range.last + 1, 0)
-        line.setSpan(ForegroundColorSpan(ink), m.range.first, m.range.last + 1, 0)
-    }
-    return line
-}
-
-private val COUNT = Regex("[0-9][0-9,]*")

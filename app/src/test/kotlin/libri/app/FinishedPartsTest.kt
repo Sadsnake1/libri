@@ -152,4 +152,15 @@ class FinishedPartsTest {
         assertNull(audiobooks.get("x1")!!.review)
         assertEquals(review.line, library.book("x1")!!.review!!.line)
     }
+
+    /** Reviews' Remove review, unlike its Delete: the books stay, finished and unrated, those off the shelf too. */
+    @Test fun aRemovedReviewLeavesItsBookInReviewsUnrated() {
+        finishedBook("b1")
+        finishedBook("b2", removed = true)
+        assertTrue(shown().all(FinishedParts::reviewed))
+        for (item in shown()) FinishedParts.saveReview(library, audiobooks, item, null)
+        assertEquals(setOf("book:b1", "book:b2"), shown().map { it.key }.toSet())
+        assertTrue(shown().none(FinishedParts::reviewed))
+        assertTrue(library.book("b1")!!.finished)
+    }
 }

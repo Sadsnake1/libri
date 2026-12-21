@@ -24,8 +24,6 @@ object BuiltInFont {
     const val READERLY = "readerly"
     /** Latin letters only. */
     const val LEXEND = "lexend"
-    /** The phone's own sans. */
-    const val PHONE = "phone"
 }
 
 /** As the phone is set, always with the phone, or held upright or sideways. */
@@ -92,8 +90,6 @@ data class AppSettings(
     val brightnessHand: Double,
     /** Taps turn pages; else every tap opens the menus. */
     val tapToTurn: Boolean,
-    /** TapZones. */
-    val tapZones: String,
     val swipeToTurn: Boolean,
     /** A TurnAnimation. */
     val turnAnimation: String,
@@ -194,7 +190,6 @@ data class AppSettings(
         "brightness" to brightness,
         "brightnessHand" to brightnessHand,
         "tapToTurn" to tapToTurn,
-        "tapZones" to tapZones,
         "swipeToTurn" to swipeToTurn,
         "turnAnimation" to turnAnimation,
         "scrollText" to scrollText,
@@ -306,7 +301,6 @@ val FONT_LABELS: Map<String, String> = linkedMapOf(
     BuiltInFont.MERRIWEATHER to "Merriweather",
     BuiltInFont.SANS to "Atkinson Hyperlegible Next",
     BuiltInFont.LEXEND to "Lexend",
-    BuiltInFont.PHONE to "The phone's font",
 )
 
 /** The reading fonts' names on the wheels, shortened to fit. */
@@ -341,7 +335,6 @@ val DEFAULT_SETTINGS = AppSettings(
     brightness = null,
     brightnessHand = 0.5,
     tapToTurn = true,
-    tapZones = TapZones.SIDES,
     swipeToTurn = true,
     turnAnimation = TurnAnimation.SLIDE,
     pageDirection = PageDirection.LTR,
@@ -394,7 +387,7 @@ fun themeOf(s: AppSettings): ThemeInUse {
 /** The family name of a fonts-folder choice, or null for a bundled font. */
 fun customFamily(font: String): String? = if (font.startsWith(CUSTOM_PREFIX)) font.substring(CUSTOM_PREFIX.length) else null
 
-/** The alphabets some of the shipped fonts lack (all but Literata and the phone's own). */
+/** The alphabets some of the shipped fonts lack (all but Literata). */
 object Script {
     const val CYRILLIC = "cyrillic"
     const val GREEK = "greek"
@@ -414,9 +407,8 @@ fun scriptOf(language: String): String? {
     return null
 }
 
-/** Whether a font has Cyrillic and Greek letters ([scriptOf]): Literata and the phone's do, a folder one is taken to. */
-fun fontHas(font: String): Boolean =
-    font == BuiltInFont.LITERATA || font == BuiltInFont.PHONE || customFamily(font) != null
+/** Whether a font has Cyrillic and Greek letters ([scriptOf]): Literata does, a folder one is taken to. */
+fun fontHas(font: String): Boolean = font == BuiltInFont.LITERATA || customFamily(font) != null
 
 /** The bundled font chosen, or null for a fonts-folder one. */
 fun builtInFont(font: String): String? = if (customFamily(font) == null) font else null
@@ -456,6 +448,8 @@ private fun parseFont(value: Any?, fallback: String): String {
 private fun parseStatusFont(value: Any?, fallback: String): String {
     // Older names for the serif.
     if (value == "serif" || value == "georgia") return BuiltInFont.LITERATA
+    // The phone's font while it was one of the reading fonts: the status line keeps it, under its own name.
+    if (value == "phone") return StatusFont.SYSTEM
     if (value !is String) return fallback
     if (value in FONT_LABELS) return value
     return if (isFolderFont(value)) value else oneOf(STATUS_FONTS, value, fallback)
@@ -581,7 +575,6 @@ fun parseSettings(value: Any?): AppSettings {
         // One way to turn pages always stays on.
         tapToTurn = bool("tapToTurn", d.tapToTurn) || !bool("swipeToTurn", d.swipeToTurn),
         swipeToTurn = bool("swipeToTurn", d.swipeToTurn),
-        tapZones = oneOf(TAP_ZONES, v["tapZones"], d.tapZones),
         turnAnimation = oneOf(TurnAnimation.VALUES, v["turnAnimation"], d.turnAnimation),
         pageDirection = if (v["pageDirection"] == PageDirection.RTL) PageDirection.RTL else PageDirection.LTR,
         keepScreenOn = bool("keepScreenOn", d.keepScreenOn),
@@ -639,7 +632,7 @@ fun settingsRecord(s: AppSettings, stored: Any?): Map<String, Any?> = keepUnknow
 private val RETIRED_SETTINGS = setOf(
     "amoled", "breakMinutes", "pageScroll", "ink", "inkStrength", "paper", "paperStrength",
     "statusTop", "scanContrast", "engines", "shareHidden", "look", "appMode", "appDay", "appNight", "appTheme", "readerToolOrder", "dayStart", "nightStart",
-    "ownTiers", "shareOwnTiers", "twoColumns", "welcomed", "pageTurn",
+    "ownTiers", "shareOwnTiers", "twoColumns", "welcomed", "pageTurn", "tapZones",
 )
 
 private val SETTINGS_FIELDS: Set<String> by lazy { DEFAULT_SETTINGS.toJson().keys + RETIRED_SETTINGS }

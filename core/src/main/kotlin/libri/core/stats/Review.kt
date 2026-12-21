@@ -51,15 +51,19 @@ fun parseReview(v: Any?): Review? {
 fun reviewFields(review: Review): Map<String, Any?> =
     linkedMapOf("stars" to review.stars, "finishedOn" to review.finishedOn, "line" to review.line)
 
+/** What a Rate page saves: `review`, or, null, that the review goes. */
+class RateSave(val review: Review?)
+
 /**
- * What a Rate page saves as it closes, or as Libri is left with it open: `now`, the page's stars and day, when it has
- * stars and they or the day differ from `last`, the review saved before (the record's, or the page's own last save);
- * null for nothing. Stars taken off are not a removal: only the menu's Remove removes.
+ * What a Rate page saves as it closes, or as Libri is left with it open; null for nothing. `now` is the page's stars and
+ * day, saved when it has stars and they or the day differ from `last`, the review saved before (the record's, or the
+ * page's own last save). With no stars the review goes only when Remove review took them off (`removed`): stars tapped
+ * away are no removal.
  */
-fun reviewToSave(last: Review?, now: Review): Review? {
-    if (now.stars <= 0) return null
-    if (last != null && last.stars == now.stars && last.finishedOn == now.finishedOn) return null
-    return now
+fun rateSave(last: Review?, now: Review, removed: Boolean): RateSave? = when {
+    now.stars > 0 -> if (last != null && last.stars == now.stars && last.finishedOn == now.finishedOn) null else RateSave(now)
+    removed && last != null && last.stars > 0 -> RateSave(null)
+    else -> null
 }
 
 /** "4.5", "4", or "" for no stars. */
@@ -69,26 +73,26 @@ fun starsLabel(stars: Double): String {
 }
 
 /**
- * What a sheet of Rate pages has saved, by page: the review last sent, which the page's next save is weighed against
- * ([reviewToSave]), and the last one stored. A save that fails puts its page back to its last stored review, so a page
+ * What a sheet of Rate pages has saved, by page: the save last sent, which the page's next save is weighed against
+ * ([rateSave]), and the last one stored. A save that fails puts its page back to its last stored save, so a page
  * whose earlier save worked still counts as rated; a later save of that page on its way keeps its place. Saves are
  * answered in the order they were sent.
  */
 class RateSaves {
-    private val sent = HashMap<Int, Review>()
-    private val stored = HashMap<Int, Review>()
+    private val sent = HashMap<Int, RateSave>()
+    private val stored = HashMap<Int, RateSave>()
 
-    /** Page `i`'s review to save, kept as sent; null when there is nothing to save. */
-    fun toSave(i: Int, now: Review): Review? = reviewToSave(sent[i], now)?.also { sent[i] = it }
+    /** What page `i` has to save, kept as sent; null when there is nothing to save. */
+    fun toSave(i: Int, now: Review, removed: Boolean): RateSave? = rateSave(sent[i]?.review, now, removed)?.also { sent[i] = it }
 
-    /** Page `i`'s save of `review` answered: `worked`, or failed. */
-    fun answered(i: Int, review: Review, worked: Boolean) {
-        if (worked) { stored[i] = review; return }
-        if (sent[i] !== review) return
+    /** Page `i`'s `save` answered: `worked`, or failed. */
+    fun answered(i: Int, save: RateSave, worked: Boolean) {
+        if (worked) { stored[i] = save; return }
+        if (sent[i] !== save) return
         val before = stored[i]
         if (before != null) sent[i] = before else sent.remove(i)
     }
 
     /** Page `i` has a review saved, or one on its way. */
-    fun rated(i: Int): Boolean = i in sent
+    fun rated(i: Int): Boolean = sent[i]?.review != null
 }

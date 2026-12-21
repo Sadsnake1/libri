@@ -61,31 +61,6 @@ class HeadLine(context: Context, title: String, note: String = "", noteAtEnd: Bo
     /** Something at the row's end (a See link, a size). */
     fun end(v: View) = addView(v, standingOut())
 
-    /** Something pressed in the title's place (Reviews' period), a line after it as between a bar's keys. */
-    fun lead(v: View) {
-        name.text = ""
-        name.visibility = View.INVISIBLE
-        addView(v, 0, standingOut())
-        lead = v
-        // The note as far after the line as the line is after the lead.
-        (note.layoutParams as LayoutParams).leftMargin = Tokens.dp(context, 2 * LEAD_GAP)
-    }
-    private var lead: View? = null
-
-    /** The note in the middle of the room after the lead's line: as far from that line as from the frame. */
-    fun noteCentered() {
-        note.gravity = Gravity.CENTER
-        (note.layoutParams as LayoutParams).rightMargin = Tokens.dp(context, LEAD_GAP) - paddingRight
-        requestLayout()
-    }
-
-    override fun dispatchDraw(canvas: Canvas) {
-        super.dispatchDraw(canvas)
-        val v = lead ?: return
-        val p = context.libri.palette
-        if (Style.of(p.dark).separators) Surface.shared.separator(canvas, v.right + Tokens.dpf(context, LEAD_GAP), 0f, height.toFloat(), p, resources.displayMetrics.density)
-    }
-
     companion object {
         /** A title's weight in every card head. */
         const val TITLE_WEIGHT = 700
@@ -93,8 +68,6 @@ class HeadLine(context: Context, title: String, note: String = "", noteAtEnd: Bo
         const val PAD_Y = 12f
         const val NOTE_GAP = 8f
         const val END_TUCK = 4f
-        /** From a lead to the line after it, in dp. */
-        const val LEAD_GAP = 12f
     }
 }
 
@@ -138,8 +111,6 @@ open class Card(context: Context, title: String, note: String = "", noteAtEnd: B
     /** The lines across a card: none, one under its head, or one over each of its parts. */
     enum class Rules { NONE, HEAD, ALL }
 
-    /** Whether the card's head has given way to nothing ([heading] null): then no line under a head. */
-    private var headless = false
     val head = HeadLine(context, title, note, noteAtEnd)
     val name: Label get() = head.name
     val note: Label get() = head.note
@@ -150,16 +121,6 @@ open class Card(context: Context, title: String, note: String = "", noteAtEnd: B
     }
 
     fun end(v: View) = head.end(v)
-
-    fun lead(v: View) = head.lead(v)
-    fun noteCentered() = head.noteCentered()
-
-    /** The head given way to `v`, a heading that draws itself, or to nothing (null): the parts then start at the top. */
-    fun heading(v: View?) {
-        removeView(head)
-        headless = v == null
-        if (v != null) addView(v, 0, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-    }
 
     /** A part of the card, set in from the card's sides (or [bare], as it is: a row of cells). */
     fun section(v: View, bare: Boolean = false) {
@@ -175,7 +136,7 @@ open class Card(context: Context, title: String, note: String = "", noteAtEnd: B
 
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
-        if (rules == Rules.NONE || rules == Rules.HEAD && headless) return
+        if (rules == Rules.NONE) return
         val p = context.libri.palette
         val r = room.toFloat()
         for (i in 1 until childCount) {

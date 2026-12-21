@@ -119,7 +119,7 @@ class SearchPage(context: Context, private val screen: LibraryScreen) : FrameLay
     }
 
     private fun details(item: Any) = when (item) {
-        is BookRecord -> screen.host.sheets.show(BookSheet(screen, item))
+        is BookRecord -> screen.host.sheets.show(BookSheet(item))
         is AudiobookRecord -> screen.host.sheets.show(AudiobookFacts(item, null))
         else -> {}
     }

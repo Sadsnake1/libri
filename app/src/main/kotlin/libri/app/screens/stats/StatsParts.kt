@@ -117,6 +117,15 @@ object Stars {
 
 /** A card of the Stats tab: a card whose head ends in its See link, the whole card a tap that opens its page. */
 class StatsCard(context: Context, title: String, see: String, note: String = "", private val open: () -> Unit) : Card(context, title, note, rules = Rules.ALL) {
+    /** The card over it in the same column whose height it takes, its part with a weight giving or taking the rest; null, its own. */
+    var asTallAs: View? = null
+
+    // The column measures its cards from the top, so the one over it has its height by now.
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val h = asTallAs?.measuredHeight ?: 0
+        super.onMeasure(widthMeasureSpec, if (h > 0) MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY) else heightMeasureSpec)
+    }
+
     private var pressed = false
     private var downX = 0f
     private var downY = 0f

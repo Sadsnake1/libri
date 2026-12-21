@@ -21,12 +21,12 @@ import libri.app.shell.MainActivity
  * under what opened it (the whole box, for a key in a boxed row), its right edge on that one's.
  */
 class Menu(private val context: Context, private val overPage: Boolean = false) {
-    private class Item(val text: String, val icon: Icon?, val checked: Boolean, val sub: String?, val action: () -> Unit)
+    private class Item(val text: String, val icon: Icon?, val checked: Boolean, val action: () -> Unit)
     private val items = ArrayList<Item>()
 
-    /** A row: its words on one line, and `sub` as a smaller gray line under them when given. */
-    fun item(text: String, icon: Icon? = null, checked: Boolean = false, sub: String? = null, action: () -> Unit): Menu {
-        items += Item(text, icon, checked, sub, action)
+    /** A row: its words on one line. */
+    fun item(text: String, icon: Icon? = null, checked: Boolean = false, action: () -> Unit): Menu {
+        items += Item(text, icon, checked, action)
         return this
     }
 
@@ -62,7 +62,7 @@ class Menu(private val context: Context, private val overPage: Boolean = false) 
         popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         var chosen: View? = null
         for (item in items) {
-            val row = Row(context, item.text, item.sub, icon = item.icon, chevron = false, dish = false)
+            val row = Row(context, item.text, icon = item.icon, chevron = false, dish = false)
             row.checked = item.checked
             if (item.checked) chosen = row
             row.onTap {
