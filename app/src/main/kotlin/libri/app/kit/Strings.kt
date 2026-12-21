@@ -83,7 +83,7 @@ object Strings {
         const val NOT_NOW = "Not now"
         /** E-ink offered on an e-reader's first shelf (StillScreenOffer); the other key is NOT_NOW. */
         const val EINK_OFFER = "This looks like an e-ink screen"
-        const val EINK_OFFER_WORDS = "E-ink turns motion off and makes every list turn by the page. You can change it in Settings › Screen."
+        const val EINK_OFFER_WORDS = "E-ink turns off every animation, page turns too, and makes lists turn by the page. You can change it in Settings › Screen."
         const val TURN_EINK_ON = "Turn E-ink on"
         const val ADDING = "Adding…"
         fun foundLine(books: Int, audiobooks: Int): String {
@@ -511,8 +511,6 @@ object Strings {
     object Paged {
         /** The bar's tool in place of Aa and Day or Night, and its sheet's title. */
         const val VIEW = "View"
-        /** View › Fit page to: the page's print fitted to the screen, its white margins left off. */
-        const val FIT_CONTENT = "Content"
         const val PDF_PAGES = "PDF pages"
         const val LIGHT_PAGES = "Light"
         const val DARK_PAGES = "Dark"
@@ -871,6 +869,8 @@ object Strings {
         const val WHILE_READING = "While reading"
         const val KEEP_ON = "Keep screen on"
         const val STILL = "E-ink"
+        /** Under the E-ink switch while it is on. */
+        const val STILL_SAYS = "E-ink turns off all animations, including page turns."
         const val ORIENTATION = "Orientation"
         const val SYSTEM = "System"
         const val AUTO = "Auto"
@@ -1274,6 +1274,11 @@ object Strings {
     /** About › What's new: each release's changes, the latest first. */
     object WhatsNew {
         val RELEASES: List<Pair<String, List<String>>> = listOf(
+            "Version 102" to listOf(
+                "E-ink improvements.",
+                "Better drop caps.",
+                "Some UI fixes.",
+            ),
             "Version 101" to listOf(
                 "E-ink mode: whole-page turns, screens that fit.",
                 "A faster book engine and first page.",

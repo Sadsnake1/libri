@@ -17,6 +17,7 @@ import android.widget.TextView
 import kotlin.math.abs
 import libri.core.paging.StillFit
 import libri.core.paging.StillPages
+import libri.core.paging.StillRows
 
 /**
  * A scrolling list that, with E-ink on, turns a page at a time: a drag moves nothing while the finger is down, and
@@ -48,6 +49,7 @@ open class PageScrollView(context: Context) : ScrollView(context) {
     /** The column's own least height, put back when E-ink goes off. */
     private var ownMinHeight = -1
     private val shown = Rect()
+    private val drawnPart = IntArray(2)
     private val markPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.RIGHT }
     /** The corner's words for the page shown, made when the page changes, not at each draw. */
     private var markWords = ""
@@ -181,8 +183,7 @@ open class PageScrollView(context: Context) : ScrollView(context) {
      * into its lines.
      */
     private fun collect(v: View, offset: Int, room: Int) {
-        // A plain view is room between rows, not a row: a page that showed it whole would reach the next row's edge.
-        if (v.javaClass == View::class.java) return
+        if (isGap(v)) return
         val lines = (v as? TextView)?.layout
         if (lines != null && v.height > room) {
             for (i in 0 until lines.lineCount) add(offset + v.top + v.paddingTop + lines.getLineTop(i), offset + v.top + v.paddingTop + lines.getLineBottom(i))
@@ -314,24 +315,22 @@ open class PageScrollView(context: Context) : ScrollView(context) {
         spreadShown = -1
     }
 
-    /**
-     * Whether a group's shown children stand one under the next, none beside another: rows may overlap a little (a
-     * shared border), not by half of either.
-     */
+    /** Whether a group's rows stand one under the next, none beside another (core StillRows). */
     private fun stacked(g: ViewGroup): Boolean {
-        var below = Int.MIN_VALUE
-        var lastHeight = 0
-        var any = false
+        val tops = IntArray(g.childCount)
+        val bottoms = IntArray(g.childCount)
+        var n = 0
         for (i in 0 until g.childCount) {
             val c = g.getChildAt(i)
-            if (c.visibility == GONE) continue
-            if (below != Int.MIN_VALUE && c.top < below - minOf(c.height, lastHeight) / 2) return false
-            below = c.bottom
-            lastHeight = c.height
-            any = true
+            if (c.visibility == GONE || isGap(c)) continue
+            tops[n] = c.top
+            bottoms[n++] = c.bottom
         }
-        return any
+        return StillRows.stacked(tops, bottoms, n)
     }
+
+    /** Room between rows, not a row: a page that showed it whole would reach the next row's edge. */
+    private fun isGap(v: View): Boolean = v.javaClass == View::class.java || v is GroupGap
 
     override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
         super.onScrollChanged(l, t, oldl, oldt)
@@ -365,24 +364,10 @@ open class PageScrollView(context: Context) : ScrollView(context) {
             if (clipBounds != shown) clipBounds = shown
             return
         }
-        var end = top
-        var cut = Int.MAX_VALUE
-        var above = top
-        for (i in 0 until rows) {
-            if (tops[i] < top) {
-                above = maxOf(above, bottoms[i])
-                continue
-            }
-            if (bottoms[i] <= top + room) end = maxOf(end, bottoms[i]) else cut = minOf(cut, tops[i])
-        }
-        if (end == top) end = top + room
-        // Where the last whole row and the first not shown overlap (parts share their shadow room), halfway between:
-        // the one's edge drawn, the other's not.
-        if (cut in (top + 1) until end) end = (cut + end) / 2
-        // At the first page the head is the list's own (its title, the air over its first row): shown whole. Further on,
-        // where the row above overlaps the page's first, from halfway: the first's edge drawn, the one above's not.
-        val from = if (scrollY == 0) 0 else paddingTop + coverTop + (above - top).coerceAtMost(room) / 2
-        shown.set(0, from, width, paddingTop + coverTop + (end - top))
+        StillRows.drawn(tops, bottoms, rows, top, room, drawnPart)
+        // At the first page the head is the list's own (its title, the air over its first row): shown whole.
+        val from = if (scrollY == 0) 0 else paddingTop + coverTop + drawnPart[0] - top
+        shown.set(0, from, width, paddingTop + coverTop + drawnPart[1] - top)
         if (clipBounds != shown) clipBounds = shown
     }
 

@@ -181,22 +181,9 @@ class NavigationSettingsTest {
         assertEquals(listOf("turn", "width"), moveAndFit(mapOf("pageScroll" to false, "pageFit" to "width")))
         assertEquals(listOf("across", "height"), moveAndFit(mapOf("pageMove" to "across", "pageFit" to "page")))
         assertEquals(listOf("turn", "height"), moveAndFit(mapOf("pageMove" to "turn", "pageFit" to "height")))
+        // Libri 101's Content, which showed a page whole too, is the height now that it is gone.
+        assertEquals(listOf("turn", "height"), moveAndFit(mapOf("pageMove" to "turn", "pageFit" to "content")))
         assertEquals("down", parseSettings(mapOf("pageMove" to "sideways")).pageMove)
-    }
-
-    @Test fun aFitStoredBeforeContentCameReadsAsBeforeAndContentIsKept() {
-        // Every fit a phone may hold from before reads as it did.
-        assertEquals(listOf("turn", "width"), moveAndFit(mapOf("pageMove" to "turn", "pageFit" to "width")))
-        assertEquals(listOf("turn", "height"), moveAndFit(mapOf("pageMove" to "turn", "pageFit" to "height")))
-        assertEquals(listOf("turn", "height"), moveAndFit(mapOf("pageMove" to "turn", "pageFit" to "page")))
-        assertEquals(listOf("turn", "width"), moveAndFit(mapOf("pageMove" to "turn", "pageFit" to "screen")))
-        assertEquals(listOf("turn", "width"), moveAndFit(mapOf("pageMove" to "turn")))
-        // Content, chosen, is kept and read back.
-        assertEquals(listOf("turn", "content"), moveAndFit(mapOf("pageMove" to "turn", "pageFit" to "content")))
-        assertEquals("content", parseSettings(DEFAULT_SETTINGS.copy(pageFit = PageFit.CONTENT).toJson()).pageFit)
-        // Scrolled down the pages are as wide as the screen; across, Content is in force (fitted to the height there).
-        assertEquals("width", navigationOf(DEFAULT_SETTINGS.copy(pageMove = "down", pageFit = "content"), PageDirection.LTR, false).fit)
-        assertEquals("content", navigationOf(DEFAULT_SETTINGS.copy(pageMove = "turn", pageFit = "content"), PageDirection.LTR, false).fit)
     }
 
     @Test fun showsEachGroupsChoice() {

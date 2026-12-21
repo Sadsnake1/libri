@@ -14,26 +14,89 @@ object PageLines {
         }
     }
 
-    /** The box round the page's drop cap (glyphs over [CAP] times their line's size), placed and scaled, in px; or null. */
-    fun cap(list: DisplayList, left: Float, top: Float, scale: Float): FloatArray? {
+    /**
+     * The page's drop caps (glyphs over [CAP] times their line's size), top to bottom, [MOST_CAPS] at most, each as five
+     * numbers: the box it alone stands in (left, top, right, bottom), placed and scaled, in px, and how many times its
+     * lines' size it is. The box ends short of the words beside it and of the lines over and under it, so what is done
+     * to the cap's size inside it touches no other letter. Null for a page with none.
+     */
+    fun caps(list: DisplayList, left: Float, top: Float, scale: Float): FloatArray? {
+        // Most pages are of one size, or near it: told by their few runs, with no glyph read.
+        var least = Float.MAX_VALUE
+        var most = 0f
+        for (r in 0 until list.runCount) { least = minOf(least, list.runSize[r]); most = maxOf(most, list.runSize[r]) }
+        if (most <= CAP * least) return null
         val m = measure(list) ?: return null
-        var box: FloatArray? = null
+        // Each cap's line, its first and last glyph's x, its size and its baseline: a cap's letters share their line.
+        val lines = IntArray(MOST_CAPS)
+        val at = FloatArray(MOST_CAPS * 4)
+        var n = 0
         for (r in 0 until list.runCount) {
             val s = list.runSize[r]
             for (g in list.runStart[r] until list.runStart[r] + list.runLength[r]) {
                 val y = list.glyphPositions[g * 2 + 1]
-                if (s <= CAP * m.sizes[m.lineOf(y)]) continue
+                val line = m.lineOf(y)
+                if (s <= CAP * m.sizes[line]) continue
                 val x = list.glyphPositions[g * 2]
-                val b = box ?: floatArrayOf(Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE).also { box = it }
-                b[0] = minOf(b[0], left + x * scale); b[1] = minOf(b[1], top + (y - 0.8f * s) * scale)
-                b[2] = maxOf(b[2], left + (x + s) * scale); b[3] = maxOf(b[3], top + y * scale)
+                var i = 0
+                while (i < n && lines[i] != line) i++
+                if (i == n) {
+                    if (n == MOST_CAPS) continue
+                    lines[n++] = line
+                    at[i * 4] = x; at[i * 4 + 1] = x; at[i * 4 + 2] = s; at[i * 4 + 3] = y
+                } else {
+                    at[i * 4] = minOf(at[i * 4], x); at[i * 4 + 1] = maxOf(at[i * 4 + 1], x); at[i * 4 + 2] = maxOf(at[i * 4 + 2], s)
+                }
             }
         }
-        return box
+        if (n == 0) return null
+        val out = FloatArray(n * CAP_NUMBERS)
+        for (i in 0 until n) {
+            val first = at[i * 4]; val last = at[i * 4 + 1]; val s = at[i * 4 + 2]; val base = at[i * 4 + 3]
+            val body = m.sizes[lines[i]]
+            val room = BESIDE * body
+            // The words beside it begin past its last letter, on a line between its top and its baseline.
+            val beside = firstBeside(list, m, last, base - CAPITAL * s, base)
+            val right = if (beside == Float.MAX_VALUE) last + s else maxOf(beside - room, last)
+            // The nearest line over its top and the one under its baseline.
+            var over = lines[i]
+            while (over >= 0 && m.bases[over] > base - CAPITAL * s) over--
+            val under = lines[i] + 1
+            var y0 = base - 0.95f * s
+            var y1 = base + 0.3f * s
+            if (over >= 0) y0 = maxOf(y0, m.bases[over] + 0.3f * m.sizes[over])
+            if (under < m.count) y1 = maxOf(base, minOf(y1, m.bases[under] - 0.8f * m.sizes[under]))
+            val o = i * CAP_NUMBERS
+            out[o] = left + (first - room) * scale; out[o + 1] = top + y0 * scale
+            out[o + 2] = left + right * scale; out[o + 3] = top + y1 * scale
+            out[o + 4] = s / body
+        }
+        return out
+    }
+
+    /** The least x past `x` of the glyphs that are no cap's, on the baselines from `y0` to `y1`; MAX_VALUE for none. */
+    private fun firstBeside(list: DisplayList, m: Measured, x: Float, y0: Float, y1: Float): Float {
+        var least = Float.MAX_VALUE
+        for (r in 0 until list.runCount) for (g in list.runStart[r] until list.runStart[r] + list.runLength[r]) {
+            val gx = list.glyphPositions[g * 2]
+            val gy = list.glyphPositions[g * 2 + 1]
+            if (gx > x && gx < least && gy > y0 && gy <= y1 + 1f && list.runSize[r] <= CAP * m.sizes[m.lineOf(gy)]) least = gx
+        }
+        return least
     }
 
     /** How many times its line's size a glyph is to be a drop cap. */
     const val CAP = 1.5f
+
+    /** The caps [caps] gives of a page at most, and the numbers it gives for each. */
+    const val MOST_CAPS = 4
+    const val CAP_NUMBERS = 5
+
+    /** Half the gap the layout leaves between a cap and the words beside it, in em of their size. */
+    private const val BESIDE = 0.125f
+
+    /** A capital's height in em, near enough for the faces Libri reads in. */
+    private const val CAPITAL = 0.7f
 
     /** The page's lines: each one's baseline and size, top to bottom. */
     private class Measured(val bases: FloatArray, val sizes: FloatArray, val count: Int) {

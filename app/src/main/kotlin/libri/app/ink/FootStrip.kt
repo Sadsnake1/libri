@@ -7,10 +7,10 @@ import libri.engine.render.DisplayList
 import libri.engine.render.PageLines
 
 /**
- * A page's lines in view px, for the lab inks: x-height top and baseline pairs, top to bottom ([lines]), and the drop
- * cap's box ([cap]: left, top, right, bottom), which takes no "toward the foot" tone.
+ * A page's lines in view px, for the inks: x-height top and baseline pairs, top to bottom ([lines]), and its drop caps
+ * ([caps], as PageLines.caps gives them), inked at their own size and with no "toward the foot" tone.
  */
-class PageLetters(val lines: FloatArray, val cap: FloatArray? = null)
+class PageLetters(val lines: FloatArray, val caps: FloatArray? = null)
 
 /**
  * A page's lines as a picture for the lab ink shader, made once per page when it is baked: one px wide and as tall as
@@ -19,7 +19,7 @@ class PageLetters(val lines: FloatArray, val cap: FloatArray? = null)
 object FootStrip {
     /** The page's lines from its display list placed at `left`, `top` and scaled; null for a page with no glyphs. */
     fun letters(list: DisplayList, left: Float, top: Float, scale: Float): PageLetters? =
-        PageLines.of(list, top, scale)?.let { PageLetters(it, PageLines.cap(list, left, top, scale)) }
+        PageLines.of(list, top, scale)?.let { PageLetters(it, PageLines.caps(list, left, top, scale)) }
 
     /** The strip for a page `height` px tall; each row belongs to the nearest line (the gap between two split in half). */
     fun shader(lines: FloatArray, height: Int): Shader? {

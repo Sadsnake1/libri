@@ -123,6 +123,7 @@ open class Row(context: Context, text: String, sub: String? = null, private val 
     var face: Typeface? = null
         set(value) { field = value; words.typeface = value ?: context.libri.type.ui(500); invalidate() }
     protected val words = textPaint(context, Tokens.BODY, 500)
+    private val name = FaceName(words)
     private val small = textPaint(context, Tokens.SMALL)
     private var lead: Drawable? = null
     private var end: Drawable? = null
@@ -206,9 +207,16 @@ open class Row(context: Context, text: String, sub: String? = null, private val 
         }
         val roomW = right - x
         words.color = if (isEnabled) p.ink else p.second
+        val s = sub
+        if (face != null && s == null) {
+            // A font's name in itself: fitted and set by its letters, whatever the font says of its line.
+            val size = words.textSize
+            canvas.drawText(name.fit(text, size, roomW, shape.height() * 0.8f), x, name.baseline(cy), words)
+            words.textSize = size
+            return
+        }
         val fm = words.fontMetrics
         val line = TextUtils.ellipsize(text, words, roomW, TextUtils.TruncateAt.END).toString()
-        val s = sub
         if (s == null) {
             canvas.drawText(line, x, cy - (fm.ascent + fm.descent) / 2f, words)
         } else {

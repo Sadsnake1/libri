@@ -6,6 +6,10 @@ package libri.app.ink
  * noise is rebuilt with other random numbers, a different pattern with the same spread.
  */
 object Shaders {
+    /** How a drop cap's edge and its grain grow with its size: powers of it, 0 not at all, 1 as the letter does. */
+    private const val EDGE_GROWS = "0.3"
+    private const val GRAIN_GROWS = "0.7"
+
     /**
      * Gradient noise as SVG's feTurbulence makes it. The lattice repeats every 251 cells (a prime): 251 is small enough
      * that every step below is exact in 32-bit floats on any chip, and a page's seed moves the pattern within it.
@@ -25,6 +29,26 @@ object Shaders {
             if (lk <= 0.5 && lc > lk + 0.5) { return k; }
             return c;
         }
+
+        // The drop caps' boxes (left, top, right, bottom; empty where there are fewer) and sizes, in times the text's.
+        uniform float4 capBox[4];
+        uniform float capSize[4];
+        // How large the letter at a pixel is, in times the text's size: an ink's lengths are worked out for the text's. On
+        // a drop cap what is measured against a stroke (its rim, its middle, how thick it is) is as many times as long; the
+        // grain and wear a good part of it (GRAIN_GROWS); the edge, which on paper is as sharp round a large letter as
+        // round a small one, a little (EDGE_GROWS). At the text's own size each is 1.
+        float sizeAt(float2 xy) {
+            // The places are filled from the first: most pages have none.
+            if (capSize[0] <= 1.0) { return 1.0; }
+            float k = 1.0;
+            for (int i = 0; i < 4; i++) {
+                float4 b = capBox[i];
+                if (xy.x >= b.x && xy.x < b.z && xy.y >= b.y && xy.y < b.w) { k = capSize[i]; }
+            }
+            return k;
+        }
+        float edgeOf(float k) { return k <= 1.0 ? 1.0 : pow(k, $EDGE_GROWS); }
+        float grainOf(float k) { return k <= 1.0 ? 1.0 : pow(k, $GRAIN_GROWS); }
 
         // A permutation of 0..250: 3 (x + 17)^3 + 89, modulo 251 (cubing is one-to-one modulo 251, as 3 shares no factor
         // with 250). Kept under 2^20 at each step so mod() is exact.
@@ -142,6 +166,16 @@ object Shaders {
             return (textAt(at + float2(d, d)) + textAt(at - float2(d, d)) + textAt(at + float2(d, -d)) + textAt(at + float2(-d, d))) * 0.25;
         }
 
+        // soften for what is measured against a drop cap's stroke, which is long: two rings of reads, so no copy of the
+        // letter shows in it. Kept short, as every read of it adds to the shader's compile, the wait at an ink's first page.
+        float4 broad(float2 at, float sigma, float k) {
+            bool large = k > 1.0 && sigma >= 1.6;
+            float4 c = soften(at, large ? 1.32 * sigma : sigma);
+            if (!large) { return c; }
+            float r = 0.7 * sigma;
+            return c * 0.5 + (textAt(at + float2(r, 0.0)) + textAt(at - float2(r, 0.0)) + textAt(at + float2(0.0, r)) + textAt(at - float2(0.0, r))) * 0.125;
+        }
+
         // The guard: how much of the paper a stroke here feels, 0 to 1. None under about half the paper's grain, all from
         // about its grain up, so a coarse paper cannot cut small type through. The stroke's width is its coverage blurred
         // by half the grain over its own (at least 0.75, so an edge reads as its stroke).
@@ -152,22 +186,29 @@ object Shaders {
 
         half4 main(float2 xy) {
             // Most of a page is far from any letter: nothing to draw there, and no noise worked out.
+            // A drop cap's larger ink reaches past what the coverage says, so its whole box is worked out.
+            float k = sizeAt(xy);
             float around = alphaAt(xy) + nearby(xy);
-            if (around <= 0.0) { return half4(0.0); }
+            if (around <= 0.0 && k <= 1.0) { return half4(0.0); }
 
-            float2 p = xy / unit;
+            // A length measured against the stroke, one of the edge, and the place in the grain's noise.
+            float u = unit * k;
+            float ue = unit * edgeOf(k);
+            float2 p = xy / (unit * grainOf(k));
             // 1. The rough edge.
-            float2 q = p * roughF + seed;
+            float2 q = xy / ue * roughF + seed;
             float2 push = float2(fractal2(q, 0.0), fractal2(q, 1.0)) - 0.5;
-            float2 at = xy + push * rough * unit;
+            float2 at = xy + push * rough * ue;
             // 2. Softened by the filter's blur (`grain` of a CSS px could widen it).
-            float sigma = sqrt(blur * unit * blur * unit + css * css * grain);
+            // On a drop cap the blur, which makes the darker rim, grows as the grain does: all of it left a haze outside.
+            float soft = blur * unit * grainOf(k);
+            float sigma = sqrt(soft * soft + css * css * grain);
             float spread = max(0.35, sigma);
             // The paper's height as the ink feels it: a dry ink's edge goes in where the paper dips, out on its peaks, by
-            // its grip; thin strokes are spared (the guard).
+            // its grip; thin strokes are spared (the guard). The paper is one size under every letter.
             float h = 0.5 + (float(relief.eval(xy).r) - 0.5) * tooth;
             float share = tooth > 0.0 && grip > 0.0 ? paperShare(xy, alphaAt(xy)) : 1.0;
-            float th = thicken + max(grip, 0.0) * share * (h - 0.5) * rough * unit;
+            float th = thicken * k + max(grip, 0.0) * share * (h - 0.5) * rough * unit;
             // 3 and 4, the weight and the table, at four points a quarter pixel about this one, averaged.
             float4 c0 = soften(at + float2(0.25, 0.25), sigma);
             float4 c1 = soften(at + float2(-0.25, 0.25), sigma);
@@ -187,20 +228,20 @@ object Shaders {
             else if (cool > 0.5) { rgb = clamp(float3(rgb.r * 0.9, rgb.g * 0.95, rgb.b + 0.06), 0.0, 1.0); }
             float4 o = float4(rgb * outA, outA);
             if (finish > 0.5 && finish < 1.5) {
-                // Carved: 55% at the letter's upper edge, 90% in its body, all of it at its foot.
-                float down = textAt(xy - float2(0.0, 0.5 * unit)).a;
-                float up = textAt(xy + float2(0.0, 0.5 * unit)).a;
+                // Carved: 55% at the letter's upper edge, 90% in its body, all of it at its foot; a thing of the edge.
+                float down = textAt(xy - float2(0.0, 0.5 * ue)).a;
+                float up = textAt(xy + float2(0.0, 0.5 * ue)).a;
                 o *= clamp((0.55 + 0.35 * down) * up - up + 1.0, 0.0, 1.0);
             } else if (finish > 1.5) {
                 // Specked: the middle of each stroke kept at 62% under the wear, so it never cuts a letter through.
-                float wide = soften(xy, 0.45 * unit).a;
+                float wide = broad(xy, 0.45 * u, k).a;
                 float4 cc = float4(content.eval(xy));
                 float4 core = float4((cc.a > 0.0 ? trueInk(cc.rgb / cc.a) : float3(0.0)) * cc.a, cc.a) * (middles(wide) * 0.62);
                 o = o + core * (1.0 - o.a);
             }
             if (hair > 0.0) {
                 // A light copy of the letters half a pixel down, under them (#fffdf5).
-                float h = textAt(xy - float2(0.0, 0.5 * unit)).a * hair;
+                float h = textAt(xy - float2(0.0, 0.5 * ue)).a * hair;
                 o = o + float4(1.0, 0.99216, 0.96078, 1.0) * h * (1.0 - o.a);
             }
             return half4(o * opacity);
@@ -219,7 +260,6 @@ object Shaders {
         uniform shader relief;
         uniform shader footStrip;
         uniform float foot;
-        uniform float4 capBox;     // the drop cap's box (left, top, right, bottom), no tone toward the foot inside it
         uniform float carved;
         uniform float least;
         uniform float L;
@@ -278,6 +318,14 @@ object Shaders {
             if (d < 0.05) { return textAt(at); }
             return (textAt(at + float2(d, d)) + textAt(at - float2(d, d)) + textAt(at + float2(d, -d)) + textAt(at + float2(-d, d))) * 0.25;
         }
+        // As INK's broad.
+        float4 broad(float2 at, float s, float k) {
+            bool large = k > 1.0 && s >= 1.6;
+            float4 c = soften(at, large ? 1.32 * s : s);
+            if (!large) { return c; }
+            float r = 0.7 * s;
+            return c * 0.5 + (textAt(at + float2(r, 0.0)) + textAt(at - float2(r, 0.0)) + textAt(at + float2(0.0, r)) + textAt(at - float2(0.0, r))) * 0.125;
+        }
         // soften with its four reads drawn out along `dir` (a unit vector, or none) by `k` of their length.
         float4 softenAlong(float2 at, float s, float2 dir, float k) {
             float d = sqrt(max(s * s - 0.1667, 0.0));
@@ -295,8 +343,8 @@ object Shaders {
             return smoothstep(0.3, 0.65, soften(at, 0.5 * paperGrain).a / max(a, 0.75));
         }
         // The letter's coverage with its edge moved out by `grow` pixels.
-        float grown(float a, float grow) {
-            float spread = max(0.35, sigma);
+        float grown(float a, float grow, float soft) {
+            float spread = max(0.35, soft);
             return clamp(a + grow / spread * 1.6 * a * (1.0 - a), 0.0, 1.0);
         }
         // A share of the way from the page to the text in linear light, as the lab mixes them, made the alpha that gives
@@ -324,32 +372,38 @@ object Shaders {
         }
 
         half4 main(float2 xy) {
-            // Nothing within reach: the pixel stays clear.
+            // Nothing within reach: the pixel stays clear. A drop cap's box is worked out whole, as INK's.
+            float k = sizeAt(xy);
             float around = textAt(xy).a + nearby(xy);
-            if (around <= 0.0) { return half4(0.0); }
+            if (around <= 0.0 && k <= 1.0) { return half4(0.0); }
 
-            float2 p = xy / L + seed;
+            // A lab px measured against the stroke, how the edge grows, and the place in the grain's noise.
+            float l = L * k;
+            float ge = edgeOf(k);
+            float soft = sigma * ge;
+            float2 p = xy / (L * grainOf(k)) + seed;
             float r0 = float(relief.eval(xy).r);
             float h = 0.5 + (r0 - 0.5) * tooth;
             // The edge: pushed by the roughness, moved by the weight, softened; a dry ink's edge goes in where the paper
             // dips and out on its peaks, by its grip. Thin strokes are spared the paper (the guard).
             float share = tooth > 0.0 && grip > 0.0 ? paperShare(xy, textAt(xy).a) : 1.0;
-            float en = vn(p / roughGrain + 31.0, 0.0) - 0.5 + max(grip, 0.0) * share * 2.0 * (0.5 - h);
-            float grow = thicken - en * rough * 0.5 * L;
-            float4 c = soften(xy, sigma);
-            float bm = grown(c.a, grow);
+            // The paper is one size under every letter: its part of the edge does not grow with a drop cap.
+            float en = (vn((xy / (L * ge) + seed) / roughGrain + 31.0, 0.0) - 0.5) * ge + max(grip, 0.0) * share * 2.0 * (0.5 - h);
+            float grow = thicken * k - en * rough * 0.5 * L;
+            float4 c = soften(xy, soft);
+            float bm = grown(c.a, grow, soft);
             float3 rgb = c.a > 0.0 ? trueInk(c.rgb / c.a) : float3(0.0);
             // How much ink: heavy strokes, toward the foot, the rim, the grip.
             float tone = 1.0;
             if (heavy != 0.0) {
-                float thick = soften(xy, 0.55 * L).a;
+                float thick = broad(xy, 0.55 * l, k).a;
                 tone *= mix(1.0, 0.42 + 1.16 * smoothstep(0.27, 0.74, thick), heavy);
             }
             float4 strip = float4(footStrip.eval(float2(0.5, xy.y)));
-            float onCap = step(capBox.x, xy.x) * step(xy.x, capBox.z) * step(capBox.y, xy.y) * step(xy.y, capBox.w);
-            tone *= mix(1.0, 0.66 + 0.62 * strip.r, foot * (1.0 - onCap));
+            // Not on a drop cap: the strip is a line's, and a cap stands across several.
+            if (k <= 1.0) { tone *= mix(1.0, 0.66 + 0.62 * strip.r, foot); }
             if (rim != 0.0) {
-                float inner = soften(xy, 0.21 * L).a;
+                float inner = soften(xy, 0.21 * l).a;
                 tone *= 1.0 + rim * (clamp((1.0 - inner) * 2.0, 0.0, 1.0) - 0.55) * 0.9;
             }
             if (grip < 0.0) { tone *= 1.0 + (-grip) * 0.7 * (0.5 - h); }
@@ -375,7 +429,7 @@ object Shaders {
             // Carved: inside the letter, to about 0.55 lab px in from its edge, the lit side takes more light (pale ink
             // brighter, dark ink lighter) and the shaded side less; nothing outside the letter.
             if (carved != 0.0) {
-                float band = clamp((1.0 - soften(xy, 0.3 * L).a) * 2.0, 0.0, 1.0);
+                float band = clamp((1.0 - soften(xy, 0.3 * L * ge).a) * 2.0, 0.0, 1.0);
                 float carve = 1.0 + carved * facing * band * 0.9;
                 a1 = clamp(a1 * (lightText > 0.5 ? carve : 2.0 - carve), 0.0, 1.0);
             }
@@ -384,14 +438,14 @@ object Shaders {
             float ah = 0.0;
             float3 rgbh = rgb;
             if (bleed > 0.0) {
-                float rp = bleedReach * (0.35 + 1.3 * thirst);
+                float rp = bleedReach * ge * (0.35 + 1.3 * thirst);
                 // Drawn out along the paper's fibers, across the height's slope: the wide blur most, the near half as much.
                 float2 slope = float2(float(relief.eval(xy + float2(1.5, 0.0)).r) - r0, float(relief.eval(xy + float2(0.0, 1.5)).r) - r0);
                 float sl = length(slope);
                 float2 along = sl > 0.001 ? float2(-slope.y, slope.x) / sl : float2(0.0);
-                float k = clamp(sl * 6.0, 0.0, 1.0) * tooth * 1.5;
-                float4 cn = softenAlong(xy, max(rp * 0.5, 0.4), along, k * 0.5);
-                float4 cw = softenAlong(xy, max(rp * 1.2, 0.6), along, k);
+                float drawn = clamp(sl * 6.0, 0.0, 1.0) * tooth * 1.5;
+                float4 cn = softenAlong(xy, max(rp * 0.5, 0.4), along, drawn * 0.5);
+                float4 cw = softenAlong(xy, max(rp * 1.2, 0.6), along, drawn);
                 if (cn.a > 0.0) { rgbh = trueInk(cn.rgb / cn.a); } else if (cw.a > 0.0) { rgbh = trueInk(cw.rgb / cw.a); }
                 float near = cn.a;
                 float wide = cw.a;
@@ -407,7 +461,7 @@ object Shaders {
             // The dent: the page round the letter lit or shaded as its edge faces the light from the top left.
             if (dent != 0.0) {
                 if (facing != 0.0) {
-                    float edge = soften(xy, 0.3 * L).a;
+                    float edge = soften(xy, 0.3 * L * ge).a;
                     float band = 1.0 - abs(edge * 2.0 - 1.0);
                     float emb = facing * band * dent * 0.043 * mix(1.0, 0.4, bm);
                     float da = clamp(abs(emb), 0.0, 1.0);

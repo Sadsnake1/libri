@@ -138,18 +138,7 @@ class ReaderBars(context: Context, private val actions: Actions) {
     fun forPictures() {
         textTool.icon = Icon.Navigation
         textTool.contentDescription = Strings.Paged.VIEW
-        layTools()
     }
-
-    /** With E-ink on there is no Light key: an e-ink reader has its own front light and cannot show warmth. */
-    fun still(on: Boolean) {
-        if (on == stillShown) return
-        stillShown = on
-        layTools()
-    }
-    private var stillShown = false
-
-    private fun layTools() = bottom.tools(listOfNotNull(contentsTool, textTool, dayNightTool, lightTool.takeIf { !stillShown }), well)
 
     /** The key's name says where a tap goes. */
     fun night(isNight: Boolean) { dayNightTool.contentDescription = if (isNight) Strings.Reader.DAY else Strings.Reader.NIGHT }

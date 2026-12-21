@@ -1,12 +1,16 @@
 package libri.core
 
 import libri.core.reader.DEFAULT_NIGHT_LIGHTS
+import libri.core.reader.DEFAULT_SETTINGS
 import libri.core.reader.NightLight
 import libri.core.reader.NightLights
 import libri.core.reader.nightLightLevel
 import libri.core.reader.nightLightOf
+import libri.core.reader.nightLightOnPage
+import libri.core.reader.nightLightShows
 import libri.core.reader.parseNightLights
 import libri.core.reader.parseSettings
+import libri.core.reader.withHalf
 import libri.core.reader.withNightLight
 import libri.core.util.Json
 import org.junit.Assert.assertEquals
@@ -26,6 +30,16 @@ class NightLightTest {
         assertEquals(NightLight(false, 60), nightLightOf(lights, true))
         assertEquals(NightLight(true, 20), nightLightOf(lights, false))
         assertEquals(listOf(0, 20), listOf(nightLightLevel(nightLightOf(lights, true)), nightLightLevel(nightLightOf(lights, false))))
+    }
+
+    /** The light key kept its moon on the day page when only the night's set was on, and its sun on the night page. */
+    @Test fun theLightKeyFollowsThePageThatIsPutOn() {
+        val nightOnly = DEFAULT_SETTINGS.copy(nightLights = withNightLight(DEFAULT_NIGHT_LIGHTS, true, on = true, level = 40))
+        assertEquals(listOf(true, false, true), listOf(true, false, true).map { night -> nightLightOnPage(withHalf(nightOnly, night)) })
+        val dayOnly = DEFAULT_SETTINGS.copy(nightLights = withNightLight(DEFAULT_NIGHT_LIGHTS, false, on = true, level = 40))
+        assertEquals(listOf(false, true, false), listOf(true, false, true).map { night -> nightLightOnPage(withHalf(dayOnly, night)) })
+        // On at no strength warms nothing.
+        assertEquals(false, nightLightShows(withNightLight(DEFAULT_NIGHT_LIGHTS, true, on = true, level = 0), true))
     }
 
     @Test fun putsTheOneSetThereWasBeforeIntoBoth() {

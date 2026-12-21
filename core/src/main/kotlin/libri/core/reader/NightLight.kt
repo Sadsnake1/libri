@@ -31,6 +31,12 @@ fun withNightLight(lights: NightLights, dark: Boolean, on: Boolean? = null, leve
 
 fun nightLightLevel(light: NightLight): Int = if (light.on) light.level else 0
 
+/** Whether the night light warms a dark page, or a light one: what the light key's icon says. */
+fun nightLightShows(lights: NightLights, dark: Boolean): Boolean = nightLightLevel(nightLightOf(lights, dark)) > 0
+
+/** [nightLightShows] for the page these settings put on: asked of them alone, never of colors still to be repainted. */
+fun nightLightOnPage(s: AppSettings): Boolean = nightLightShows(s.nightLights, themeOf(s).dark)
+
 private fun parseLevel(value: Any?): Int {
     val n = (value as? Number)?.toDouble() ?: return 0
     return if (n.isFinite()) Math.round(n).coerceIn(0L, 100L).toInt() else 0

@@ -1,6 +1,7 @@
 package libri.app.screens.settings
 
 import android.content.Context
+import android.view.View
 import libri.app.kit.Icon
 import libri.app.kit.Label
 import libri.app.kit.Segments
@@ -8,6 +9,7 @@ import libri.app.kit.Strings
 import libri.app.kit.TickChip
 import libri.app.kit.Tokens
 import libri.app.kit.equalRow
+import libri.app.kit.quietLine
 import libri.core.reader.AppSettings
 import libri.core.reader.Orientation
 import libri.core.reader.PageDirection
@@ -65,11 +67,17 @@ class NavigationPage : SettingsPage(Strings.Settings.NAVIGATION) {
             }
         })
 
+        // With E-ink on no page turn is animated, whatever is chosen: None shows, dimmed, and the choice is kept.
         heading(w.TURN_ANIMATION)
         add(Segments(context, listOf(w.TURN_SLIDE, w.TURN_CURL, w.TURN_NONE)).follow {
-            selected = TurnAnimation.VALUES.indexOf(app.settings.turnAnimation).coerceAtLeast(0)
+            val s = app.settings
+            selected = TurnAnimation.VALUES.indexOf(if (s.stillScreen) TurnAnimation.NONE else s.turnAnimation).coerceAtLeast(0)
+            enabled(!s.stillScreen)
         }.apply {
-            onPick { i -> val a = TurnAnimation.VALUES[i]; if (app.settings.turnAnimation != a) update(app.settings.copy(turnAnimation = a), inPlace = true) }
+            onPick { i ->
+                val a = TurnAnimation.VALUES[i]
+                if (!app.settings.stillScreen && app.settings.turnAnimation != a) update(app.settings.copy(turnAnimation = a), inPlace = true)
+            }
         })
 
         heading(w.DIRECTION)
@@ -105,6 +113,7 @@ class ScreenPage : SettingsPage(Strings.Settings.SCREEN) {
                 onTap { update(withStillScreen(app.settings, !app.settings.stillScreen), inPlace = true) }
             },
         )))
+        add(quietLine(context, w.STILL_SAYS).follow { visibility = if (app.settings.stillScreen) View.VISIBLE else View.GONE })
         heading(w.ORIENTATION)
         if (context.resources.configuration.smallestScreenWidthDp >= 600) {
             add(Label(context, Tokens.BODY, muted = true).apply { text = w.BY_SYSTEM })

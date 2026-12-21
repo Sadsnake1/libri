@@ -17,7 +17,7 @@ internal val PicturePages.byParts: Boolean get() = Tokens.still && laidOut && zo
 
 /**
  * The parts over page `i` (scrolled) or over the spread on screen (turned: `i` -1), as the view's corner in content px;
- * none when nothing is laid out there. A page fitted to its print reaches past the content: its parts stay on the content.
+ * none when nothing is laid out there.
  */
 internal fun PicturePages.partsOf(i: Int): FloatArray {
     var l = Float.MAX_VALUE
@@ -31,10 +31,6 @@ internal fun PicturePages.partsOf(i: Int): FloatArray {
         r = max(r, s.box.right)
         b = max(b, s.box.bottom)
     }
-    l = max(l, 0f)
-    t = max(t, 0f)
-    r = min(r, contentW)
-    b = min(b, contentH)
     if (r <= l || b <= t) return NO_PARTS
     val p = ZoomParts.of(r - l, b - t, area.width(), area.height(), zoom, rightToLeft)
     for (k in 0 until p.size / 2) {

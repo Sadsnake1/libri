@@ -38,24 +38,6 @@ class PictureLayoutTest {
         assertEquals(0f, PictureLayout.startX(tall.contentW, 1000f, false), 0.01f)
     }
 
-    @Test fun aSpreadFittedToItsPrintShowsThePrintWholeAndCentered() {
-        // A 3 by 4 page whose print leaves a tenth all round: 0.6 by 0.8 of the page's height, 1000 by 800 at most.
-        val print = floatArrayOf(0.1f, 0.1f, 0.9f, 0.9f)
-        val one = PictureLayout.spread(intArrayOf(1), shapes, PageFit.CONTENT, 1000f, 800f, false) { print }
-        // The print 600 by 800, centered across; the page's white past the screen's top and foot.
-        assertArrayEquals(floatArrayOf(125f, -100f, 875f, 900f), one.boxes, 0.01f)
-        assertEquals(1000f, one.contentW, 0.01f)
-        assertEquals(800f, one.contentH, 0.01f)
-        // Not measured yet: the whole page fitted both ways.
-        val unmeasured = PictureLayout.spread(intArrayOf(1), shapes, PageFit.CONTENT, 1000f, 800f, false)
-        assertArrayEquals(floatArrayOf(200f, 0f, 800f, 800f), unmeasured.boxes, 0.01f)
-        // Two pages: the box round both prints (their gutter kept), fitted to the width; right to left, page 2 on the left.
-        val two = PictureLayout.spread(intArrayOf(1, 2), shapes, PageFit.CONTENT, 1000f, 800f, true) { print }
-        assertArrayEquals(intArrayOf(2, 1), two.pages)
-        assertArrayEquals(floatArrayOf(-55.56f, 29.63f, 500f, 770.37f, 500f, 29.63f, 1055.56f, 770.37f), two.boxes, 0.01f)
-        assertEquals(1000f, two.contentW, 0.01f)
-    }
-
     @Test fun aRowRunsDownOrAcrossWithItsGaps() {
         val down = PictureLayout.row(3, { 2f }, PageFit.WIDTH, PageMove.DOWN, false, 500f, 800f, 10f)
         assertArrayEquals(floatArrayOf(0f, 0f, 500f, 1000f, 0f, 1010f, 500f, 2010f, 0f, 2020f, 500f, 3020f), down.boxes, 0.01f)

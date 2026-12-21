@@ -299,6 +299,7 @@ class Wheel(context: Context, private val values: List<String>, private val face
     private val pad = 4 * density
     private val keyH = Tokens.TOUCH * density
     private val names = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val name = FaceName(names)
     private var mark: Drawable? = null
     /** How far the rows are moved from the picked one, in px (a finger's drag, or a settling); one row is [step] px. */
     private var offset = 0f
@@ -438,12 +439,11 @@ class Wheel(context: Context, private val values: List<String>, private val face
             val y = mid + k * step - offset
             val near = 1f - (abs(y - mid) / step).coerceIn(0f, 1f)
             names.typeface = face(i) ?: context.libri.type.ui(if (near > 0.5f) 600 else 400)
-            names.textSize = Tokens.sp(context, Tokens.SMALL + (Tokens.BODY - Tokens.SMALL) * near)
             names.color = blend(p.muted, p.ink, near)
-            val roomW = w - 2 * pad - 2 * markRoom
-            val text = TextUtils.ellipsize(values[i], names, roomW, TextUtils.TruncateAt.END).toString()
-            val fm = names.fontMetrics
-            canvas.drawText(text, cx - names.measureText(text) / 2f - markRoom * near / 2, y - (fm.ascent + fm.descent) / 2f, names)
+            val size = Tokens.sp(context, Tokens.SMALL + (Tokens.BODY - Tokens.SMALL) * near)
+            // As tall as a row at most, so a tall font's name is not cut at the frame.
+            val text = name.fit(values[i], size, w - 2 * pad - 2 * markRoom, step * 0.9f)
+            canvas.drawText(text, cx - names.measureText(text) / 2f - markRoom * near / 2, name.baseline(y), names)
         }
         canvas.restore()
         val d = mark ?: Icon.Wheel.drawable(context, p.muted, 16f).also { mark = it }

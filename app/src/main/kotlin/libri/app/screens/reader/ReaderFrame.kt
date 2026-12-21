@@ -9,6 +9,7 @@ import libri.core.reader.bookCss
 import libri.core.reader.builtInFont
 import libri.core.reader.customFaceName
 import libri.core.reader.customFamily
+import libri.core.reader.sideMargins
 import libri.engine.layout.LayoutSpec
 
 /*
@@ -73,11 +74,9 @@ internal fun ReaderScreen.area(): FloatArray {
     val d = density
     val above = if (statusAboveShown() && !topStrip()) band(false).toFloat() else 0f
     val below = if (statusShown()) footBand().toFloat() else 0f
-    var left = insets[2] + s.marginLeft.toFloat() * d
-    var right = viewW - insets[3] - s.marginRight.toFloat() * d
-    // A wide screen keeps one centered column at most TEXT_EMS wide, some sixty to seventy letters a line.
-    val most = TEXT_EMS * s.fontSize.toFloat() * d
-    if (right - left > most) { val extra = (right - left - most) / 2; left += extra; right -= extra }
+    val sides = sideMargins(((viewW - insets[2] - insets[3]) / d).toDouble(), s)
+    val left = insets[2] + sides.left.toFloat() * d
+    val right = viewW - insets[3] - sides.right.toFloat() * d
     val head = if (topStrip()) stripHeight() else insets[0]
     val top = head + above + s.marginTop.toFloat() * d
     val bottom = viewH - below - s.marginBottom.toFloat() * d
@@ -99,9 +98,6 @@ internal fun ReaderScreen.specNow(): LayoutSpec {
 
 /** The reader's style sheet; the shipped fonts are declared to the shaper under their settings ids. */
 private fun ReaderScreen.readerCss(): String = bookCss(app.settings, SHIPPED_FONTS, folderBookFont())
-
-/** The widest the text runs, in ems of the reading size. */
-private const val TEXT_EMS = 36f
 
 private val SHIPPED_FONTS: BookFonts =
     listOf(BuiltInFont.LITERATA, BuiltInFont.SANS, BuiltInFont.BASKERVILLE, BuiltInFont.MERRIWEATHER, BuiltInFont.READERLY, BuiltInFont.LEXEND)

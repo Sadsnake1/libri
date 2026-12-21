@@ -1,7 +1,6 @@
 package libri.core.reader
 
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
@@ -34,15 +33,10 @@ object PictureLayout {
     /** Which page each box is, the boxes, and the content's size. */
     class Laid(@JvmField val pages: IntArray, @JvmField val boxes: FloatArray, @JvmField val contentW: Float, @JvmField val contentH: Float)
 
-    /**
-     * A spread's pages side by side at one height, fitted and centered; read right to left, the first is on the right.
-     * Fitted to its content, `print` gives each page's print (ContentBox; null, the whole page).
-     */
-    fun spread(pages: IntArray, aspect: (Int) -> Float, fit: String, areaW: Float, areaH: Float, rightToLeft: Boolean,
-        print: (Int) -> FloatArray? = { null }): Laid {
+    /** A spread's pages side by side at one height, fitted and centered; read right to left, the first is on the right. */
+    fun spread(pages: IntArray, aspect: (Int) -> Float, fit: String, areaW: Float, areaH: Float, rightToLeft: Boolean): Laid {
         val widths = FloatArray(pages.size) { 1f / aspect(pages[it]) }
         val naturalW = widths.sum()
-        if (fit == PageFit.CONTENT) return printed(pages, widths, print, areaW, areaH, rightToLeft)
         val scale = if (fit == PageFit.WIDTH) areaW / naturalW else areaH
         val spreadW = naturalW * scale
         val spreadH = scale
@@ -60,43 +54,6 @@ object PictureLayout {
             x += w
         }
         return Laid(order, boxes, cw, ch)
-    }
-
-    /**
-     * A spread fitted to its print: the box round every page's print fitted whole to the screen and centered, the white
-     * round it past the screen's edges. The content is the screen, so the spread turns as one and a zoom pans over the
-     * print alone; the pages keep their whole boxes, so whatever is placed on a page by its fractions lands as before.
-     */
-    private fun printed(pages: IntArray, widths: FloatArray, print: (Int) -> FloatArray?, areaW: Float, areaH: Float, rightToLeft: Boolean): Laid {
-        // At a height of 1, from the spread's left: the box round the print.
-        var x = 0f
-        var l = Float.MAX_VALUE
-        var t = Float.MAX_VALUE
-        var r = -Float.MAX_VALUE
-        var b = -Float.MAX_VALUE
-        val order = IntArray(pages.size)
-        for (k in pages.indices) {
-            val n = if (rightToLeft) pages.size - 1 - k else k
-            order[k] = pages[n]
-            val c = print(pages[n])
-            l = min(l, x + (c?.get(0) ?: 0f) * widths[n])
-            r = max(r, x + (c?.get(2) ?: 1f) * widths[n])
-            t = min(t, c?.get(1) ?: 0f)
-            b = max(b, c?.get(3) ?: 1f)
-            x += widths[n]
-        }
-        if (pages.isEmpty() || r <= l || b <= t) { l = 0f; r = max(x, 1e-3f); t = 0f; b = 1f }
-        val scale = min(areaW / (r - l), areaH / (b - t))
-        val left = (areaW - (r - l) * scale) / 2 - l * scale
-        val top = (areaH - (b - t) * scale) / 2 - t * scale
-        val boxes = FloatArray(pages.size * 4)
-        x = 0f
-        for (k in pages.indices) {
-            val w = widths[if (rightToLeft) pages.size - 1 - k else k] * scale
-            boxes[k * 4] = left + x; boxes[k * 4 + 1] = top; boxes[k * 4 + 2] = left + x + w; boxes[k * 4 + 3] = top + scale
-            x += w
-        }
-        return Laid(order, boxes, areaW, areaH)
     }
 
     /** Every page in one row `gap` apart, each centered; read right to left, a row across runs from the right. */

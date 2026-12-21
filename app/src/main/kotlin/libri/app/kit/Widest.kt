@@ -7,7 +7,8 @@ import kotlin.math.min
 
 /**
  * A page's column kept at most [mostDp] wide and centered: lines across a 10-inch tablet (about 990 dp) are hard to
- * follow. One child; its height is the child's unless the frame sets it exactly.
+ * follow. One child; its height is the child's, or its own least height where that is more (the room a paged list asks for
+ * under its last page, PageScrollView), unless the frame sets it exactly.
  */
 class Widest(context: Context, child: View, private val mostDp: Float = Tokens.WIDEST) : ViewGroup(context) {
     init {
@@ -21,7 +22,7 @@ class Widest(context: Context, child: View, private val mostDp: Float = Tokens.W
         val inner = min(w, Tokens.dp(context, mostDp))
         val child = getChildAt(0)
         child.measure(MeasureSpec.makeMeasureSpec(inner, MeasureSpec.EXACTLY), heightMeasureSpec)
-        val h = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.EXACTLY) MeasureSpec.getSize(heightMeasureSpec) else child.measuredHeight
+        val h = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.EXACTLY) MeasureSpec.getSize(heightMeasureSpec) else maxOf(child.measuredHeight, suggestedMinimumHeight)
         setMeasuredDimension(w, h)
     }
 

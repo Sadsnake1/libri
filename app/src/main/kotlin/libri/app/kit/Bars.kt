@@ -102,30 +102,46 @@ class TopRow(context: Context, private val heightDp: Float = Tokens.TOP_ROW, pri
         super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(need + top, MeasureSpec.EXACTLY))
     }
 
-    /** In a boxed bar the whole row wide, an end key gets half the gap on its outer side too, so its cell is as wide as the rest. */
+    /**
+     * In a boxed bar the whole row wide, the part at each end gets on its outer side the room its cell has on its inner
+     * one, half the gap to its neighbor, so a key at an end (Back, the dots) stands in its cell's middle as the rest do.
+     */
     private fun endRooms() {
         // Added to the margins a part already has (its shadow's room pulls them in), and taken off again first.
-        (leftRoomed?.layoutParams as? LayoutParams)?.let { it.leftMargin -= roomGiven }
-        (rightRoomed?.layoutParams as? LayoutParams)?.let { it.rightMargin -= roomGiven }
+        (leftRoomed?.layoutParams as? LayoutParams)?.let { it.leftMargin -= leftGiven }
+        (rightRoomed?.layoutParams as? LayoutParams)?.let { it.rightMargin -= rightGiven }
         leftRoomed = null
         rightRoomed = null
+        if (!boxedNow || besideBox()) return
         var first: View? = null
+        var second: View? = null
+        var beforeLast: View? = null
         var last: View? = null
         for (i in 0 until childCount) {
             val v = getChildAt(i)
             if (v.visibility == GONE) continue
-            if (first == null) first = v
+            if (first == null) first = v else if (second == null) second = v
+            beforeLast = last
             last = v
         }
-        roomGiven = if (boxedNow && !besideBox() && !tallBox()) Tokens.dp(context, gapDp) / 2 else 0
-        if (roomGiven == 0) return
-        if (first != null && first.tag == START) { (first.layoutParams as LayoutParams).leftMargin += roomGiven; leftRoomed = first }
-        if (last != null && boxable(last)) { (last.layoutParams as LayoutParams).rightMargin += roomGiven; rightRoomed = last }
+        if (first == null || second == null || beforeLast == null || last == null) return
+        // Both before either is given, as a row of two shares its one gap.
+        val atStart = shownGap(first, second) / 2
+        val atEnd = shownGap(beforeLast, last) / 2
+        if (first.tag == START) { leftGiven = atStart; (first.layoutParams as LayoutParams).leftMargin += atStart; leftRoomed = first }
+        if (boxable(last)) { rightGiven = atEnd; (last.layoutParams as LayoutParams).rightMargin += atEnd; rightRoomed = last }
+    }
+
+    /** The px between two neighbors as they show, their shadows' rooms left out. */
+    private fun shownGap(a: View, b: View): Int {
+        val between = (a.layoutParams as LayoutParams).rightMargin + (b.layoutParams as LayoutParams).leftMargin
+        return (between + ((a as? Part)?.room ?: 0) + ((b as? Part)?.room ?: 0)).coerceAtLeast(0)
     }
 
     private var leftRoomed: View? = null
     private var rightRoomed: View? = null
-    private var roomGiven = 0
+    private var leftGiven = 0
+    private var rightGiven = 0
 
     /** The back key at the start; `said` where Back alone does not say where it goes. */
     fun back(said: String = Strings.Common.BACK, action: () -> Unit): Key {
@@ -167,7 +183,8 @@ class TopRow(context: Context, private val heightDp: Float = Tokens.TOP_ROW, pri
         middle = v
         val at = afterStart()
         addView(v, at, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply {
-            if (at > 0) leftMargin = Tokens.dp(context, 12f)
+            // None in a row whose parts stand close ([gapDp] 0), so the key before it and the one after are as wide.
+            if (at > 0 && gapDp > 0f) leftMargin = Tokens.dp(context, 12f)
         })
     }
 

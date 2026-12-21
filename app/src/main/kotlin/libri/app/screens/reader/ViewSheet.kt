@@ -30,25 +30,18 @@ class ViewSheet(private val screen: PagedScreen) : Sheet() {
         val panel = SheetPanel(context, null, host.bottomInset())
         var now: Navigation = screen.navigation()
         val tracks = HashMap<String, Segments>()
-        fun cardsOf(id: String): List<Pair<String, String>> {
-            val g = NAV_GROUPS.first { it.id == id }
-            // Content, the third fit, is the app's word; the sheet's older cards keep theirs in core.
-            return if (id == NavGroup.FIT) g.cards + (PageFit.CONTENT to Strings.Paged.FIT_CONTENT) else g.cards
-        }
-        val fits = cardsOf(NavGroup.FIT).map { it.first }
         fun paint() {
             tracks[NavGroup.PAGES]?.enabled(!pagesInert(now.move))
             tracks[NavGroup.FIT]?.enabled(!fitInert(now.move))
-            tracks[NavGroup.FIT]?.selected = fits.indexOf(now.fit).coerceAtLeast(0)
+            tracks[NavGroup.FIT]?.selected = if (now.fit == PageFit.WIDTH) 0 else 1
         }
         fun group(id: String): LinearLayout {
             val g = NAV_GROUPS.first { it.id == id }
-            val cards = cardsOf(id)
-            val keys = cards.map { it.first }
+            val keys = g.cards.map { it.first }
             // The reading direction as arrows, said in words.
             val arrows = id == NavGroup.DIRECTION
-            val labels = if (arrows) keys.map { if (it == PageDirection.RTL) "←" else "→" } else cards.map { it.second }
-            val track = Segments(context, labels, if (arrows) cards.map { it.second } else null)
+            val labels = if (arrows) keys.map { if (it == PageDirection.RTL) "←" else "→" } else g.cards.map { it.second }
+            val track = Segments(context, labels, if (arrows) g.cards.map { it.second } else null)
             track.selected = keys.indexOf(valueOf(now, id)).coerceAtLeast(0)
             track.onPick { i ->
                 if ((id == NavGroup.PAGES && pagesInert(now.move)) || (id == NavGroup.FIT && fitInert(now.move))) {

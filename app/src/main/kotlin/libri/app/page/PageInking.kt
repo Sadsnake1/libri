@@ -116,8 +116,8 @@ internal fun PageView.inkPage(offset: Int, s: KeptPage, key: String) {
     s.wanted = key
     val seed = source?.seed(offset) ?: offset
     val askedAt = SystemClock.uptimeMillis()
-    // Only the lab inks read the page's lines.
-    val marks = if (ink.params?.lab != null) source?.letters(offset) else null
+    // Every ink reads the page's drop caps; the lab inks its lines too.
+    val marks = if (ink.usable) source?.letters(offset) else null
     // Skipped when the slot wants another key by then: it asks again.
     val skipped = {
         if (s.asked == key) s.asked = ""

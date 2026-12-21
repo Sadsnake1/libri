@@ -5,11 +5,6 @@ package libri.core.reader
 object PageFit {
     const val WIDTH = "width"
     const val HEIGHT = "height"
-    /**
-     * Turned pages: the print fitted whole to the screen, the white round it left off (ContentBox). Scrolled across, the
-     * pages are fitted to the height.
-     */
-    const val CONTENT = "content"
 }
 
 object PageSpread {
@@ -80,11 +75,11 @@ fun parsePageMove(move: Any?, scroll: Any?, fallback: String): String {
 }
 
 /**
- * The fit as stored ("page" is the old height); settings with no stored move scrolled at the width, and keep it. Content
- * came after the move was stored, so only settings with a move hold it.
+ * The fit as stored ("page" is the old height, "content" Libri 101's fit to the print, which showed it whole as the
+ * height does); settings with no stored move scrolled at the width, and keep it.
  */
 fun parsePageFit(fit: Any?, move: Any?, scroll: Any?): String {
-    val height = fit == PageFit.HEIGHT || fit == "page"
-    if (move is String && move in PageMove.VALUES) return if (fit == PageFit.CONTENT) PageFit.CONTENT else if (height) PageFit.HEIGHT else PageFit.WIDTH
+    val height = fit == PageFit.HEIGHT || fit == "page" || fit == "content"
+    if (move is String && move in PageMove.VALUES) return if (height) PageFit.HEIGHT else PageFit.WIDTH
     return if (scroll == false && fit != PageFit.WIDTH) PageFit.HEIGHT else PageFit.WIDTH
 }

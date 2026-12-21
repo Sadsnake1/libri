@@ -32,7 +32,7 @@ class ShaderNamesTest {
 
     private fun names(code: String): Set<String> = set.findAll(code).map { m -> m.groupValues[1].ifEmpty { m.groupValues[2] } }.toSet()
 
-    private fun declared(shader: String, name: String): Boolean = Regex("""uniform\s+\w+\s+$name\s*;""").containsMatchIn(shader)
+    private fun declared(shader: String, name: String): Boolean = Regex("""uniform\s+\w+\s+$name\s*(\[\d+])?;""").containsMatchIn(shader)
 
     @Test fun everyNameTheInkSetsIsDeclaredInItsShader() {
         val layer = source("app/src/main/kotlin/libri/app/ink/InkLayer.kt")

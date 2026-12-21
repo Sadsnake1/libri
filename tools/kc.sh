@@ -8,13 +8,13 @@
 #
 # It needs the Kotlin compiler's jars and JUnit 4. Every Gradle distribution has them in its lib
 # folder, so it looks there: $KOTLIN_LIB if set, then $GRADLE_HOME/lib, /opt/gradle-*/lib and the
-# Gradle wrapper's downloads under ~/.gradle. When none is found it runs the same thing through
+# Gradle wrapper's downloads under $GRADLE_USER_HOME (else ~/.gradle). When none is found it runs the same thing through
 # ./gradlew instead (the wrapper is added in stage 0).
 set -e
 cd "$(dirname "$0")/.."
 
 G=""
-for d in "$KOTLIN_LIB" "$GRADLE_HOME/lib" /opt/gradle-*/lib "$HOME"/.gradle/wrapper/dists/*/*/gradle-*/lib; do
+for d in "$KOTLIN_LIB" "$GRADLE_HOME/lib" /opt/gradle-*/lib "${GRADLE_USER_HOME:-$HOME/.gradle}"/wrapper/dists/*/*/gradle-*/lib; do
   if [ -n "$d" ] && ls "$d"/kotlin-compiler-embeddable-*.jar >/dev/null 2>&1; then G="$d"; break; fi
 done
 if [ -z "$G" ]; then
@@ -42,7 +42,7 @@ cp() { out=""; for p in "$@"; do [ -n "$p" ] && out="$out${out:+$SEP}$(native_pa
 # The first jar matching a pattern, in lib or lib/plugins; JUnit also in Gradle's download cache
 # (any build that ran its tests left it there).
 jar() { ls "$G"/$1 "$G"/plugins/$1 2>/dev/null | head -1; }
-cached() { ls "$HOME"/.gradle/caches/modules-2/files-2.1/$1 2>/dev/null | head -1; }
+cached() { ls "${GRADLE_USER_HOME:-$HOME/.gradle}"/caches/modules-2/files-2.1/$1 2>/dev/null | head -1; }
 STD=$(jar 'kotlin-stdlib-[0-9]*.jar')
 KC_JARS="$STD"
 for p in 'kotlin-compiler-embeddable-*.jar' 'kotlin-script-runtime-*.jar' 'kotlin-reflect-*.jar' 'kotlin-daemon-embeddable-*.jar' 'trove4j-*.jar' 'annotations-[0-9]*.jar' 'kotlinx-coroutines-core-jvm-*.jar'; do
