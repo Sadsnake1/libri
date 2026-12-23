@@ -1,6 +1,7 @@
 package libri.app.page
 
 import android.graphics.Canvas
+import android.graphics.PointF
 import libri.app.ink.PageLetters
 
 /**
@@ -81,5 +82,5 @@ interface PageSource {
     }
 }
 
-/** A piece of the shown page for TalkBack: its words and its bounds in view px. */
-class Spoken(val text: String, val left: Float, val top: Float, val right: Float, val bottom: Float)
+/** A piece of the shown page for TalkBack: its words, its bounds in view px and a point of the first link in it, if any. */
+class Spoken(val text: String, val left: Float, val top: Float, val right: Float, val bottom: Float, val link: PointF? = null)

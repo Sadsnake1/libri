@@ -90,6 +90,10 @@ class AudiobookRecord(
     val finishedAt: Long? = null,
     val edited: Boolean = false,
     val startOver: Boolean = false,
-)
+) {
+    /** The same audiobook with its files of these lengths, one for each. */
+    fun withLengths(ms: List<Long>) = AudiobookRecord(id, title, author, narrator, tracks.zip(ms) { t, l -> AudioTrack(t.uri, t.name, t.title, l) }, marks, hasCover,
+        coverSet, added, opened, progress, source, resumeIndex, resumePositionMs, planned, missing, removed, finished, review, finishedAt, edited, startOver)
+}
 
 class AudioBookmark(val id: String, val index: Int, val positionMs: Long, val chapter: String, val created: Long)

@@ -244,7 +244,7 @@ class CssParser(private val names: Interner) {
                     while (at >= 0) {
                         val end = value.indexOf(')', at)
                         if (end < 0) break
-                        files += Paths.resolve(path, Paths.percentDecode(value.substring(at + 4, end).trim().trim('"', '\'')))
+                        files += Paths.resolve(path, value.substring(at + 4, end).trim().trim('"', '\''))
                         at = value.indexOf("url(", end)
                     }
                 }
@@ -284,14 +284,14 @@ class CssParser(private val names: Interner) {
             return css.length
         }
 
-        /** Whether an `@media` list applies to a book page: `all` and `screen`, not `print` nor landscape; `not` turns one round. */
+        /** Whether an `@media` list applies to a book page: `all` and `screen`, not `print`, landscape nor a dark page (the reader's paper colors the text); `not` turns one round. */
         fun mediaApplies(query: String): Boolean {
             for (one in query.split(',')) {
                 val plain = one.trim().lowercase()
                 if (plain.startsWith("not ")) { if (!mediaApplies(plain.substring(4))) return true; continue }
                 val q = one.replace(" ", "").lowercase()
                 if (q.isEmpty() || q.startsWith("(") || q.startsWith("all") || q.startsWith("screen") || q.startsWith("onlyscreen")) {
-                    if (!q.contains("orientation:landscape")) return true
+                    if (!q.contains("orientation:landscape") && !q.contains("prefers-color-scheme:dark")) return true
                 }
             }
             return false

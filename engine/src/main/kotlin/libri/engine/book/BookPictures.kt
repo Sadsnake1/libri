@@ -33,7 +33,7 @@ object BookPictures {
                 if (tiny(dom, node)) continue
                 val href = dom.attrText(node, Name.SRC) ?: dom.attrText(node, Name.XLINK_HREF) ?: dom.attrText(node, Name.HREF) ?: continue
                 if (href.startsWith("data:")) continue
-                val path = Paths.resolve(chapterPath, Paths.percentDecode(href))
+                val path = Paths.resolve(chapterPath, href)
                 uses[path] = (uses[path] ?: 0) + 1
                 found += BookPicture(c, node, path, (dom.attrText(node, Name.ALT) ?: "").trim())
             }

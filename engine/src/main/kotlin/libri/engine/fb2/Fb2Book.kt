@@ -8,6 +8,7 @@ import libri.engine.io.Decode
 import libri.engine.io.Limits
 import libri.engine.io.Zip
 import libri.engine.util.Interner
+import libri.engine.util.oneLine
 import libri.engine.xml.Dom
 import libri.engine.xml.Name
 import libri.engine.xml.XmlParser
@@ -270,9 +271,9 @@ class Fb2Book(file: ByteArray, private val names: Interner) : TextBook {
             var c = dom.first[info]
             while (c != 0) {
                 if (dom.isElement(c)) when (dom.tag[c]) {
-                    bookTitle -> if (title.isEmpty()) title = clean(dom.textOf(c))
+                    bookTitle -> if (title.isEmpty()) title = oneLine(dom.textOf(c))
                     author -> person(dom, c).let { if (it.isNotEmpty()) authors.add(it) }
-                    lang -> if (language.isEmpty()) language = clean(dom.textOf(c))
+                    lang -> if (language.isEmpty()) language = oneLine(dom.textOf(c))
                     coverpage -> if (cover == null) {
                         val image = dom.child(c, Name.IMAGE)
                         if (image > 0) cover = pictureOf(dom, image)
@@ -281,18 +282,18 @@ class Fb2Book(file: ByteArray, private val names: Interner) : TextBook {
                 c = dom.next[c]
             }
         }
-        val identifier = if (doc > 0) dom.child(doc, Name.ID).let { if (it > 0) clean(dom.textOf(it)) else "" } else ""
+        val identifier = if (doc > 0) dom.child(doc, Name.ID).let { if (it > 0) oneLine(dom.textOf(it)) else "" } else ""
         return BookDetails(title, authors, language, identifier, cover)
     }
 
     /** A person as the shelf names them: the nickname, else first, middle and last names. */
     private fun person(dom: Dom, node: Int): String {
         val nick = dom.child(node, nickname)
-        if (nick > 0) clean(dom.textOf(nick)).let { if (it.isNotEmpty()) return it }
+        if (nick > 0) oneLine(dom.textOf(nick)).let { if (it.isNotEmpty()) return it }
         val parts = ArrayList<String>()
         for (part in intArrayOf(firstName, middleName, lastName)) {
             val e = dom.child(node, part)
-            if (e > 0) clean(dom.textOf(e)).let { if (it.isNotEmpty()) parts.add(it) }
+            if (e > 0) oneLine(dom.textOf(e)).let { if (it.isNotEmpty()) parts.add(it) }
         }
         return parts.joinToString(" ")
     }
@@ -300,8 +301,8 @@ class Fb2Book(file: ByteArray, private val names: Interner) : TextBook {
     /** The path of the binary an `<image>` names (`l:href="#id"`), or null. */
     private fun pictureOf(dom: Dom, image: Int): String? {
         val href = hrefOf(dom, image) ?: return null
-        val id = if (href.startsWith("#")) href.substring(1) else return null
-        val k = binaryIds.indexOf(id)
+        // Some files leave the # out.
+        val k = binaryIds.indexOf(href.removePrefix("#"))
         return if (k >= 0) "bin/$k" else null
     }
 
@@ -351,12 +352,12 @@ class Fb2Book(file: ByteArray, private val names: Interner) : TextBook {
 
     /** A chapter's name in the contents: its title, else (notes) the body's name, else its first subtitle or paragraph. */
     private fun chapterTitle(dom: Dom, part: Int, notes: Boolean): String {
-        if (dom.tag[part] == Name.TITLE) return clean(dom.textOf(part))
+        if (dom.tag[part] == Name.TITLE) return oneLine(dom.titleOf(part))
         val own = dom.child(part, Name.TITLE)
-        if (own > 0) return clean(dom.textOf(own))
+        if (own > 0) return oneLine(dom.titleOf(own))
         if (notes) return (dom.attrText(part, Name.NAME) ?: "").replaceFirstChar { it.uppercaseChar() }
         for (n in part + 1 until after(dom, part)) {
-            if (dom.isElement(n) && (dom.tag[n] == subtitle || dom.tag[n] == Name.P)) return clean(dom.textOf(n))
+            if (dom.isElement(n) && (dom.tag[n] == subtitle || dom.tag[n] == Name.P)) return oneLine(dom.textOf(n))
         }
         return ""
     }
@@ -373,7 +374,7 @@ class Fb2Book(file: ByteArray, private val names: Interner) : TextBook {
             for (name in intArrayOf(Name.COLSPAN, Name.ROWSPAN, align, valign)) dom.attrText(node, name)?.let { if (it.isNotEmpty()) attr(names.text(name), it) }
         } else if (dom.tag[node] == Name.TR) dom.attrText(node, align)?.let { if (it.isNotEmpty()) attr("align", it) }
         out.append('>')
-        if (sectionTitle) contentsList.add(ContentsEntry(clean(dom.textOf(dom.child(node, Name.TITLE))), chapter, shownId, minOf(depth, Limits.CONTENTS_DEPTH)))
+        if (sectionTitle) contentsList.add(ContentsEntry(oneLine(dom.titleOf(dom.child(node, Name.TITLE))), chapter, shownId, minOf(depth, Limits.CONTENTS_DEPTH)))
         children(dom, node, ctx, if (dom.tag[node] == Name.SECTION) depth + 1 else depth)
         out.append("</").append(html).append('>')
     }
@@ -518,13 +519,6 @@ class Fb2Book(file: ByteArray, private val names: Interner) : TextBook {
         var c = dom.first[parent]
         while (c != 0) { if (dom.isElement(c)) return c; c = dom.next[c] }
         return -1
-    }
-
-    private fun clean(text: String): String {
-        val out = StringBuilder(text.length)
-        for (c in text) if (c <= ' ') { if (out.isNotEmpty() && out[out.length - 1] != ' ') out.append(' ') } else out.append(c)
-        if (out.isNotEmpty() && out[out.length - 1] == ' ') out.setLength(out.length - 1)
-        return out.toString()
     }
 
     companion object {

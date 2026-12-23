@@ -211,7 +211,7 @@ class ReaderSelection internal constructor(private val screen: ReaderScreen, pri
             onClose = { dismissed ->
                 bar = null
                 barHighlight = null
-                // Back, or a color, ends the selection with the popup; a button that opened something else leaves it.
+                // Back, a color or Listen ends the selection with the popup; a button that opened something else leaves it.
                 if (dismissed && highlight == null) {
                     sel = null
                     layer.clear()
@@ -220,7 +220,7 @@ class ReaderSelection internal constructor(private val screen: ReaderScreen, pri
             safe = { asks.safeInsets() },
             paper = screen.paperUnder,
             // The paired audiobook from the sentence the selection begins in.
-            onListen = if (screen.paired) { { sel?.from?.let { ReadAndListen.listen(screen, it) } } } else null,
+            onListen = if (screen.paired) { { listenFrom(highlight) } } else null,
         ))
         bar = b
         barHighlight = highlight
@@ -246,6 +246,14 @@ class ReaderSelection internal constructor(private val screen: ReaderScreen, pri
             // Then the new highlight's own popup: another color changes it, its own removes it.
             if (box != null && !active) openHighlight(made, box)
         }
+    }
+
+    /** The voice from the first of the words selected, or of a highlight's. */
+    private fun listenFrom(highlight: Highlight?) {
+        val r = screen.reader ?: return
+        if (highlight == null) { sel?.from?.let { screen.listening.sending(); ReadAndListen.listen(screen, it) }; return }
+        screen.listening.sending()
+        r.placeOfCfi(highlight.cfi) { place -> if (place != null) ReadAndListen.listen(screen, place) else screen.listening.unsent() }
     }
 
     private fun recolor(color: String) {

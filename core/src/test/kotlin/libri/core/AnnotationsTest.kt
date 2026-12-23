@@ -3,6 +3,7 @@ package libri.core
 import libri.core.model.Bookmark
 import libri.core.platform.MemoryStorage
 import libri.core.reader.Annotations
+import libri.core.reader.PdfMark
 import libri.core.reader.ExportedHighlight
 import libri.core.reader.HighlightColor
 import libri.core.reader.HighlightLine
@@ -50,6 +51,26 @@ class AnnotationsTest {
         assertEquals("Hello", all[0].text)
         a.removeHighlight(h.id)
         assertEquals(emptyList<Any>(), a.highlights())
+    }
+
+    /** The review's N: every highlight of a page has the page's own number. */
+    @Test fun aPagesHighlightsAreInTheOrderOfTheText() {
+        val a = Annotations(MemoryStorage(), "b")
+        fun save(cfi: String, text: String, created: Long, fraction: Double = 0.2) = a.saveHighlight(cfi = cfi, text = text, color = "yellow", chapter = "One", fraction = fraction, created = created)
+        save("epubcfi(/6/4!/4/12,/1:0,/1:5)", "foot", 1)
+        save("epubcfi(/6/4!/4/2,/1:90,/1:95)", "second", 2)
+        save("epubcfi(/6/4!/4/2,/1:9,/1:12)", "first", 3)
+        // Marked with another type size, where its page began elsewhere.
+        save("epubcfi(/6/6!/4/2,/1:0,/1:5)", "next chapter", 4, 0.1)
+        assertEquals(listOf("first", "second", "foot", "next chapter"), a.highlights().map { it.text })
+        val pdf = Annotations(MemoryStorage(), "p")
+        fun mark(page: Int, top: Float, left: Float, text: String, created: Long) =
+            pdf.saveHighlight(cfi = PdfMark.place(page, floatArrayOf(left, top, left + 0.1f, top + 0.02f)), text = text, color = "green", chapter = "", fraction = 0.5, created = created)
+        mark(3, 0.8f, 0.1f, "foot", 1); mark(3, 0.05f, 0.5f, "head, right", 2); mark(3, 0.05f, 0.1f, "head", 3); mark(12, 0.1f, 0.1f, "on", 4)
+        assertEquals(listOf("head", "head, right", "foot", "on"), pdf.highlights().map { it.text })
+        // One whose place cannot be read: by their numbers, as before.
+        save("epubcfi(", "unread", 0, 0.05)
+        assertEquals("unread", a.highlights().first().text)
     }
 
     @Test fun parsesStoredRecordsDefensively() {

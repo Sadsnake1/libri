@@ -87,11 +87,14 @@ class ReportPage : SettingsPage(Strings.Settings.REPORT_PROBLEM) {
         fold(w.REPORT_FRAMES, Timings.frameLines().joinToString("\n").ifBlank { w.REPORT_NONE })
         app.crash.last()?.let { fold(w.REPORT_CRASH, it) }
         LastExit.line?.let { fold(w.LAST_CLOSE, it) }
+        val pairs = app.sync.states()
+        if (pairs.isNotEmpty()) fold(w.REPORT_PAIRS, pairs.withIndex().joinToString("\n") { (i, line) -> "${i + 1}. $line" })
         val sync = app.sync.log.all().take(SYNC_ENTRIES)
         if (sync.isNotEmpty()) {
             val l = Strings.SyncLog
             fold(w.REPORT_SYNC, sync.joinToString("\n\n") { e ->
                 listOfNotNull(
+                    l.syncWhen(e.at, e.version),
                     l.syncEntry(e.way, e.found, e.fit, e.wide, e.voiceMinutes),
                     l.syncSeconds(e.voiceS, e.decodingS, e.layingS, e.allS),
                     e.note.takeIf { it.isNotEmpty() }?.let { "  $it" },

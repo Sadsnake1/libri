@@ -88,6 +88,12 @@ class PlaybackService : MediaSessionService() {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(posKey(id)).remove(pausedKey(id)).apply()
         }
 
+        /** An audiobook has more files: its saved place goes with its own file. Any thread, the player not holding it. */
+        fun moved(context: Context, id: String, to: (Int) -> Int) {
+            val saved = savedPosition(context, id) ?: return
+            if (to(saved.index) != saved.index) context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(posKey(id), positionOf(to(saved.index), saved.positionMs, saved.speed)).apply()
+        }
+
         fun savedPosition(context: Context, id: String): SavedPosition? {
             val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(posKey(id), null) ?: return null
             val parts = raw.split(':')

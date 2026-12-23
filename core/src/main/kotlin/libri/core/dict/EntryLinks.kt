@@ -1,6 +1,6 @@
 package libri.core.dict
 
-import java.io.ByteArrayOutputStream
+import libri.core.library.fromUriComponent
 
 /**
  * The word an entry's link leads to, so a tap looks it up: "/wiki/gemstone#English" or "./river" give the page name,
@@ -33,25 +33,10 @@ fun formBase(markup: String): String? {
     return base.descendants().filter { it.tag == "a" }.firstNotNullOfOrNull { a -> a.attribute("href")?.let { entryLinkWord(it) } }
 }
 
+private val BROKEN_ESCAPE = Regex("%(?![0-9A-Fa-f]{2})")
+
 /** A page name with its %XX escapes read as UTF-8; null when an escape is broken. */
-private fun percentDecoded(s: String): String? {
-    if ('%' !in s) return s
-    val bytes = ByteArrayOutputStream()
-    var i = 0
-    while (i < s.length) {
-        val c = s[i]
-        if (c == '%') {
-            if (i + 2 >= s.length) return null
-            val v = s.substring(i + 1, i + 3).toIntOrNull(16) ?: return null
-            bytes.write(v)
-            i += 3
-        } else {
-            bytes.write(c.toString().toByteArray(Charsets.UTF_8))
-            i++
-        }
-    }
-    return String(bytes.toByteArray(), Charsets.UTF_8)
-}
+private fun percentDecoded(s: String): String? = if (BROKEN_ESCAPE.containsMatchIn(s)) null else fromUriComponent(s)
 
 /** The dictionary looks up 60 letters at most. */
 private const val MOST_LETTERS = 60

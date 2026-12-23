@@ -1,10 +1,7 @@
 package libri.app.ink
 
-import android.content.res.AssetManager
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
-import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
@@ -18,14 +15,13 @@ import libri.core.reader.AppSettings
 import libri.core.reader.Heights
 import libri.core.reader.PaperLayer
 import libri.core.reader.PaperOptions
-import libri.core.reader.PaperTexture
 import libri.core.reader.ReadingTheme
 import libri.core.reader.TileSpec
 import libri.core.reader.isBlackPage
-import libri.core.reader.isNearBlack
 import libri.core.reader.paperLayers
 import libri.core.reader.renderHeight
 import libri.core.reader.renderTile
+import libri.core.reader.sheetBack
 import libri.core.reader.sheetNumbers
 import libri.core.reader.themeOf
 import libri.core.reader.tileKey
@@ -43,7 +39,7 @@ class PaperParams(val page: Int, val dark: Boolean, val layers: List<PaperLayer>
         /** A reading theme's paper on page color `bg`. */
         fun of(t: ReadingTheme, dark: Boolean, bg: Int) = PaperParams(
             bg, dark,
-            paperLayers(t.paper, dark, PaperOptions(t.paperScale / 100.0, t.vignette / 100.0, isBlackPage(t.bg), isNearBlack(t.bg))),
+            paperLayers(t.paper, dark, PaperOptions(t.paperScale / 100.0, t.vignette / 100.0, isBlackPage(t.bg))),
             t.paper,
         )
 
@@ -61,12 +57,8 @@ class PaperParams(val page: Int, val dark: Boolean, val layers: List<PaperLayer>
  * with the screen (light, gutter, vignette). Texture and veil are each baked once, off the main thread, into a
  * view-sized picture holding no page color, so a page color being slid shows at once; a turn moves the text over a
  * still sheet. Two bakes are kept (day and night); a newer bake makes an older one's result stale.
- *
- * An image paper (core PaperTexture) is its gray tile from papers/, made once per theme into two colored tiles drawn
- * repeating under the text: highlights added to the page color (PLUS), shadows taken from it (DIFFERENCE, a subtraction
- * wherever the page is lighter than the shadow).
  */
-class PaperPainter(private val work: Work, private val assets: AssetManager) {
+class PaperPainter(private val work: Work) {
     var page: Int = Color.WHITE
         private set
     private var dark = false
@@ -82,10 +74,13 @@ class PaperPainter(private val work: Work, private val assets: AssetManager) {
         fun of(layers: List<PaperLayer>, dark: Boolean) = this.layers == layers && this.dark == dark
     }
 
-    private class Baked(val key: Key, val texture: Bitmap?, val veil: Bitmap?, val tiles: List<Tiled> = emptyList(), val height: Height? = null)
-
-    /** An image paper's tile as drawn: its highlights (added) and its shadows (taken away; none on black). */
-    private class Tiled(val light: Shader, val shade: Shader?)
+    /** `back` is the texture of the sheet's back: the front's own picture on every paper whose back looks the same. */
+    private class Baked(val key: Key, val texture: Bitmap?, val veil: Bitmap?, val height: Height? = null, val back: Bitmap? = texture) {
+        /** The back's texture to draw through a mesh (the Curl). */
+        val mesh: BitmapShader? by lazy(LazyThreadSafetyMode.NONE) {
+            back?.let { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { filterMode = BitmapShader.FILTER_MODE_LINEAR } }
+        }
+    }
 
     private var shown: Baked? = null
     private val kept = ArrayList<Baked>(2)
@@ -229,13 +224,7 @@ class PaperPainter(private val work: Work, private val assets: AssetManager) {
         val old = before
         val k = swapIn()
         if (old != null && k < 1f) {
-            // Two image papers (added light, taken shade) crossfade by their amounts, with no screen-sized layer.
-            if (tilesAlone(old) && tilesAlone(b)) {
-                paperOf(canvas, old, ((1f - k) * 255).toInt())
-                paperOf(canvas, b, (k * 255).toInt())
-                return
-            }
-            // Else the paper before drawn whole, the new one over it with its page color, fading in as a layer.
+            // The paper before drawn whole, the new one over it with its page color, fading in as a layer.
             paperOf(canvas, old, 255)
             val saved = canvas.saveLayerAlpha(0f, 0f, b.key.width.toFloat(), b.key.height.toFloat(), (k * 255).toInt())
             canvas.drawColor(page)
@@ -246,30 +235,10 @@ class PaperPainter(private val work: Work, private val assets: AssetManager) {
         paperOf(canvas, b, (fadeIn() * 255).toInt())
     }
 
-    private fun tilesAlone(b: Baked): Boolean = b.tiles.isNotEmpty() && b.texture == null
-
     private fun paperOf(canvas: Canvas, b: Baked, alpha: Int) {
-        if (b.tiles.isNotEmpty()) {
-            val w = b.key.width.toFloat()
-            val h = b.key.height.toFloat()
-            for (s in b.tiles) {
-                sheetPaint.alpha = alpha
-                sheetPaint.shader = s.light
-                sheetPaint.blendMode = BlendMode.PLUS
-                canvas.drawRect(0f, 0f, w, h, sheetPaint)
-                s.shade?.let {
-                    sheetPaint.shader = it
-                    sheetPaint.blendMode = BlendMode.DIFFERENCE
-                    canvas.drawRect(0f, 0f, w, h, sheetPaint)
-                }
-            }
-            sheetPaint.shader = null
-            sheetPaint.blendMode = null
-        }
         fadePaint.alpha = alpha
         b.texture?.let { canvas.drawBitmap(it, 0f, 0f, fadePaint) }
     }
-    private val sheetPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
     /** Draws the layers that lie over the text (the ones shown standing in, as [draw]). */
     fun drawVeil(canvas: Canvas) {
@@ -296,7 +265,10 @@ class PaperPainter(private val work: Work, private val assets: AssetManager) {
         return b.key.of(layers, dark) || (layers.isNotEmpty() && wanted?.let { it.layers == layers && it.dark == dark } == true)
     }
 
-    /** Whether the paper now is ready to draw: plain, or baked (an image paper may have no texture picture at all). */
+    /** The back's texture of the paper drawn now, with no page color, to draw through a mesh; null on a plain page. */
+    val mesh: BitmapShader? get() = shown?.takeIf { fits(it) }?.mesh
+
+    /** Whether the paper now is ready to draw: plain, or baked. */
     val ready: Boolean get() = layers.isEmpty() || shown?.key?.of(layers, dark) == true
 
     /** What is drawn now, for the Curl's stills and the bars' colors: the same object while the paper drawn stays the same. */
@@ -325,17 +297,14 @@ class PaperPainter(private val work: Work, private val assets: AssetManager) {
     }
 
     private fun make(key: Key): Baked {
-        val moving = key.layers.filter { !it.fixed && it.texture == null }
-        val fixed = key.layers.filter { it.fixed && it.texture == null }
+        val (fixed, moving) = key.layers.partition { it.fixed }
         val t0 = SystemClock.uptimeMillis()
-        val drawn = key.layers.mapNotNull { l -> l.texture?.let { tiled(it, l.size, key) } }
+        val height = key.layers.firstOrNull { it.grip }?.let { l -> l.tile?.let { heightOf(it, l.size, key) } }
         val t1 = SystemClock.uptimeMillis()
-        // The ink's height: an image paper's tile, else the computed paper's own layer to grip.
-        val height = key.layers.firstNotNullOfOrNull { l -> l.texture?.let { heightOf(it, l.size, key) } }
-            ?: key.layers.firstOrNull { it.grip && it.tile != null }?.let { heightOf(it.tile!!, it.size, key) }
-        val t2 = SystemClock.uptimeMillis()
-        val baked = Baked(key, layer(moving, key), layer(fixed, key), drawn, height)
-        FirstBakes.paper(t1 - t0, t2 - t1, SystemClock.uptimeMillis() - t2)
+        val front = layer(moving, key)
+        val back = sheetBack(moving)
+        val baked = Baked(key, front, layer(fixed, key), height, if (back == moving) front else layer(back, key))
+        FirstBakes.paper(t1 - t0, SystemClock.uptimeMillis() - t1)
         return baked
     }
 
@@ -357,35 +326,9 @@ class PaperPainter(private val work: Work, private val assets: AssetManager) {
         setLocalMatrix(Matrix().apply { setScale(k, k) })
     }
 
-    /** An image paper's gray tile as its height, repeating at the paper's size. */
-    private fun heightOf(t: PaperTexture, size: String, key: Key): Height? {
-        val css = cssPx(size) ?: return null
-        // The paper's true height where one ships beside its tile, else the tile itself; the paper drawn stays the tile.
-        val real = trueHeight(t.file)
-        val id = if (real != null) "${t.file}-height" else t.file
-        val tile = real ?: synchronized(reliefTiles) { reliefTiles[t.file] } ?: run {
-            val gray = gray(t.file) ?: return null
-            keepGrain(t.file, gray.side, gray.side) { gray.values[it].toInt() and 0xFF }
-            val px = IntArray(gray.values.size) { val v = gray.values[it].toInt() and 0xFF; Color.rgb(v, v, v) }
-            hardware(Bitmap.createBitmap(px, gray.side, gray.side, Bitmap.Config.ARGB_8888)).also { synchronized(reliefTiles) { reliefTiles[t.file] = it } }
-        }
-        return Height(repeating(tile, css, key.density), "$id|${css * key.density}", grainOf(id) * css * key.density / tile.width)
-    }
-
-    /** An image paper's true height (`papers/<file>-height.png`), read once; null where none ships. */
-    private fun trueHeight(file: String): Bitmap? {
-        val id = "$file-height"
-        synchronized(reliefTiles) { reliefTiles[id] }?.let { return it }
-        val bitmap = try { assets.open("papers/$id.png").use { BitmapFactory.decodeStream(it) } } catch (e: Exception) { null } ?: return null
-        val px = IntArray(bitmap.width * bitmap.height)
-        bitmap.getPixels(px, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-        keepGrain(id, bitmap.width, bitmap.height) { Color.red(px[it]) }
-        return hardware(bitmap).also { synchronized(reliefTiles) { reliefTiles[id] = it } }
-    }
-
     /**
-     * A computed paper's layer as its height: the field its tile is lit from (renderHeight), repeating as the tile is
-     * drawn. Kept by its shape alone, so the paper's Strength re-inks only through the tooth.
+     * A paper's layer as its height: the field its tile is lit from (renderHeight), repeating as the tile is drawn. Kept
+     * by its shape alone, whatever its strength and the page.
      */
     private fun heightOf(spec: TileSpec, size: String, key: Key): Height? {
         val css = cssPx(size) ?: return null
@@ -399,43 +342,6 @@ class PaperPainter(private val work: Work, private val assets: AssetManager) {
         return Height(repeating(tile, css, key.density), "$shape|${css * key.density}", grainOf(shape) * css * key.density / tile.width)
     }
 
-    private fun tiled(t: PaperTexture, size: String, key: Key): Tiled? {
-        val css = cssPx(size) ?: return null
-        val tiles = colored(t) ?: return null
-        return Tiled(repeating(tiles.light, css, key.density), tiles.shade?.let { repeating(it, css, key.density) })
-    }
-
-    /** A tile's two colored tiles at a depth, for a light, dark or black page: made once, kept by what they are. */
-    private fun colored(t: PaperTexture): Colored? {
-        val id = "${t.file}|${t.depth}|${t.dark}|${t.black}"
-        synchronized(coloredTiles) { coloredTiles[id] }?.let { return it }
-        val gray = gray(t.file) ?: return null
-        val n = gray.side * gray.side
-        val light = IntArray(n)
-        val shade = if (t.black) null else IntArray(n)
-        val d = t.depth
-        for (i in 0 until n) {
-            val dev = ((gray.values[i].toInt() and 0xFF) - 128) / 127.0
-            if (dev > 0) {
-                // A light page's highlights white; a dark or black page's warm (1.08, 1.01, 0.91); black's on its own curve.
-                val a = if (t.black) d * Math.pow(dev, 0.75) else d * dev
-                light[i] = if (t.dark) levels(a * 1.08, a * 1.01, a * 0.91) else levels(a, a, a)
-                if (shade != null) shade[i] = NOTHING
-            } else {
-                light[i] = NOTHING
-                if (shade != null) {
-                    // A light page's shadows warm (0.91, 1.01, 1.08 taken away); a dark page's gray.
-                    val a = -dev * d
-                    shade[i] = if (t.dark) levels(a, a, a) else levels(a * 0.91, a * 1.01, a * 1.08)
-                }
-            }
-        }
-        val made = Colored(hardware(Bitmap.createBitmap(light, gray.side, gray.side, Bitmap.Config.ARGB_8888)),
-            shade?.let { hardware(Bitmap.createBitmap(it, gray.side, gray.side, Bitmap.Config.ARGB_8888)) })
-        synchronized(coloredTiles) { coloredTiles[id] = made }
-        return made
-    }
-
     /** `out` as a hardware bitmap, made off the main thread so the first frame that draws it does not upload it. */
     private fun hardware(out: Bitmap): Bitmap {
         if (Device.emulator) return out
@@ -443,23 +349,6 @@ class PaperPainter(private val work: Work, private val assets: AssetManager) {
         if (hw != null) out.recycle()
         return hw ?: out
     }
-
-    /** A tile's gray values (its red channel), read from papers/; null when it cannot be. */
-    private fun gray(file: String): Gray? {
-        synchronized(grayTiles) { grayTiles[file] }?.let { return it }
-        val bitmap = try { assets.open("papers/$file.webp").use { BitmapFactory.decodeStream(it) } } catch (e: Exception) { null } ?: return null
-        val side = minOf(bitmap.width, bitmap.height)
-        val px = IntArray(side * side)
-        bitmap.getPixels(px, 0, side, 0, 0, side, side)
-        bitmap.recycle()
-        val values = ByteArray(px.size) { ((px[it] shr 16) and 0xFF).toByte() }
-        val g = Gray(side, values)
-        synchronized(grayTiles) { grayTiles[file] = g }
-        return g
-    }
-
-    private class Gray(val side: Int, val values: ByteArray)
-    private class Colored(val light: Bitmap, val shade: Bitmap?)
 
     /** Some layers drawn into one picture, bottom first (the list is top first), as a hardware bitmap; null for none. */
     private fun layer(layers: List<PaperLayer>, key: Key): Bitmap? {
@@ -504,43 +393,23 @@ class PaperPainter(private val work: Work, private val assets: AssetManager) {
          * Bakes `params`' paper ahead into the one kept for the next book while nothing waits (the shelf), so the first
          * book opened finds its paper made: the bake is most of a first opening's time. Main thread.
          */
-        fun ahead(work: Work, assets: AssetManager, params: PaperParams, width: Int, height: Int, density: Float) {
+        fun ahead(work: Work, params: PaperParams, width: Int, height: Int, density: Float) {
             if (width <= 0 || height <= 0 || params.layers.isEmpty()) return
             if (recent.any { it.key == Key(params.layers, params.dark, width, height, density) }) return
-            PaperPainter(work, assets).apply { set(params) }.bake(width, height, density) {}
+            PaperPainter(work).apply { set(params) }.bake(width, height, density) {}
         }
 
-        /** Lets go of the paper kept for the next book and the image papers' tiles, when memory is short. Main thread. */
+        /** Lets go of the paper kept for the next book and the heights, when memory is short. Main thread. */
         fun forgetRecent() {
             recent.clear()
-            synchronized(coloredTiles) { coloredTiles.clear() }
-            synchronized(grayTiles) { grayTiles.clear() }
             synchronized(reliefTiles) { reliefTiles.clear() }
         }
 
         private val tileGrains = HashMap<String, Float>()
 
-        /** The gray tiles as pictures, for the ink's height: two papers' worth. */
+        /** The heights as gray pictures: two papers' worth. */
         private val reliefTiles = object : LinkedHashMap<String, Bitmap>(4, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?) = size > 2
-        }
-
-        /** An image paper's gray tiles, as read, the least used first out: two papers' worth. */
-        private val grayTiles = object : LinkedHashMap<String, Gray>(4, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Gray>?) = size > 2
-        }
-
-        /** The colored tiles made from them, by tile, depth and page: a day's and a night's of two papers. */
-        private val coloredTiles = object : LinkedHashMap<String, Colored>(8, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Colored>?) = size > 4
-        }
-
-        /** Nothing added or taken away: an opaque black pixel. */
-        private const val NOTHING = 0xFF000000.toInt()
-
-        private fun levels(r: Double, g: Double, b: Double): Int {
-            fun c(v: Double) = Math.round(v).toInt().coerceIn(0, 255)
-            return Color.rgb(c(r), c(g), c(b))
         }
 
         private const val MAX_TILES = 24

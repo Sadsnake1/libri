@@ -4,7 +4,6 @@ import android.graphics.Color
 import android.os.SystemClock
 import android.os.Trace
 import libri.app.ink.FirstBakes
-import libri.app.kit.Confirm
 import libri.app.kit.Strings
 import libri.app.page.TextPages
 import libri.app.platform.AndroidPen
@@ -56,11 +55,7 @@ private fun ReaderScreen.told(step: OpenStep) {
 }
 
 private fun ReaderScreen.openFile() {
-    app.threads.load({
-        val r = runCatching { if (visiting) app.library.openVisitor(book) else app.library.open(book.id) { told(it) } }
-        // Not opened: whether Android took back the file's permission, to ask for its folder again.
-        r to (r.isFailure && !visiting && BookAccess.lost(app, book))
-    }) { (result, lost) ->
+    app.threads.load({ BookAccess.open(app, book, visiting) { told(it) } }) { (result, lost) ->
         // Left before the file came: close it on the reading thread.
         if (closed) { result.getOrNull()?.file?.let { f -> app.threads.reading { runCatching { f.close() } } }; return@load }
         val got = result.getOrElse { e ->
@@ -166,7 +161,7 @@ private fun ReaderScreen.ready(s: ChannelSource, b: TextBook, own: List<Contents
             marks.onPages(previous, current, next)
             tp.onPages(previous, current, next)
             refreshBookmark()
-            outlineNext?.let { cfi -> outlineNext = null; marks.outline(cfi) }
+            underlineNext?.let { cfi -> underlineNext = null; marks.outline(cfi, under = true) }
         }
         // Scrolled text: the saved line, found as its page was laid out, stands at the top before the page is first drawn.
         override fun onLine(page: Page, top: Float) = landAt(page, top)
@@ -206,14 +201,7 @@ internal fun ReaderScreen.start() {
 
 /** Not opened: `words` said (null when something else is asked instead), and back to where it was opened. */
 internal fun ReaderScreen.fail(words: String?) {
-    if (closed) return
-    if (host.screens.all().lastOrNull() === this) {
-        host.sheets.close()
-        if (words != null) Confirm.tell(host, words) { if (!closed) host.screens.pop() } else host.screens.pop()
-    } else {
-        if (words != null) host.toast(words)
-        failed = true
-    }
+    if (!closed && notOpened(words) { closed }) failed = true
 }
 
 internal fun ReaderScreen.errorWords(e: Throwable): String = when ((e as? BookError)?.kind) {

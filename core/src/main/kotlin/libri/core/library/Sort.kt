@@ -4,8 +4,8 @@ import libri.core.model.AudiobookRecord
 import libri.core.model.BookRecord
 import libri.core.util.JS_SPACE
 import libri.core.util.JS_SPACE_RUN
+import libri.core.util.NameCollator
 import java.text.CollationKey
-import java.text.Collator
 import java.text.Normalizer
 
 /** A shelf's order (sortShelf), as stored. UNREAD and STATUS are older versions' (parseShelfSort). */
@@ -68,8 +68,6 @@ fun audioType(fileName: String): String = extOf(fileName).ifEmpty { "audio" }
 
 /** The kinds the Read shelf can show or leave out, in the sheet's order. FBZ counts as FB2, AZW as MOBI. */
 val SHELF_TYPES: List<String> = listOf("epub", "pdf", "cbz", "fb2", "mobi")
-
-val SHELF_TYPE_LABELS: Map<String, String> = linkedMapOf("epub" to "EPUB", "pdf" to "PDF", "cbz" to "CBZ", "fb2" to "FB2", "mobi" to "MOBI")
 
 fun shelfType(format: String): String = when (format) {
     "fbz" -> "fb2"
@@ -198,43 +196,8 @@ private fun toFixed(x: Double, digits: Int): String {
     return if (digits == 0) "$n" else "${n / 10}.${n % 10}"
 }
 
-/**
- * Titles and authors compared in the device's language, case and marks aside, numbers by value. One per sort: a
- * collator may not be shared between threads.
- */
-private class ShelfCollator {
-    private val collator: Collator = Collator.getInstance().apply {
-        strength = Collator.PRIMARY
-        decomposition = Collator.CANONICAL_DECOMPOSITION
-    }
-
-    fun key(text: String): CollationKey = collator.getCollationKey(numbered(text))
-
-    /**
-     * java.text cannot compare numbers by value, so each digit run is rewritten as its count's length, its count, its
-     * digits without leading zeros ("7" is "117", "10" is "1210", "007" is "7").
-     */
-    private fun numbered(text: String): String {
-        if (text.none { it in '0'..'9' }) return text
-        val out = StringBuilder(text.length + 8)
-        var i = 0
-        while (i < text.length) {
-            if (text[i] !in '0'..'9') {
-                out.append(text[i++])
-                continue
-            }
-            var from = i
-            while (i < text.length && text[i] in '0'..'9') i++
-            while (from < i - 1 && text[from] == '0') from++
-            val count = (i - from).toString()
-            out.append(count.length).append(count).append(text, from, i)
-        }
-        return out.toString()
-    }
-}
-
 /** An item being sorted, its collation keys worked out once. */
-private class Row<T>(val item: T, val s: Sortable, private val collator: ShelfCollator) {
+private class Row<T>(val item: T, val s: Sortable, private val collator: NameCollator) {
     private var titleKey: CollationKey? = null
     private var authorKey: CollationKey? = null
     val author: String = s.author.trim()
@@ -256,7 +219,7 @@ private fun signOf(d: Double): Int = if (d > 0) 1 else if (d < 0) -1 else 0
  * `recent`; `title` and `author` file # (a digit, another alphabet) after Z, and `author` puts books without one last.
  */
 fun <T> sortShelf(items: List<T>, by: String, of: (T) -> Sortable): List<T> {
-    val collator = ShelfCollator()
+    val collator = NameCollator()
     val rows = items.map { Row(it, of(it), collator) }
     val title = Comparator<Row<T>> { a, b -> a.title().compareTo(b.title()) }
     val added = Comparator<Row<T>> { a, b -> b.s.added.compareTo(a.s.added).ifTied { title.compare(a, b) } }

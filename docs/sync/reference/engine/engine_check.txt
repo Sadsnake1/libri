@@ -1,0 +1,28 @@
+ok    the letter rules
+ok    the classes
+ok    the picture: 163 frames
+ok    the model learns
+ok    teaching leaves the one it began from as it was
+ok    nine frames stop at a recording's ends
+ok    whose frame it is
+ok    sound laid in its text: 0 frames off, 95 in 100
+ok    a sentence laid in its sound, the other way round: 2 frames off, 95 in 100
+ok    scaled before the laying or by it, the same path
+ok    laid evenly, noise is not pulled to half speed: speed 0.63 by dtw.c, 1.03 by even.c
+ok    sound laid in its text, evenly
+ok    the walls
+ok    it teaches itself, each side scaled by the piece: 68 jumps, right 99% then 100%; trusted 43 of 45
+ok    it teaches itself, each side scaled by the span: 68 jumps, right 93% then 100%; trusted 37 of 45
+ok    a narrator much slower than the picture is trusted once the picture has his pace: trusted 0, then 45
+ok    the chapters swapped, little is trusted: 0 of 45
+ok    the chain leaves out what does not follow
+ok    the far search finds the middle: 0 frames off, the rival 14.06
+ok    noise has a rival as good: 1.000
+ok    the way mends a guess spoiled by text that is not read: 131 s off, then 0.3; 30 of 30 searches in it
+ok    neighbors that agree, and one half a second off
+ok    neighbors agree where the text is right and not where it is wrong: 21 of 21, then 0 of 21
+ok    a hole is filled from both ends, in order: 32 places; the guess misses by 6 s at most, then 1.1
+ok    a part read in another order is one piece, a stray place none
+ok    one place of boundless weight cuts nothing off, and a loud part out of order outweighs nothing: 14, 14 and 14 places
+ok    a place goes to the end of the longest pause near it, or stays
+all passed

@@ -216,7 +216,6 @@ internal class ReviewCell(context: Context, val item: FinishedItem, private val 
     /** The small raised Rate's width: its outlined star and its word. */
     private fun rateW(): Float = dp(12f) + dp(14f) + dp(6f) + rateWords.measureText(Strings.Reviews.RATE) + dp(14f)
 
-    /** The small raised Rate at x, y, `h` high. */
     /** The star and Rate, with no frame round them, in the place `x` (the left of [rateW]'s width) to `y + h`. */
     private fun drawRate(canvas: Canvas, p: Palette, x: Float, y: Float, h: Float) {
         val s = dp(14f)

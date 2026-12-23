@@ -102,8 +102,8 @@ class LibraryScreen : Screen() {
         top.action(Icon.SortFilter, Strings.Library.SORT) {
             when (kindNow) {
                 STATS -> stats?.let { host.sheets.show(StatsPeriodSheet(it)) }
-                LISTEN -> host.sheets.show(AudioSortSheet(audio))
-                else -> host.sheets.show(SortFilterSheet(this))
+                LISTEN -> host.sheets.show(SortFilterSheet(audio))
+                else -> host.sheets.show(SortFilterSheet(shelf))
             }
         }
         top.action(Icon.Settings, Strings.Library.SETTINGS) {
@@ -256,7 +256,7 @@ class LibraryScreen : Screen() {
     private fun paperAhead() {
         if (host.screens.all().lastOrNull() !== this) return
         val window = host.window.decorView
-        PaperPainter.ahead(host.app.threads, window.context.assets, PaperParams.now(host.app.settings),
+        PaperPainter.ahead(host.app.threads, PaperParams.now(host.app.settings),
             window.width, window.height, window.resources.displayMetrics.density)
     }
 
@@ -440,9 +440,11 @@ class LibraryScreen : Screen() {
             val found = Found(fresh, sounds?.fresh ?: emptyList(), skipped,
                 runCatching { app.library.likelyCopies(fresh.map { it.ref }) }.getOrDefault(emptyMap()), books?.removedFiles ?: emptyList())
             failedAll = books == null && (!withAudio || sounds == null)
-            Triple(found, ((books?.changed ?: 0) > 0) to ((sounds?.removed ?: 0) > 0), books?.unreadable ?: emptyList())
+            Triple(found, ((books?.changed ?: 0) > 0) to sounds, books?.unreadable ?: emptyList())
         }) { (found, changes, unreadable) ->
-            val (booksChanged, audioChanged) = changes
+            val (booksChanged, sounds) = changes
+            // Files that joined an audiobook of theirs.
+            val joined = sounds?.joined ?: 0
             looking = false
             leftOutCount = found.onlyLeftOut().let { it.keys.size + it.removed.size }
             // A folder that stopped answering: said once a run, with the key that gives access again, after any list.
@@ -450,7 +452,7 @@ class LibraryScreen : Screen() {
             app.lastLooked = System.currentTimeMillis()
             CrashLog.step("looked through the folders" + (if (asked) " (asked)" else "") + ": ${found.books.size} books and ${found.audiobooks.size} audiobooks not on the shelves")
             if (booksChanged) shelf.reload()
-            if (audioChanged && ::audio.isInitialized) audio.reload()
+            if ((sounds?.removed ?: 0) + joined > 0 && ::audio.isInitialized) audio.reload()
             then?.invoke()
             if (leftOutOnly) {
                 val only = found.onlyLeftOut()
@@ -459,7 +461,7 @@ class LibraryScreen : Screen() {
             }
             if (asked) {
                 val words = when {
-                    found.books.size + found.audiobooks.size > 0 -> Strings.Listen.foundNew(found.books.size + found.audiobooks.size)
+                    found.books.size + found.audiobooks.size + joined > 0 -> Strings.Listen.foundNew(found.books.size + found.audiobooks.size + joined)
                     found.removed.isNotEmpty() -> Strings.Library.removedFound(found.removed.size)
                     failedAll -> Strings.Listen.FOLDERS_NOT_READ
                     else -> Strings.Listen.NOTHING_NEW

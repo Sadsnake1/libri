@@ -8,10 +8,11 @@ import libri.core.reader.keepsScreenOn
 internal fun ReaderScreen.applyControls() {
     val s = app.settings
     val sys = app.platform.system
-    sys.keepScreenOn(keepsScreenOn(s))
+    sys.keepScreenOn(listening.on || keepsScreenOn(s))
     sys.setOrientation(s.orientation)
     sys.setBrightness(s.brightness?.toFloat() ?: -1f)
-    sys.volumeKeys(if (s.volumeKeys) { up -> turn(if (up == s.volumeUpForward) 1 else -1) } else null)
+    // While the voice reads, the volume keys are its volume.
+    sys.volumeKeys(if (s.volumeKeys && !listening.on) { up -> turn(if (up == s.volumeUpForward) 1 else -1) } else null)
     host.pageKeys = { k -> pageKey(k) }
 }
 

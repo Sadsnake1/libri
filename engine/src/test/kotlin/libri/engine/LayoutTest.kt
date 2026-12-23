@@ -8,7 +8,9 @@ import libri.engine.layout.LayoutSpec
 import libri.engine.place.Place
 import libri.engine.render.DisplayList
 import libri.engine.render.Pen
+import libri.engine.util.FloatList
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -57,6 +59,30 @@ class LayoutTest {
         assertEquals("Name", HitTest.text(l, word.first, word.second))
         val all = HitTest.text(l, start, Place(0, l.segNode[age], l.segTo[age]))
         assertTrue("a break between the cells: $all", all.startsWith("Name") && all.endsWith("Age") && all.length > 7)
+    }
+
+    // A voice reading the page: the text read ends at the word's end; the rest of its row and all under it is to come.
+    @Test fun aPageReadToAWordIsParted() {
+        val text = (0 until 60).joinToString(" ") { "word$it" }
+        for (rtl in listOf(false, true)) {
+            val (l, session, _) = layout(if (rtl) "<div dir=\"rtl\"><p>${(0 until 60).joinToString(" ") { "\u05D0\u05D1\u05D2\u05D3" }}</p></div>" else "<p>$text</p>", 200f, height = 90f)
+            assertTrue(l.pageCount > 2)
+            val first = l.pageRow[1]
+            val row = first + 1
+            val s = l.rowSeg0[row] + 1
+            val end = Place(0, l.segNode[s], l.segTo[s])
+            val e = HitTest.edge(l, session.words, 0, 1, end)!!
+            val before = FloatList(4)
+            HitTest.rects(l, session.words, 1, Place(0, l.segNode[l.rowSeg0[row]], l.segFrom[l.rowSeg0[row]]), end, before)
+            assertEquals(rtl, e.left)
+            assertEquals(if (rtl) before.data[0] else before.data[2], e.x, 0.01f)
+            assertEquals((l.rowY[row] + l.rowY[row - 1] + l.rowHeight[row - 1]) / 2 - l.rowY[first], e.top, 0.01f)
+            assertEquals((l.rowY[row + 1] + l.rowY[row] + l.rowHeight[row]) / 2 - l.rowY[first], e.foot, 0.01f)
+            // The page before is read, the page after is not; at a page's first word none of it is.
+            assertNull(HitTest.edge(l, session.words, 0, 0, end))
+            for (at in listOf(end, HitTest.firstPlace(l, 0, 2))) HitTest.edge(l, session.words, 0, 2, at)!!.let { assertEquals(0f, it.top, 0f); assertEquals(0f, it.foot, 0f) }
+            assertNull(HitTest.edge(l, session.words, 0, 1, Place(1, 0, 0)))
+        }
     }
 
     // An inline element's padding and margin at its sides take room in the line, as in a browser: a book that sets a
@@ -528,12 +554,18 @@ class LayoutTest {
         assertEquals(2, session.book.chapterCount)
         assertEquals(1, session.book.chapterOf("OEBPS/text/c1.xhtml"))
         try {
-            Books.session(Books.epub(listOf("<p>a</p>"), extra = mapOf("META-INF/rights.xml" to "<rights/>".toByteArray())))
+            Books.session(Books.epub(listOf("<p>a</p>"), extra = mapOf("META-INF/rights.xml" to "<rights/>".toByteArray(),
+                "META-INF/encryption.xml" to "<e><EncryptionMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#aes128-cbc\"/></e>".toByteArray())))
             fail("opened a protected book")
         } catch (e: BookError) {
             assertEquals(BookError.Kind.Protected, e.kind)
         }
         Books.session(Books.epub(listOf("<p>a</p>"), extra = mapOf("META-INF/encryption.xml" to "<e><EncryptionMethod Algorithm=\"http://www.idpf.org/2008/embedding\"/></e>".toByteArray())))
+    }
+
+    /** What a key was once needed for and no longer is: nothing in it is locked. */
+    @Test fun aLeftoverRightsFileLocksNothing() {
+        assertEquals(1, Books.session(Books.epub(listOf("<p>a</p>"), extra = mapOf("META-INF/rights.xml" to "<rights/>".toByteArray()))).book.chapterCount)
     }
 
     // ---- keeps in the pager ----

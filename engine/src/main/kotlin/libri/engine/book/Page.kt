@@ -36,4 +36,6 @@ class Page(
     @JvmField val endsEntry: Boolean = false,
     /** Its file's own heading when no contents entry starts in that file ([entry] is then one of a file before); else "". */
     @JvmField val heading: String = "",
+    /** Where the next page of its chapter begins: its words all stand before. Null at the chapter's end, or where that is not laid out. */
+    @JvmField val end: Place? = null,
 )

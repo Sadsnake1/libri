@@ -71,6 +71,7 @@ internal class PageAccess(private val view: PageView) : AccessibilityNodeProvide
             val s = view.source
             if (s?.has(1) == true) info.addAction(AccessibilityAction.ACTION_SCROLL_FORWARD)
             if (s?.has(-1) == true) info.addAction(AccessibilityAction.ACTION_SCROLL_BACKWARD)
+            named(info)
             if (piecesGen == shownGen) for (i in pieces.indices) info.addChild(view, i)
             return info
         }
@@ -86,6 +87,8 @@ internal class PageAccess(private val view: PageView) : AccessibilityNodeProvide
         info.isScreenReaderFocusable = true
         info.isAccessibilityFocused = focused == virtualViewId
         info.addAction(if (focused == virtualViewId) AccessibilityAction.ACTION_CLEAR_ACCESSIBILITY_FOCUS else AccessibilityAction.ACTION_ACCESSIBILITY_FOCUS)
+        named(info)
+        if (piece.link != null) info.addAction(AccessibilityAction(OPEN_LINK, Strings.Speak.OPEN_LINK))
         boundsOf(piece)
         info.setBoundsInScreen(bounds)
         // A node's place in the window is told from Android 14; on 13 a service has its place on the screen.
@@ -98,6 +101,12 @@ internal class PageAccess(private val view: PageView) : AccessibilityNodeProvide
         return info
     }
 
+    /** What a tap somewhere on the page does, by name, in TalkBack's own menu: a double tap lands in the middle of a paragraph. */
+    private fun named(info: AccessibilityNodeInfo) {
+        info.addAction(AccessibilityAction(SHOW_MENU, Strings.Speak.SHOW_MENU))
+        if (view.source?.has(1) == true) info.addAction(AccessibilityAction(NEXT_PAGE, Strings.Speak.NEXT_PAGE))
+    }
+
     /** A piece's screen bounds, clipped to the view (empty when wholly outside). */
     private fun boundsOf(piece: Spoken) {
         view.getLocationOnScreen(location)
@@ -107,6 +116,15 @@ internal class PageAccess(private val view: PageView) : AccessibilityNodeProvide
     }
 
     override fun performAction(virtualViewId: Int, action: Int, arguments: Bundle?): Boolean {
+        when (action) {
+            SHOW_MENU -> { view.gestures?.listener?.onMenu(); return true }
+            NEXT_PAGE -> return view.turn(1)
+            OPEN_LINK -> {
+                val at = pieces.getOrNull(virtualViewId)?.link ?: return false
+                view.gestures?.listener?.onTap(at.x, at.y)
+                return true
+            }
+        }
         if (virtualViewId == HOST) {
             return when (action) {
                 AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> view.turn(1)
@@ -180,5 +198,9 @@ internal class PageAccess(private val view: PageView) : AccessibilityNodeProvide
     private companion object {
         const val HOST = AccessibilityNodeProvider.HOST_VIEW_ID
         const val NONE = Int.MIN_VALUE
+        /** Named actions go by a resource's id: the framework's own. */
+        const val SHOW_MENU = android.R.id.button1
+        const val NEXT_PAGE = android.R.id.button2
+        const val OPEN_LINK = android.R.id.button3
     }
 }

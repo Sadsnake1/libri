@@ -16,13 +16,13 @@ import kotlin.math.abs
  * [Listener.pans] says so (zoomed pictures, scrolled text), a drag pans and flings instead; scrolled text keeps the
  * left strip's brightness slide. With [pinch], two fingers zoom about their midpoint and pan.
  */
-class Gestures(context: Context, private val listener: Listener) {
+class Gestures(context: Context, val listener: Listener) {
     var doubleTap: Boolean = false
     var pinch: Boolean = false
     var edgeSlide: Boolean = false
     /** A sideways drag turns the page ("Swipe to turn"). */
     var swipe: Boolean = true
-    /** A book read right to left (the reader's Page direction): a swipe to the right turns forward. */
+    /** A book read right to left (its Reading direction): a swipe to the right turns forward. */
     var rightToLeft: Boolean = false
     /** Off for pages of pictures, where a held finger may still pan. */
     var longPress: Boolean = true
@@ -254,6 +254,9 @@ class Gestures(context: Context, private val listener: Listener) {
 
         /** With double taps on: whether a tap here waits for a second one, or acts at once. */
         fun tapWaits(x: Float, y: Float): Boolean = true
+
+        /** The menu asked for by name (TalkBack), wherever a tap would show it. */
+        fun onMenu() {}
 
         fun onLongPress(x: Float, y: Float) {}
 

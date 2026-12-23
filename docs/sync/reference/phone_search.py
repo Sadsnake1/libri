@@ -16,6 +16,8 @@ Given the audiobook's chapter marks or files, pairing aims by chapters where the
 Given an ear (a function that hears a clip of the sound and names its place in the book), pairing looks round the
 second the ear aims at before it looks where it looks today: see EarMap and pair(). A jump whose first look (3
 minutes each side) finds nothing asks the ear before it looks wider: see to_audio() and to_book(). The ear only aims.
+Given a model (docs/sync/READ-ALONG.md; model/net.py's Net), both sides' numbers are the ones it makes: see hold() and
+minute(). With none, every step is as it was before there was one.
 The numbers at the top are the trial's. Port them as they are."""
 import math, os, sys
 import numpy as np
@@ -31,6 +33,11 @@ BAR = 2.80                    # a fit under this is believed
 MAP_BAR = 2.645
 MAP_L = 0.3                   # how hard the map is held to leaving the numbers as they are: ridge toward no change, MAP_L times the frames paired
 MAP_PAIRED = 200              # fewer frames paired than this, and no map is learned
+# The model (2026-12-21, READ-ALONG.md, "The model that ships"): with one given, a place is believed under MODEL_BAR (the least fit
+# of any wrong laying of that model, 2.342, by a phone's voice, less the share 2.80 is less than 2.870). No voice map is learned or used with it, and the voice's
+# bands are not moved (ALPHAS): the model does that work, and the trial that measured the bar had neither.
+MODEL_BAR = 2.285
+MODEL_SIDE = 15.0             # seconds of sound more, each side of a stretch, that go through the model with it: the half minute its mean is taken over
 HOP_S = 10.0                  # windows of sound stand 10 s apart
 BEST = 6                      # full layings after the cheap first look
 NARROW = 180.0                # every search starts 3 minutes each side
@@ -270,7 +277,10 @@ class OutOfTime(Exception):
     """The clock has reached the minute: raised at the search's next check, caught by pair()."""
 
 class Search:
-    def __init__(self, sents, voice, sound, dur, places=(), alpha=1.0, cps=CPS0, bar=BAR, clock=None, ear=None, others=(), map_bar=MAP_BAR, voice_map=None):
+    def __init__(self, sents, voice, sound, dur, places=(), alpha=1.0, cps=CPS0, bar=None, clock=None, ear=None, others=(), map_bar=MAP_BAR, voice_map=None, model=None):
+        self.model = model; self.alphas = ALPHAS                                                        # the model in front of the laying (None: today's nine numbers)
+        if bar is None: bar = BAR if model is None else MODEL_BAR
+        if model is not None: map_bar = None; alpha = 1.0; self.alphas = (1.0,)
         self.sents, self.voice, self.sound, self.dur = sents, voice, sound, float(dur); self.bar = bar          # the bar is 2.80 for speech; only the made-up test sound passes its own
         self.map_bar = map_bar; self.voice_map = None                                                   # the voice map's bar (None: no map is learned or used), the map once known
         if voice_map is not None and map_bar is not None: self.voice_map = np.asarray(voice_map, dtype=np.float32).reshape(9, 9); self.bar = map_bar
@@ -324,33 +334,42 @@ class Search:
     # ---- the voice
     def minute(self, ch):
         """The voice reads the sentences round character ch, half a minute each side. Returns the features, the
-        first sentence read, and the frame at which each sentence read begins."""
+        first sentence read, and the frame at which each sentence read begins. With a model, the sentences' band energies,
+        joined, go through it as one stretch."""
         half = 30.0 * self.cps; n = len(self.sents)
         i0 = max(0, int(np.searchsorted(self.C, ch - half, side='right')) - 1); i1 = min(n, max(i0 + 1, int(np.searchsorted(self.C, ch + half, side='left'))))
-        fb = bank(self.alpha); out = []; starts = []; at = 0
+        fb = bank(self.alpha) if self.model is None else self.plain; out = []; starts = []; at = 0
         for i in range(i0, i1):
             if i not in self.spoken:
                 self.check(); x = self.voice(self.sents[i]); self.spoken[i] = x; self.voice_s += len(x) / 16000.0; self.read_chars += len(self.sents[i]) + 1
-            f = feats(energies(self.spoken[i], fb)) if len(self.spoken[i]) >= V.WIN else np.zeros((0, 9), dtype=np.float32)
+            if len(self.spoken[i]) < V.WIN: f = np.zeros((0, 9 if self.model is None else V.NMEL), dtype=np.float32)
+            else: f = energies(self.spoken[i], fb); f = feats(f) if self.model is None else f
             starts.append(at); at += len(f); out.append(f)
         if self.voice_s > 20.0: self.cps = self.read_chars / self.voice_s
         if not out: return np.zeros((0, 9), dtype=np.float32), i0, np.array(starts)   # past the text's end: nothing read
-        return np.concatenate(out), i0, np.array(starts)
+        R = np.concatenate(out); return R if self.model is None else self.model.through(R), i0, np.array(starts)
     # ---- the sound
     def hold(self, lo, hi):
         """Have the band energies of the sound from lo to hi seconds in memory (decoding only what is not held). Decoded
-        PIECE seconds at a time, the clock asked before each piece; the pieces joined are the same samples as the whole."""
+        PIECE seconds at a time, the clock asked before each piece; the pieces joined are the same samples as the whole.
+        With a model, what is held is its nine numbers: the stretch goes through it once, MODEL_SIDE more decoded each side for
+        its mean, and every window is cut from that."""
         lo = max(0.0, lo); hi = min(self.dur, hi)
         for a, b, e in self.held:
             if a <= lo and hi <= b: return a, e
+        first = lo                                                                                      # the second the stretch asked for begins at
+        if self.model is not None: lo = max(0.0, lo - MODEL_SIDE); hi_asked = hi; hi = min(self.dur, hi + MODEL_SIDE)
         at = [lo + k * PIECE for k in range(int(np.ceil((hi - lo) / PIECE)))] + [hi]; x = []
         for a, b in zip(at, at[1:]):
             self.check(); x.append(np.asarray(self.sound(a, b))); self.sound_s += b - a
         x = np.concatenate(x) if x else np.zeros(0, dtype=np.int16)
-        e = energies(x, self.plain); self.held.append((lo, hi, e)); return lo, e
+        e = energies(x, self.plain)
+        if self.model is not None: e = self.model.through(e)[int(round((first - lo) * FPS)):]; lo, hi = first, hi_asked
+        self.held.append((lo, hi, e)); return lo, e
     def window(self, c):
-        """The features of the 30 s of sound centered on second c (its own stretch: its own floor)."""
-        a, e = self.hold(c - 15.0, c + 15.0); f0 = int(round((c - 15.0 - a) * FPS)); return feats(e[f0:f0 + 30 * FPS - 2])
+        """The features of the 30 s of sound centered on second c (its own stretch: its own floor;
+        the model's numbers have theirs already)."""
+        a, e = self.hold(c - 15.0, c + 15.0); f0 = int(round((c - 15.0 - a) * FPS)); e = e[f0:f0 + 30 * FPS - 2]; return feats(e) if self.model is None else e
     def hits(self, R, t, span):
         """Windows every 10 s for `span` seconds each side of t: a cheap look at each (frames merged in threes), the
         full laying for the best six and for t's own window. Returns those under the bar: (fit, center, path)."""
@@ -574,7 +593,7 @@ class Search:
         try:
             for k, v in enumerate(voices):
                 self.voice = v; self.spoken = heard[k]
-                for alpha in ALPHAS:
+                for alpha in self.alphas:
                     self.alpha = alpha; R = self.minute(self.C[s])[0]
                     if len(R) == 0: break
                     f = float(self.laid(w, R)[1])
@@ -630,7 +649,7 @@ class Search:
         aim = lined.second if lined is not None and lined.trusted else None; aimed = aim is not None
         front = float(front) if aim is None else 0.0                              # the front matter counts only where nothing aims
         lead = earlier['alpha'] if earlier and not earlier['places'] else last
-        order = (lead,) + tuple(x for x in ALPHAS if x != lead) if lead in ALPHAS else ALPHAS
+        order = (lead,) + tuple(x for x in self.alphas if x != lead) if lead in self.alphas else self.alphas
         places, by, done = (list(earlier['places']), earlier['alpha'], earlier['looks']) if earlier else ([], order[0], 0)
         if earlier and earlier.get('voice_map') is not None and self.map_bar is not None:
             self.voice_map = np.asarray(earlier['voice_map'], dtype=np.float32).reshape(9, 9); self.bar = self.map_bar
@@ -697,7 +716,7 @@ class Search:
                         # decoding): the first number in order to come under the bar round an aim may only just fit, and
                         # the minute can end before step 3 is reached.
                         s = r['sentence']; st = min(max(r['start'], 15.0), self.dur - 15.0); one = {}
-                        for alpha in ALPHAS:
+                        for alpha in self.alphas:
                             self.alpha = alpha; one[alpha] = self.laid(self.window(st), self.minute(self.C[s])[0])[1]
                         by = min(one, key=one.get); self.alpha = by; break
                 for fr, span, narrow_first, alpha, k in looks[done:] if first is None else ():
@@ -726,7 +745,7 @@ class Search:
                 if fr not in had: rows.append((fr, kept(fr))); tell()
             # 3. the number for this narrator: the middle fit over the places found, by every number (no new reading, no new decoding)
             found = [(fr, r['sentence']) for fr, r in rows if r]
-            for alpha in ALPHAS:
+            for alpha in self.alphas:
                 self.alpha = alpha; fits = []
                 for fr, s in found:
                     st = self.known.t_of(self.C[s]); R, i0, starts = self.minute(self.C[s]); fits.append(self.laid(self.window(min(max(st, 15.0), self.dur - 15.0)), R)[1])

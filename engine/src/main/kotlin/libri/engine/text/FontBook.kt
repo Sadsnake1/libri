@@ -35,7 +35,10 @@ class FontBook(private val platform: Fonts, defaultFamily: String) {
 
     /** Declares a face a book brings; `bytes` reads the font file when the face is first needed. */
     fun declare(family: String, weight: Int, italic: Boolean, bytes: () -> ByteArray?) {
-        families[familyNamed(family)].declared.add(Declared(weight, italic, bytes))
+        val f = families[familyNamed(family)]
+        f.declared.add(Declared(weight, italic, bytes))
+        // Found before this one was known: a later chapter's sheet may bring the bold an earlier one did without.
+        f.faces.clear()
         lists.clear()
     }
 

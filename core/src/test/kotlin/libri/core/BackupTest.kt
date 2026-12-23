@@ -11,10 +11,13 @@ import libri.core.library.UNREADABLE_FILE
 import libri.core.library.coverFile
 import libri.core.library.exportLibrary
 import libri.core.library.importLibrary
+import libri.core.sync.Pairing
+import libri.core.sync.Pairings
 import libri.core.library.restoreBackup
 import libri.core.library.restoreIfEmpty
 import libri.core.library.whenIdle
 import libri.core.library.withBackup
+import libri.core.library.writeWhole
 import libri.core.platform.Files
 import libri.core.platform.MemoryStorage
 import libri.core.platform.Storage
@@ -240,6 +243,37 @@ class LibraryBackupTest {
         assertEquals(mapOf("fraction" to 0.5), wiped.get("positions", "b1"))
     }
 
+    @Test fun aCoverChosenAnewIsSavedAnew() {
+        val files = appFiles()
+        val s = library(files)
+        val backup = LibraryBackup(s, files, timers)
+        backup.flush(true)
+        // The reader puts another picture on the book: the copy of the first is not the book's cover any more.
+        writeWhole(coverFile(files, "b1"), byteArrayOf(4, 5, 6, 7))
+        coverFile(files, "b1").setLastModified(System.currentTimeMillis() + 5000)
+        backup.flush(true)
+        val covers = lostCovers(files)
+        restoreIfEmpty(MemoryStorage(), covers)
+        assertArrayEquals(byteArrayOf(4, 5, 6, 7), coverFile(covers, "b1").readBytes())
+    }
+
+    @Test fun aCopyThatFailedIsTriedAgain() {
+        val files = appFiles()
+        val s = library(files)
+        var full = true
+        val filling = object : Storage by s {
+            override fun entries(store: String): List<Pair<String, Any?>> = if (full) throw IOException("the disk is full") else s.entries(store)
+        }
+        val backup = LibraryBackup(filling, files, timers)
+        backup.changed()
+        backup.flush()
+        assertFalse(files.appFile(BACKUP_FILE).exists())
+        full = false
+        // Nothing changed since, but what changed before is in no copy yet.
+        backup.flush()
+        assertTrue(files.appFile(BACKUP_FILE).exists())
+    }
+
     @Test fun tellsWhenACopyCannotBeWritten() {
         val files = appFiles()
         val s = library(files)
@@ -419,6 +453,21 @@ class LibraryFileTest {
         assertArrayEquals(byteArrayOf(1, 2, 3), coverFile(toFiles, "b1").readBytes())
     }
 
+    /** A library file written by the build before the review (23 December 2026): all of it comes in. */
+    @Test fun aLibraryOfAnEarlierLibriComesInWhole() {
+        val bytes = javaClass.getResourceAsStream("/before/library.json")!!.use { it.readBytes() }
+        val to = MemoryStorage()
+        importLibrary(to, FakeLibraryFiles(tmp.newFolder()), bytes)
+        fun field(store: String, key: String, name: String) = (to.get(store, key) as Map<*, *>)[name]
+        assertEquals(listOf("One", "epubcfi(/6/4)", "e", "Hello"), listOf(field("books", "b1", "title"), field("positions", "b1", "cfi"), field("bookmarks", "b1:x", "excerpt"), field("highlights", "b1:h", "text")))
+        assertEquals(300, ((field("audiobooks", "a1", "resume") as Map<*, *>)["positionMs"] as Number).toInt())
+        val pairs = Pairings(to)
+        assertEquals(listOf(true, true, false), listOf("a1", "a3", "a4").map { pairs.of(it)!!.mapped })
+        assertEquals(listOf(1L, 3L, 4L), listOf("a1", "a3", "a4").map { pairs.of(it)!!.made })
+        assertEquals(81, pairs.of("a4")!!.voiceMap!!.size)
+        assertEquals(1.02, pairs.of("a4")!!.alpha, 1e-9)
+    }
+
     @Test fun anExportWrittenAsItGoesIsTheSameFile() {
         // Made as one text holding every cover in base64, the export would take several times a large library's size in
         // memory. Written to a stream store by store and cover by cover, it is the same file, byte for byte.
@@ -432,6 +481,50 @@ class LibraryFileTest {
         val out = java.io.ByteArrayOutputStream()
         libri.core.library.exportLibraryTo(from, fromFiles, out, { 5L })
         assertArrayEquals(exportLibrary(from, fromFiles, { 5L }), out.toByteArray())
+    }
+
+    private fun pair(audio: String, book: String, made: Long) = Pairing(audio, book, made, 1.0, "", "en", 15.0, emptyList(), listOf(100), "k", "k", mapped = true)
+
+    @Test fun bringsPairsInBesideThosePairedSince() {
+        val phone = MemoryStorage()
+        val files = FakeLibraryFiles(tmp.newFolder())
+        val pairs = Pairings(phone)
+        pairs.save(pair("a1", "b1", 1))
+        pairs.save(pair("a9", "b9", 9))
+        val bytes = exportLibrary(phone, files, { 5L })
+        pairs.unpair("a9")
+        // Matched again since, and two more.
+        pairs.save(pair("a1", "b1", 4))
+        pairs.save(pair("a2", "b2", 2))
+        pairs.save(pair("a3", "b3", 3))
+        importLibrary(phone, files, bytes)
+        assertEquals(mapOf("a1" to 4L, "a2" to 2L, "a3" to 3L, "a9" to 9L), pairs.list().associate { it.audioId to it.made })
+        // Its book or its audiobook has another here: this phone's stays.
+        val other = MemoryStorage()
+        Pairings(other).save(pair("a2", "b1", 7))
+        importLibrary(other, files, bytes)
+        assertEquals(mapOf("a2" to 7L, "a9" to 9L), Pairings(other).list().associate { it.audioId to it.made })
+    }
+
+    @Test fun carriesThePairsMapsAndPutsNoneOverThisPhonesOwn() {
+        val from = MemoryStorage()
+        val files = FakeLibraryFiles(tmp.newFolder())
+        val folder = files.appFolder("maps")
+        java.io.File(folder, "3ab4-12.map").writeBytes(byteArrayOf(1, 2, 3))
+        java.io.File(folder, "77.map").writeBytes(byteArrayOf(4))
+        java.io.File(folder, "77.heard").writeBytes(ByteArray(50))
+        val bytes = exportLibrary(from, files, { 5L })
+        val to = FakeLibraryFiles(tmp.newFolder())
+        java.io.File(to.appFolder("maps"), "77.map").writeBytes(byteArrayOf(9))
+        importLibrary(MemoryStorage(), to, bytes)
+        assertEquals(setOf("3ab4-12.map", "77.map"), to.appFolder("maps").list()!!.toSet())
+        assertArrayEquals(byteArrayOf(1, 2, 3), java.io.File(to.appFolder("maps"), "3ab4-12.map").readBytes())
+        assertArrayEquals(byteArrayOf(9), java.io.File(to.appFolder("maps"), "77.map").readBytes())
+        // Too large together: none, and the rest of the library as ever.
+        assertFalse("maps" in ((Json.parse(String(exportLibrary(from, files, { 5L }, mapsMost = 3))) as Map<*, *>)["stores"] as Map<*, *>))
+        // A name that would leave the folder is no map's.
+        importLibrary(MemoryStorage(), to, "{\"kind\":\"libri-library\",\"version\":1,\"stores\":{\"maps\":[[\"../x.map\",{\"\$bytes\":\"AQ==\"}]]}}".toByteArray())
+        assertFalse(java.io.File(to.root, "x.map").exists())
     }
 
     @Test fun tellsWhichKeysEachStoreTookCoversToo() {
@@ -470,7 +563,7 @@ class LibraryFileTest {
         val file = java.io.File(dir, "cover.jpg")
         val other = java.io.File(file.path + ".part")
         other.writeText("another writer, mid-write")
-        libri.core.library.writeWhole(file, "mine".toByteArray())
+        writeWhole(file, "mine".toByteArray())
         assertEquals("mine", file.readText())
         assertEquals("another writer, mid-write", other.readText())
         // And no part of its own is left behind.

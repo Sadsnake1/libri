@@ -5,6 +5,7 @@ import libri.engine.book.Page
 import libri.engine.book.Reader
 import libri.engine.book.ReaderListener
 import libri.engine.book.SearchHit
+import libri.engine.book.TextBooks
 import libri.engine.cache.MadeStore
 import libri.engine.epub.EpubBook
 import libri.engine.io.ArraySource
@@ -90,5 +91,13 @@ class ContentsTest {
         assertTrue("well into the chapter", page.index > 2)
         assertTrue("the page starts at or before the heading's text", page.place.node <= heading + 1)
         assertTrue("and the next page after it", after == null || after!!.place.node > heading + 1)
+    }
+
+    /** The review's G: a title on two lines has a space where the line ends. */
+    @Test fun aTitleOnTwoLinesKeepsThemApart() {
+        assertEquals(listOf("0|Chapter 1 The Harbor|0|null", "0|One word|1|null"), contents(Books.epub(listOf("<h1>Chapter 1<br/>The Harbor</h1><p>a</p>", "<h1>One <i>wo</i>rd</h1>"))))
+        val names = Name.interner()
+        val fb2 = TextBooks.open(ArraySource(OtherBooks.fb2("<body><section><title><p>Chapter 1</p><p>The Harbor</p></title><p>a</p></section></body>")), names)
+        assertEquals(listOf("Chapter 1 The Harbor"), fb2.contents().map { it.title })
     }
 }

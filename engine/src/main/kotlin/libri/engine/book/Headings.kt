@@ -13,7 +13,7 @@ fun headingIn(dom: Dom): String {
         val titled = dom.tag[n] in Name.H1..Name.H6 ||
             dom.attrText(n, Name.CLASS)?.split(' ')?.any { it.lowercase() in TITLE_CLASSES } == true
         if (!titled) continue
-        val text = dom.textOf(n).replace(SPACES, " ").trim()
+        val text = dom.titleOf(n).replace(SPACES, " ").trim()
         if (text.isNotEmpty() && text.length <= MOST_LETTERS) return text
     }
     return ""

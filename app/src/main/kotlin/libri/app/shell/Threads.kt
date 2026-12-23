@@ -3,11 +3,14 @@ package libri.app.shell
 import android.os.Handler
 import android.os.Looper
 import libri.engine.book.Work
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The app's threads, and nothing else makes one: the main thread, the reading thread (the open book lives on it), a
@@ -63,6 +66,19 @@ class Threads(private val net: ExecutorService = networkThreads()) : Work {
         }
     }
 
+    /**
+     * `work` on the database thread, waited for: null when it threw, or when that thread was too busy to begin it within
+     * `waitMs`; it is then not done later either, so a null always means nothing was done. Never from that thread.
+     */
+    fun <T> stored(waitMs: Long = STORE_WAIT_MS, work: () -> T): T? {
+        val got = AtomicReference<T?>(null)
+        val taken = AtomicBoolean()
+        val done = CountDownLatch(1)
+        store { if (taken.compareAndSet(false, true)) try { got.set(work()) } finally { done.countDown() } }
+        if (!done.await(waitMs, TimeUnit.MILLISECONDS) && !taken.compareAndSet(false, true)) done.await()
+        return got.get()
+    }
+
     /** `work` on the database thread, `done` on the main; when `work` throws, [storeFailed] and `failed` hear instead. */
     fun <T> load(work: () -> T, failed: (() -> Unit)? = null, done: (T) -> Unit) {
         storeThread.execute {
@@ -88,6 +104,11 @@ class Threads(private val net: ExecutorService = networkThreads()) : Work {
     fun later(ms: Long, task: Runnable): () -> Unit {
         mainThread.postDelayed(task, ms)
         return { mainThread.removeCallbacks(task) }
+    }
+
+    private companion object {
+        /** How long the database thread is waited for: a folder being looked through may keep it many seconds. */
+        const val STORE_WAIT_MS = 60_000L
     }
 }
 

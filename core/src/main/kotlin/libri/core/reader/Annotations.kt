@@ -4,6 +4,8 @@ import libri.core.model.Bookmark
 import libri.core.model.Highlight
 import libri.core.platform.Storage
 import libri.core.util.Hash
+import libri.engine.place.Cfi
+import java.util.Arrays
 
 /*
  * Bookmarks and highlights of a book, kept in the `bookmarks` and `highlights` stores under `<bookId>:<id>`. Their
@@ -88,6 +90,32 @@ private fun byPosition(aFraction: Double, aCreated: Long, bFraction: Double, bCr
     return if (d != 0.0) (if (d < 0) -1 else 1) else aCreated.compareTo(bCreated)
 }
 
+/**
+ * A highlight's place in the order of the text: the steps and offset of its CFI, or a PDF page and where on it the words
+ * begin, from the top. Null when it cannot be read.
+ */
+private fun orderOf(cfi: String): IntArray? {
+    val page = PdfMark.pageOf(cfi)
+    if (page >= 0) {
+        val box = PdfMark.boxesOf(cfi)
+        return if (box.isEmpty()) intArrayOf(page) else intArrayOf(page, (box[1] * 10000).toInt(), (box[0] * 10000).toInt())
+    }
+    val path = Cfi.parse(cfi) ?: return null
+    return IntArray(path.spine.size + path.inner.size + 1) { i ->
+        if (i < path.spine.size) path.spine[i].index else if (i < path.spine.size + path.inner.size) path.inner[i - path.spine.size].index else maxOf(0, path.offset)
+    }
+}
+
+/**
+ * In the order of the text. The number each is kept with is its page's, the same for all of a page; it orders them only
+ * where a place cannot be read.
+ */
+private fun inOrder(all: List<Highlight>): List<Highlight> {
+    val at = HashMap<String, IntArray>()
+    for (h in all) at[h.id] = orderOf(h.cfi) ?: return all.sortedWith { a, b -> byPosition(a.fraction, a.created, b.fraction, b.created) }
+    return all.sortedWith { a, b -> Arrays.compare(at[a.id], at[b.id]).let { if (it != 0) it else a.created.compareTo(b.created) } }
+}
+
 /** The same place always gives the same id. */
 fun annotationId(cfi: String): String = Hash.of(cfi)
 
@@ -100,8 +128,7 @@ class Annotations(private val storage: Storage, private val bookId: String) {
             .sortedWith { a, b -> byPosition(a.fraction, a.created, b.fraction, b.created) }
 
     fun highlights(): List<Highlight> =
-        storage.all(Storage.HIGHLIGHTS, key("")).mapNotNull(::parseHighlight)
-            .sortedWith { a, b -> byPosition(a.fraction, a.created, b.fraction, b.created) }
+        inOrder(storage.all(Storage.HIGHLIGHTS, key("")).mapNotNull(::parseHighlight))
 
     fun addBookmark(cfi: String, fraction: Double, chapter: String, excerpt: String, created: Long): Bookmark {
         val bookmark = Bookmark(annotationId(cfi), cfi, fraction, chapter, excerpt, created)

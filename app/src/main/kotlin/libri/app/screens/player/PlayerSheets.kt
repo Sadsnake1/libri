@@ -273,7 +273,7 @@ class SleepSheet(private val player: PlayerScreen) : Sheet() {
  * The speed: a key a tenth slower, the slider from 0.5× to 2.0× by tenths, a key a tenth faster, and Normal; the speed at
  * the title's end. The player takes the speed a moment after the finger rests.
  */
-class SpeedSheet(private val player: PlayerScreen, speed: Float) : Sheet() {
+class SpeedSheet(speed: Float, private val chosen: (Float) -> Unit) : Sheet() {
     private var current = fitSpeed(speed.toDouble())
     private lateinit var slider: Slider
     private lateinit var value: Label
@@ -322,8 +322,8 @@ class SpeedSheet(private val player: PlayerScreen, speed: Float) : Sheet() {
         if (current != before) slider.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         paint()
         rest?.invoke()
-        val chosen = current
-        rest = host.app.threads.later(restMs) { player.setSpeed(chosen.toFloat()) }
+        val picked = current
+        rest = host.app.threads.later(restMs) { chosen(picked.toFloat()) }
     }
 
     private fun paint() {

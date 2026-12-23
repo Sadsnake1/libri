@@ -266,6 +266,8 @@ fun bookendRects(h: Double, dir: Int): Array<BookRect> = if (dir > 0) arrayOf(
 /** The letters the game writes, five by five, row by row. */
 val GLYPHS: Map<Char, String> = mapOf(
     ' ' to ".........................",
+    // The up arrow of the jump keys.
+    '^' to "..#...###.#.#.#..#....#..",
     '0' to ".###.#...##...##...#.###.",
     '1' to "..#...##....#....#...###.",
     '2' to "####.....#.###.#....#####",

@@ -32,6 +32,8 @@ object Decode {
     private fun named(bytes: ByteArray): Charset? {
         val name = declaredEncoding(bytes) ?: return null
         val charset = try { Charset.forName(name) } catch (e: Exception) { return null }
+        // The name was read a byte a char, so the file is not in UTF-16 or 32, whatever it says: browsers take it as UTF-8.
+        if (charset.name().startsWith("UTF-16") || charset.name().startsWith("UTF-32")) return null
         return if (charset == Charsets.ISO_8859_1 || charset == Charsets.US_ASCII) WESTERN ?: charset else charset
     }
 

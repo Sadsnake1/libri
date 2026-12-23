@@ -280,4 +280,24 @@ class LookupTest {
         fun shortJson(language: String, sense: String) =
             """{"$language":[{"partOfSpeech":"Noun","language":"x","definitions":[{"definition":"$sense"}]}]}"""
     }
+
+    /** The review's E: a word no dictionary has took up to twelve asks each time it was tapped. */
+    @Test fun aWordNotFoundIsNotAskedForAgain() {
+        assertTrue(look("zzyzx", "en") is Lookup.Result.NotFound)
+        val asks = net.asked.size
+        assertTrue(asks > 0)
+        assertNull((look("zzyzx", "en") as Lookup.Result.NotFound).note)
+        assertEquals(asks, net.asked.size)
+        look("zzyzx", "de")
+        assertTrue("another book's language is another question", net.asked.size > asks)
+    }
+
+    @Test fun aWordNotFoundWhileADictionaryDidNotAnswerIsAskedForAgain() {
+        net.before = { if (it == pageUrl("zzyzx", "en")) throw IOException("offline") }
+        look("zzyzx", "en")
+        val asks = net.asked.size
+        net.before = {}
+        look("zzyzx", "en")
+        assertTrue(net.asked.size > asks)
+    }
 }

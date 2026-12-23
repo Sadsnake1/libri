@@ -5,12 +5,13 @@ import java.io.ByteArrayOutputStream
 /** Paths inside a book: always forward slashes, never leading, never able to climb out. */
 object Paths {
     /** A zip entry's name made safe: backslashes turned, `./` and empty parts dropped, `..` resolved inside the book. */
-    fun clean(name: String): String = resolve("", name.replace('\\', '/'))
+    fun clean(name: String): String = join("", name.replace('\\', '/'))
 
     /** `href` as written in the file at `base` (a path inside the book), as a path inside the book. The fragment is dropped. */
-    fun resolve(base: String, href: String): String {
-        val hash = href.indexOf('#')
-        val target = if (hash >= 0) href.substring(0, hash) else href
+    fun resolve(base: String, href: String): String = join(base, percentDecode(href.substringBefore('#')))
+
+    /** `target`, a plain path (nothing left to decode, no fragment), against the file at `base`. */
+    private fun join(base: String, target: String): String {
         val parts = ArrayList<String>()
         if (!target.startsWith("/")) {
             val slash = base.lastIndexOf('/')

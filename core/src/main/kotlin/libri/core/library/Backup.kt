@@ -3,6 +3,7 @@ package libri.core.library
 import libri.core.platform.Files
 import libri.core.platform.Storage
 import libri.core.reader.Timers
+import libri.core.sync.Pairings
 import libri.core.util.Json
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -333,6 +334,8 @@ class LibraryBackup(
         try {
             write(pace)
         } catch (error: Exception) {
+            // What changed is in no copy yet: the next flush tries again.
+            lock.withLock { dirty = true }
             System.err.println("The library backup could not be written: $error")
             failed?.invoke(error)
         } finally {
@@ -428,12 +431,15 @@ class LibraryBackup(
         lastShelfSize = shelf
     }
 
-    /** Saves the covers not saved yet and deletes the copies of those gone; returns them all (key -> type). */
+    /** Another picture since its copy was made: the reader chose one, or it was read again from the book. */
+    private fun coverChanged(key: String): Boolean = coverFile(files, key).lastModified() > appFile(files, coverBackupPath(key)).lastModified()
+
+    /** Saves the covers not saved yet, or changed since, and deletes the copies of those gone; returns them all (key -> type). */
     private fun saveCovers(saved: LinkedHashMap<String, String>, pace: Pace): LinkedHashMap<String, String> {
         val covers = LinkedHashMap<String, String>()
         for (key in coverKeys(files)) {
             val savedType = saved[key]
-            if (savedType != null) {
+            if (savedType != null && !coverChanged(key)) {
                 covers[key] = savedType
                 continue
             }
@@ -487,6 +493,22 @@ internal const val EXPORT_KIND = "libri-library"
 private const val COVERS = "covers"
 private val EXPORT_STORES = listOf(Storage.BOOKS, COVERS, Storage.POSITIONS, Storage.BOOKMARKS, Storage.HIGHLIGHTS, Storage.SETTINGS, Storage.FOLDERS, Storage.AUDIOBOOKS)
 
+
+/**
+ * The maps of the pairs matched by the sound (the app's Maps, files in this folder of its own): some hundred thousand bytes
+ * a book, and no word of it. They go into a library file as "maps", tagged bytes under their files' names, for without its
+ * map a pair must be matched again.
+ */
+private const val MAPS = "maps"
+private val MAP_NAME = Regex("[0-9A-Za-z]{1,80}(-[0-9]{1,19})?\\.map")
+/** All the maps together may be this large in a library file, and in the folder's own copies, of which several are kept; above it none goes in. */
+const val MAPS_MOST = 20L * 1024 * 1024
+const val MAPS_MOST_IN_FOLDER = 5L * 1024 * 1024
+
+private fun maps(files: Files, most: Long): List<File> =
+    (files.appFolder(MAPS).listFiles() ?: emptyArray()).filter { it.isFile && MAP_NAME.matches(it.name) }.sortedBy { it.name }
+        .let { all -> if (all.sumOf { it.length() } <= most) all else emptyList() }
+
 private fun notALibraryFile() = IllegalArgumentException("This is not a Libri library file.")
 
 /**
@@ -507,14 +529,14 @@ private const val LIBRARY_VERSION = 1
 class NewerLibraryFile : IllegalArgumentException("This library file was made by a newer Libri.")
 
 /** Everything Libri keeps as one file (not the books themselves); a cover as {"$blob": base64, "type": …}. */
-fun exportLibrary(storage: Storage, files: Files, now: () -> Long = System::currentTimeMillis, leaveOut: ((store: String, key: String) -> Boolean)? = null): ByteArray =
-    ByteArrayOutputStream().also { exportLibraryTo(storage, files, it, now, leaveOut) }.toByteArray()
+fun exportLibrary(storage: Storage, files: Files, now: () -> Long = System::currentTimeMillis, mapsMost: Long = MAPS_MOST, leaveOut: ((store: String, key: String) -> Boolean)? = null): ByteArray =
+    ByteArrayOutputStream().also { exportLibraryTo(storage, files, it, now, mapsMost, leaveOut) }.toByteArray()
 
 /**
  * [exportLibrary] streamed to `out`, one record or cover at a time: built whole, a large library with base64 covers
  * would run out of memory. `out` is left open.
  */
-fun exportLibraryTo(storage: Storage, files: Files, out: OutputStream, now: () -> Long = System::currentTimeMillis, leaveOut: ((store: String, key: String) -> Boolean)? = null) {
+fun exportLibraryTo(storage: Storage, files: Files, out: OutputStream, now: () -> Long = System::currentTimeMillis, mapsMost: Long = MAPS_MOST, leaveOut: ((store: String, key: String) -> Boolean)? = null) {
     val w = out.bufferedWriter(Charsets.UTF_8)
     w.write("{" + Json.write("kind") + ":" + Json.write(EXPORT_KIND) + "," + Json.write("version") + ":" + Json.write(LIBRARY_VERSION) + ",")
     w.write(Json.write("exportedAt") + ":" + Json.write(now()) + "," + Json.write("stores") + ":{")
@@ -536,18 +558,27 @@ fun exportLibraryTo(storage: Storage, files: Files, out: OutputStream, now: () -
         } else for ((key, value) in storage.entries(store)) entry(key, value)
         w.write("]")
     }
+    val maps = maps(files, mapsMost)
+    if (maps.isNotEmpty()) {
+        w.write("," + Json.write(MAPS) + ":[")
+        maps.forEachIndexed { i, file ->
+            if (i > 0) w.write(",")
+            w.write(Json.write(listOf(file.name, linkedMapOf("\$bytes" to Base64.getEncoder().encodeToString(file.readBytes())))))
+        }
+        w.write("]")
+    }
     w.write("}}")
     w.flush()
 }
 
-/** A {"$blob": base64} picture, or null. */
-private fun taggedPicture(value: Any?): ByteArray? {
-    val blob = (value as? Map<*, *>)?.get("\$blob") as? String ?: return null
+/** A {"$blob": base64} picture, or null; {"$bytes": …} for a map. */
+private fun tagged(value: Any?, tag: String = "\$blob"): ByteArray? {
+    val blob = (value as? Map<*, *>)?.get(tag) as? String ?: return null
     return try { Base64.getDecoder().decode(blob) } catch (_: IllegalArgumentException) { null }
 }
 
 /**
- * Puts every record of a library file over one with the same key; the rest is left. Returns how many records came in.
+ * Puts every record of a library file over one with the same key (the pairs are joined); the rest is left. Returns how many records came in.
  * A file that is not one throws, and nothing changes.
  */
 fun importLibrary(storage: Storage, files: Files, bytes: ByteArray, seen: Seen? = null): Int {
@@ -567,14 +598,22 @@ fun importLibrary(storage: Storage, files: Files, bytes: ByteArray, seen: Seen? 
         val records = entriesOf(entries)
         if (store == COVERS) {
             val written = ArrayList<String>()
-            for ((key, value) in records) taggedPicture(value)?.let { writeWhole(coverFile(files, key), it); written += key }
+            for ((key, value) in records) tagged(value)?.let { writeWhole(coverFile(files, key), it); written += key }
             seen?.invoke(store, written)
         } else {
+            // The pairs are one record for all: joined, or those made on this phone since the file was written would go.
             val taken = records.filter { !installLocal(store, it.first) }
+                .map { (key, value) -> if (store == Storage.SETTINGS && key == Pairings.KEY) key to Pairings.joined(storage.get(store, key), value) else key to value }
             putAll(storage, store, taken)
             seen?.invoke(store, taken.map { it.first })
         }
         count += records.size
+    }
+    // After the pairs; one of the name is this phone's own, and stays.
+    for ((name, value) in entriesOf((stores as? Map<*, *>)?.get(MAPS))) {
+        if (!MAP_NAME.matches(name)) continue
+        val file = File(files.appFolder(MAPS), name)
+        if (!file.exists()) tagged(value, "\$bytes")?.let { writeWhole(file, it) }
     }
     return count
 }

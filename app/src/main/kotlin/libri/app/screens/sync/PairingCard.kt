@@ -1,14 +1,7 @@
 package libri.app.screens.sync
 
-import android.annotation.SuppressLint
-import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
-import android.text.TextUtils
-import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup
-import android.widget.LinearLayout
 import libri.app.audio.AudiobookSound
 import libri.app.audio.LaterVoice
 import libri.app.audio.Pairs
@@ -17,14 +10,8 @@ import libri.app.audio.SyncBook
 import libri.app.audio.SyncLog
 import libri.app.audio.languageOf
 import libri.app.kit.Confirm
-import libri.app.kit.Icon
-import libri.app.kit.Key
-import libri.app.kit.Label
-import libri.app.kit.LoadBar
-import libri.app.kit.Panel
 import libri.app.kit.Strings
 import libri.app.kit.Tokens
-import libri.app.kit.libri
 import libri.app.platform.AudioDecode
 import libri.app.screens.player.PlayerScreen
 import libri.app.screens.reader.ReaderScreen
@@ -32,6 +19,7 @@ import libri.app.shell.MainActivity
 import libri.core.audio.chapterSeconds
 import libri.core.model.AudiobookRecord
 import libri.core.model.BookRecord
+import libri.core.sync.Net
 import libri.core.sync.NextTry
 import libri.core.sync.Pairing
 import libri.core.sync.PairingAnswer
@@ -41,16 +29,13 @@ import libri.core.sync.Search
 import libri.core.sync.SyncCancelled
 import libri.core.sync.SyncOutOfTime
 import libri.core.sync.SyncPart
-import libri.core.sync.SYNC_MAP_BAR
 import libri.core.sync.Timeline
 import libri.core.sync.VoiceStopped
+import libri.core.sync.filesKey
 import libri.core.sync.readsWholeBook
 import java.io.File
 import java.util.Collections
 import java.util.Locale
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.exp
 
 /**
@@ -83,22 +68,14 @@ internal class PairingCard private constructor(private val host: MainActivity, p
     private var finishing = false
     private val app = host.app
 
-    private val card = Panel(host, Tokens.LIFT_CARD, Tokens.CARD).apply { orientation = LinearLayout.VERTICAL }
-    private val title = Label(host, Tokens.KEY_TEXT, 600).apply {
-        text = book.title
-        maxLines = 1
-        ellipsize = TextUtils.TruncateAt.END
-    }
-    private val line = Label(host, Tokens.SMALL, muted = true).apply { text = Strings.Sync.READING_BOOK }
-    private val bar = LoadBar(host)
-    private val key = Key(host, Icon.Close, Strings.Sync.CANCEL).apply { quiet = true }
-    private val words = LinearLayout(host).apply { orientation = LinearLayout.VERTICAL }
+    // With the result shown the key closes the card; before the answer it calls the pairing off, after it only the rest.
+    private val card = DockCard(host, book.title, audio.id) { if (over) close() else { callOff(); follow() } }
 
     private val tick = object : Runnable {
         override fun run() {
             if (over) return
             // The app closed under it: called off, and a window made again says so (cutOff) unless the pair was answered.
-            if (host.isDestroyed || !card.isAttachedToWindow) {
+            if (host.isDestroyed || !card.attached) {
                 val had = callOff()
                 if (host.isDestroyed && !had) lostAt = SystemClock.elapsedRealtime()
                 close()
@@ -108,7 +85,7 @@ internal class PairingCard private constructor(private val host: MainActivity, p
             if (minute.tick(SystemClock.elapsedRealtime())) { voice?.stop(); for (l in laters) l.stop() }
             while (hiddenSeen < app.timesHidden) { hiddenSeen++; leftAt += minute.seconds }
             show()
-            card.postDelayed(this, TICK_MS)
+            app.threads.later(TICK_MS, this)
         }
     }
 
@@ -116,57 +93,10 @@ internal class PairingCard private constructor(private val host: MainActivity, p
     private var hiddenSeen = app.timesHidden
     private val leftAt = Collections.synchronizedList(ArrayList<Double>())
 
-    init {
-        val c: Context = host
-        val pad = Tokens.dp(c, Tokens.S4)
-        card.setPadding(Tokens.dp(c, Tokens.S5), pad, pad, pad)
-        val row = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        words.addView(title)
-        words.addView(line)
-        row.addView(words, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val side = Tokens.dp(c, Tokens.KEY)
-        row.addView(key, LinearLayout.LayoutParams(side, side).apply { leftMargin = Tokens.dp(c, Tokens.S3) })
-        card.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        card.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Tokens.dp(c, LoadBar.HEIGHT)).apply {
-            topMargin = Tokens.dp(c, Tokens.S3)
-        })
-        // With the result shown the key closes the card; before the answer it calls the pairing off, after it only the
-        // rest of the search.
-        key.onTap { if (over) close() else { callOff(); follow() } }
-        swallowTouches(card)
-        card.keepScreenOn = true
-    }
-
-    private var short = false
-
-    /**
-     * The card's form as the shell places it (MainActivity.dock): short over the player's chapter frame, the bar under
-     * the line, about as tall as the frame; else full, in the middle. No title on the pair's own player, whose top row
-     * names the book; on another audiobook's player it stays, or that one would read as being matched.
-     */
-    private fun form(isShort: Boolean) {
-        if (host.isDestroyed) return
-        val named = if (isShort && (host.screens.top as? PlayerScreen)?.id == audio.id) View.GONE else View.VISIBLE
-        if (title.visibility != named) title.visibility = named
-        if (isShort != short) {
-            short = isShort
-            val c: Context = host
-            val v = Tokens.dp(c, if (short) Tokens.S3 else Tokens.S4)
-            card.setPadding(Tokens.dp(c, Tokens.S5), v, Tokens.dp(c, Tokens.S4), v)
-            (bar.parent as? ViewGroup)?.removeView(bar)
-            val tall = Tokens.dp(c, LoadBar.HEIGHT)
-            if (short) words.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, tall).apply { topMargin = Tokens.dp(c, Tokens.S2) })
-            else card.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, tall).apply { topMargin = Tokens.dp(c, Tokens.S3) })
-        }
-    }
-
     private fun begin() {
-        host.dock(card) { isShort -> form(isShort) }
-        card.alpha = 0f
-        card.animate().alpha(1f).setDuration(Tokens.ms(Tokens.LAMP))
-        card.announceForAccessibility(Strings.Sync.MATCHING)
+        card.open()
         matchingSince = SystemClock.elapsedRealtime()
-        card.postDelayed(tick, TICK_MS)
+        app.threads.later(TICK_MS, tick)
         app.threads.sync { run() }
     }
 
@@ -180,9 +110,9 @@ internal class PairingCard private constructor(private val host: MainActivity, p
             SyncPart.LAYING -> Strings.Sync.DOING_LAYING
         }
         val now = SystemClock.elapsedRealtime()
-        line.text = if (finishing) Strings.Sync.doing(Strings.Sync.PAIRED_FINISHING, (now - matchingSince) / 1000)
+        val words = if (finishing) Strings.Sync.doing(Strings.Sync.PAIRED_FINISHING, (now - matchingSince) / 1000)
         else Strings.Sync.cardLine(maxOf(1, n), SYNC_PLACES, Strings.Sync.doing(what, (now - matchingSince) / 1000))
-        bar.moveTo(along(n, now), TICK_MS)
+        card.show(words, along(n, now))
     }
 
     /**
@@ -192,8 +122,7 @@ internal class PairingCard private constructor(private val host: MainActivity, p
      */
     private fun showStill(n: Int) {
         val next = if (finishing) Strings.Sync.PAIRED_FINISHING else Strings.Sync.cardLine(maxOf(1, n), SYNC_PLACES, Strings.Sync.DOING_STILL)
-        if (!TextUtils.equals(line.text, next)) line.text = next
-        bar.done = maxOf(0, n - 1).toFloat() / SYNC_PLACES
+        card.show(next, maxOf(0, n - 1).toFloat() / SYNC_PLACES)
     }
 
     /**
@@ -214,147 +143,26 @@ internal class PairingCard private constructor(private val host: MainActivity, p
     private var wentOn: Search.Kept? = null
     private var lastBand: Double? = null
     private var heard: AudiobookSound? = null
+    /** The search, once it is made. Sync thread. */
+    private var search: Search? = null
     private var chaptersLine: String? = null
     private var bookLine: String? = null
     private var hiddenAtStart = 0
 
-    /** The pairing, on the sync thread. */
+    /** What a pair of these two is kept with, known before the search begins; `started`: when the pairing did. */
+    private inner class Matched(val started: Long, val language: String, val sections: List<SyncBook.Section>, val lengths: List<Long>, val bookKey: String, val audioKey: String) {
+        fun pairing(s: Search, alpha: Double, voiceMap: FloatArray?): Pairing = Pairing(audio.id, book.id, System.currentTimeMillis(), alpha, voiceNames[s.chosen],
+            language, s.cps, s.known.a, sections.map { it.chars }, bookKey, audioKey, voiceMap, lengths = lengths)
+    }
+
+    /** The pairing, on the sync thread: its steps ([match]), and what is said and let go however they end. */
     private fun run() {
         val started = SystemClock.elapsedRealtime()
         hiddenAtStart = app.timesHidden
-        var search: Search? = null
-        var sound: AudiobookSound? = null
         val text = try { SyncBook.open(app, book) } catch (e: OutOfMemoryError) { failed(null, started, Strings.SyncLog.SYNC_NO_MEMORY); return }
         if (text == null) { failed(null, started, Strings.SyncLog.SYNC_BOOK_UNREAD); return }
         try {
-            val sections = (0 until text.sections).map { checkStop(); text.section(it) }
-            // The text's own language first: the shelf's may be one its package named wrongly.
-            val language = languageOf(text.language.ifEmpty { book.language }).ifEmpty { Locale.getDefault().language }
-            val phone = PhoneVoice.open(app, language)
-            if (phone == null) { log(null, started, false, Strings.SyncLog.syncNoVoice(language)); main { noVoice(language) }; return }
-            voice = phone
-            if (cancelled) { log(null, started, false, Strings.SyncLog.syncCancelled(0, SYNC_PLACES, 1.0)); return }
-            // Every file's length must be known: a missing one would put every place after it early by that length.
-            val record = measured()
-            if (record == null || !Timeline(record.tracks.map { it.durationMs }).whole) {
-                val unknown = (record ?: audio).tracks.withIndex().filter { it.value.durationMs <= 0 }.map { it.index + 1 }
-                failed(null, started, Strings.SyncLog.syncLengthsUnmeasured(unknown)); return
-            }
-            val heard = AudiobookSound(AudioDecode(app), record.tracks, File(app.cacheDir, "sync-sound-pairing.pcm")) { cancelled || minute.over }
-            sound = heard
-            this.heard = heard
-            try { heard.check() } catch (e: AudioDecode.NoSound) { failed(null, started, e.message ?: ""); return }
-            val sentences = sections.flatMap { it.sentences }
-            val chars = sections.sumOf { it.chars.toLong() }
-            val seconds = heard.samples / 16000.0
-            bookLine = Strings.SyncLog.syncBookLine(sentences.size, chars, sections.sumOf { it.notes.toLong() }, if (seconds > 0) chars / seconds else 0.0)
-            if (!readsWholeBook(chars, seconds)) {
-                app.sync.nextTry.drop()
-                log(null, started, false, Strings.SyncLog.syncPartOfBook(chars / seconds))
-                main { close(); Confirm.tell(host, Strings.Sync.PART_OF_BOOK) {} }
-                return
-            }
-            if (sentences.size < MIN_SENTENCES) {
-                app.sync.nextTry.drop()
-                refused(null, started, Strings.SyncLog.syncFewSentences(sentences.size))
-                return
-            }
-            val bookKey = Pairs.bookKey(book)
-            val audioKey = Pairs.audioKey(record)
-            val earlier = app.sync.nextTry.of(bookKey, audioKey, phone.voice.name)
-            wentOn = earlier
-            // An earlier try that ran out of time is gone on from. It is keyed by the voice begun with; one that went on
-            // with another voice goes on with that one.
-            val began = phone.voice.name
-            var given = phone
-            val goOn = if (earlier != null) app.sync.nextTry.goesOnWith(bookKey, audioKey, began) else null
-            if (goOn != null && goOn != began) {
-                val other = PhoneVoice.open(app, language, goOn)
-                if (other != null && other.voice.name == goOn) { phone.close(); given = other; voice = other } else other?.close()
-            }
-            // Other voices are tried at the first place only: none when an earlier try found it.
-            laters = if (earlier != null && earlier.places.isNotEmpty()) emptyList()
-                else given.otherNames(language, OTHERS).mapIndexed { k, name -> LaterVoice(app, language, name, "sync-voice-${k + 1}") }
-            val names = listOf(given.voice.name) + laters.map { it.name }
-            voiceNames = names
-            // The band number of this voice's last pair is tried first, unless going on from an earlier try.
-            val last = if (earlier == null) stored { app.sync.store.lastBand(given.voice.name) ?: Double.NaN }?.takeIf { !it.isNaN() } else null
-            lastBand = last
-            val s = Search(sentences, given, heard, cancelled = { cancelled }, parallel = app.sync.parallel, others = laters,
-                doing = { p -> val first = part == null; part = p; if (first) main { show() } }, tried = { tries += it }, outOfTime = { minute.over })
-            search = s
-            // The audiobook's chapters (one file's marks, else its files) aim the guesses where trusted (core's Chapters).
-            val marks = chapterSeconds(record.tracks, record.marks)
-            // Elsewhere the guesses lay the book's body over the sound, skipping its front matter.
-            val front = try { text.frontChars(sections) } catch (e: Exception) { 0.0 }
-            val paired = s.pair(sections.map { it.chars }, earlier, marks, front = front, third = {
-                // The third place: nothing later refuses the pair, so it is kept now, as a pairing stopped here by its
-                // minute would keep it, and the card stays while the search goes on. Called off before, it is not answered.
-                if (answer.answer()) {
-                    val now = Pairing(audio.id, book.id, System.currentTimeMillis(), s.alpha, names[s.chosen], language, s.cps,
-                        s.known.a, sections.map { it.chars }, bookKey, audioKey, s.voiceMap)
-                    answeredS = (SystemClock.elapsedRealtime() - started) / 1000.0
-                    answered = now
-                    behind = this
-                    // Paired: an earlier try is not gone on from again, whatever ends the search.
-                    app.sync.nextTry.drop()
-                    app.threads.store {
-                        var ok = false
-                        try {
-                            app.sync.store.save(now)
-                            ok = true
-                        } finally {
-                            // Not kept (storage full): no pair, so the search stops and the pairing ends as failed.
-                            answer.saved(ok)
-                            if (answer.stops) callOff()
-                            app.threads.main { if (ok) tellBook(); follow() }
-                        }
-                    }
-                }
-            }, last = last) { n ->
-                placeAt = n
-                main {
-                    if (!over) {
-                        placeSince = SystemClock.elapsedRealtime()
-                        show()
-                        card.announceForAccessibility(Strings.Sync.place(n, SYNC_PLACES))
-                    }
-                }
-            }
-            unordered = paired.unordered
-            chaptersLine = Strings.SyncLog.syncChapters(paired.aimed, marks.size, sections.size)
-            val note = when {
-                !paired.outOfTime -> Strings.SyncLog.syncPairingNote(paired.found, SYNC_PLACES, paired.alpha, sentences.size)
-                paired.accepted -> Strings.SyncLog.syncPairedAtMinute(paired.found, SYNC_PLACES, paired.alpha, sentences.size)
-                else -> Strings.SyncLog.syncOutOfTime(paired.found, SYNC_PLACES, paired.alpha, paired.kept?.looks ?: 0, sentences.size)
-            }
-            // One answered at its third place is accepted here, so it comes through as paired.
-            when (app.sync.nextTry.after(bookKey, audioKey, began, earlier, paired, goesOnWith = names[s.chosen])) {
-                NextTry.Ending.OUT_OF_TIME -> { outOfTime(s, started, note); return }
-                NextTry.Ending.CANT_MATCH -> { refused(s, started, if (paired.outOfTime) Strings.SyncLog.syncNoFurther(note) else note, paired.found); return }
-                NextTry.Ending.PAIRED -> {}
-            }
-            val pairing = Pairing(audio.id, book.id, System.currentTimeMillis(), paired.alpha, names[s.chosen], language, s.cps,
-                s.known.a, sections.map { it.chars }, bookKey, audioKey, paired.voiceMap)
-            val first = answered
-            if (first != null) {
-                // Answered at its third place: the pair kept then becomes the search's final one, unless unpaired or
-                // matched anew since. The store's word is waited for, so the log and the card say what was kept.
-                val kept = stored { app.sync.store.ended(first.made, pairing) }
-                when {
-                    !answer.kept -> endedBehind(s, started, null, false, Strings.SyncLog.SYNC_ANSWER_UNSAVED)
-                    kept == true -> endedBehind(s, started, PairingAnswer.End.KEPT, true, Strings.SyncLog.syncAnswered(answeredS, first.alpha, note))
-                    kept == false -> endedBehind(s, started, PairingAnswer.End.UNPAIRED, false, Strings.SyncLog.syncAnsweredThenUnpaired(answeredS, first.alpha, note))
-                    else -> endedBehind(s, started, PairingAnswer.End.STANDS, true,
-                        Strings.SyncLog.syncAnsweredThenStopped(answeredS, first.alpha, first.places.size, SYNC_PLACES, Strings.SyncLog.SYNC_END_UNSAVED))
-                }
-                return
-            }
-            log(s, started, true, note)
-            app.threads.store {
-                app.sync.store.save(pairing)
-                main { tellBook(); finish(Strings.Sync.PAIRED, done = true) }
-            }
+            match(text, started)
         } catch (e: SyncCancelled) {
             // Called off: nothing kept or said, only logged. After the answer, the pair kept then stands.
             if (!stoppedBehind(search, started, Strings.SyncLog.SYNC_BEHIND_CALLED_OFF))
@@ -381,8 +189,160 @@ internal class PairingCard private constructor(private val host: MainActivity, p
             voice = null
             for (l in laters) l.close()
             laters = emptyList()
-            sound?.close()
+            heard?.close()
+            search = null
             text.close()
+        }
+    }
+
+    /** The steps: the book's text, the voice, the sound measured, the search, and what it found kept. */
+    private fun match(text: SyncBook, started: Long) {
+        val sections = (0 until text.sections).map { checkStop(); text.section(it) }
+        // The text's own language first: the shelf's may be one its package named wrongly.
+        val language = languageOf(text.language.ifEmpty { book.language }).ifEmpty { Locale.getDefault().language }
+        val phone = PhoneVoice.open(app, language)
+        if (phone == null) { log(null, started, false, Strings.SyncLog.syncNoVoice(language)); main { noVoice(language) }; return }
+        voice = phone
+        if (cancelled) { log(null, started, false, Strings.SyncLog.syncCancelled(0, SYNC_PLACES, 1.0)); return }
+        // Every file's length must be known: a missing one would put every place after it early by that length.
+        val record = measured()
+        if (record == null || !Timeline(record.tracks.map { it.durationMs }).whole) {
+            val unknown = (record ?: audio).tracks.withIndex().filter { it.value.durationMs <= 0 }.map { it.index + 1 }
+            failed(null, started, Strings.SyncLog.syncLengthsUnmeasured(unknown)); return
+        }
+        val heard = AudiobookSound(AudioDecode(app), record.tracks, File(app.cacheDir, "sync-sound-pairing.pcm")) { cancelled || minute.over }
+        this.heard = heard
+        try { heard.check() } catch (e: AudioDecode.NoSound) { failed(null, started, e.message ?: ""); return }
+        val sentences = sections.flatMap { it.sentences }
+        if (!worthSearching(sections, sentences.size, heard, started)) return
+        val bookKey = Pairs.bookKey(book)
+        val audioKey = filesKey(record)
+        val of = Matched(started, language, sections, record.tracks.map { it.durationMs }, bookKey, audioKey)
+        val earlier = app.sync.nextTry.of(bookKey, audioKey, phone.voice.name)
+        wentOn = earlier
+        val began = phone.voice.name
+        val given = if (earlier == null) phone else goneOnWith(of, phone)
+        // Other voices are tried at the first place only: none when an earlier try found it.
+        laters = if (earlier != null && earlier.places.isNotEmpty()) emptyList()
+            else given.otherNames(language, OTHERS).mapIndexed { k, name -> LaterVoice(app, language, name, "sync-voice-${k + 1}") }
+        voiceNames = listOf(given.voice.name) + laters.map { it.name }
+        // The band number of this voice's last pair is tried first, unless going on from an earlier try.
+        val last = if (earlier == null) stored { app.sync.store.lastBand(given.voice.name) ?: Double.NaN }?.takeIf { !it.isNaN() } else null
+        lastBand = last
+        val s = Search(sentences, given, heard, model = Net.SHIPPED, cancelled = { cancelled }, parallel = app.sync.parallel, others = laters,
+            doing = { p -> val first = part == null; part = p; if (first) main { show() } }, tried = { tries += it }, outOfTime = { minute.over })
+        search = s
+        // The audiobook's chapters (one file's marks, else its files) aim the guesses where trusted (core's Chapters).
+        val marks = chapterSeconds(record.tracks, record.marks)
+        // Elsewhere the guesses lay the book's body over the sound, skipping its front matter.
+        val front = try { text.frontChars(sections) } catch (e: Exception) { 0.0 }
+        val paired = s.pair(sections.map { it.chars }, earlier, marks, front = front, third = { thirdPlace(s, of) }, last = last) { n -> placeBegun(n) }
+        unordered = paired.unordered
+        chaptersLine = Strings.SyncLog.syncChapters(paired.aimed, marks.size, sections.size)
+        val note = when {
+            !paired.outOfTime -> Strings.SyncLog.syncPairingNote(paired.found, SYNC_PLACES, paired.alpha, sentences.size)
+            paired.accepted -> Strings.SyncLog.syncPairedAtMinute(paired.found, SYNC_PLACES, paired.alpha, sentences.size)
+            else -> Strings.SyncLog.syncOutOfTime(paired.found, SYNC_PLACES, paired.alpha, paired.kept?.looks ?: 0, sentences.size)
+        }
+        // One answered at its third place is accepted here, so it comes through as paired.
+        when (app.sync.nextTry.after(bookKey, audioKey, began, earlier, paired, goesOnWith = voiceNames[s.chosen])) {
+            NextTry.Ending.OUT_OF_TIME -> { outOfTime(s, started, note); return }
+            NextTry.Ending.CANT_MATCH -> { refused(s, started, if (paired.outOfTime) Strings.SyncLog.syncNoFurther(note) else note, paired.found); return }
+            NextTry.Ending.PAIRED -> {}
+        }
+        ended(s, of, note, of.pairing(s, paired.alpha, paired.voiceMap))
+    }
+
+    /** Whether the book is long enough for the audiobook and has sentences enough: else it is said, and the pairing over. */
+    private fun worthSearching(sections: List<SyncBook.Section>, sentences: Int, heard: AudiobookSound, started: Long): Boolean {
+        val chars = sections.sumOf { it.chars.toLong() }
+        val seconds = heard.samples / 16000.0
+        bookLine = Strings.SyncLog.syncBookLine(sentences, chars, sections.sumOf { it.notes.toLong() }, if (seconds > 0) chars / seconds else 0.0)
+        if (!readsWholeBook(chars, seconds)) {
+            app.sync.nextTry.drop()
+            log(null, started, false, Strings.SyncLog.syncPartOfBook(chars / seconds))
+            main { close(); Confirm.tell(host, Strings.Sync.PART_OF_BOOK) {} }
+            return false
+        }
+        if (sentences < MIN_SENTENCES) {
+            app.sync.nextTry.drop()
+            refused(null, started, Strings.SyncLog.syncFewSentences(sentences))
+            return false
+        }
+        return true
+    }
+
+    /**
+     * The voice to go on with: an earlier try that ran out of time is gone on from. It is keyed by the voice begun with; one
+     * that went on with another voice goes on with that one.
+     */
+    private fun goneOnWith(of: Matched, phone: PhoneVoice): PhoneVoice {
+        val began = phone.voice.name
+        val goOn = app.sync.nextTry.goesOnWith(of.bookKey, of.audioKey, began)
+        if (goOn == null || goOn == began) return phone
+        val other = PhoneVoice.open(app, of.language, goOn)
+        if (other == null || other.voice.name != goOn) { other?.close(); return phone }
+        phone.close()
+        voice = other
+        return other
+    }
+
+    private fun thirdPlace(s: Search, of: Matched) {
+        // The third place: nothing later refuses the pair, so it is kept now, as a pairing stopped here by its
+        // minute would keep it, and the card stays while the search goes on. Called off before, it is not answered.
+        if (answer.answer()) {
+            val now = of.pairing(s, s.alpha, s.voiceMap)
+            answeredS = (SystemClock.elapsedRealtime() - of.started) / 1000.0
+            answered = now
+            behind = this
+            // Paired: an earlier try is not gone on from again, whatever ends the search.
+            app.sync.nextTry.drop()
+            app.threads.store {
+                var ok = false
+                try {
+                    app.sync.store.save(now)
+                    ok = true
+                } finally {
+                    // Not kept (storage full): no pair, so the search stops and the pairing ends as failed.
+                    answer.saved(ok)
+                    if (answer.stops) callOff()
+                    app.threads.main { if (ok) tellBook(); follow() }
+                }
+            }
+        }
+    }
+
+    private fun placeBegun(n: Int) {
+        placeAt = n
+        main {
+            if (!over) {
+                placeSince = SystemClock.elapsedRealtime()
+                show()
+                card.say(Strings.Sync.place(n, SYNC_PLACES))
+            }
+        }
+    }
+
+    /** The search ended with a pair: kept, or the one answered at its third place made this one. */
+    private fun ended(s: Search, of: Matched, note: String, pairing: Pairing) {
+        val first = answered
+        if (first != null) {
+            // Answered at its third place: the pair kept then becomes the search's final one, unless unpaired or
+            // matched anew since. The store's word is waited for, so the log and the card say what was kept.
+            val kept = stored { app.sync.store.ended(first.made, pairing) }
+            when {
+                !answer.kept -> endedBehind(s, of.started, null, false, Strings.SyncLog.SYNC_ANSWER_UNSAVED)
+                kept == true -> endedBehind(s, of.started, PairingAnswer.End.KEPT, true, Strings.SyncLog.syncAnswered(answeredS, first.alpha, note))
+                kept == false -> endedBehind(s, of.started, PairingAnswer.End.UNPAIRED, false, Strings.SyncLog.syncAnsweredThenUnpaired(answeredS, first.alpha, note))
+                else -> endedBehind(s, of.started, PairingAnswer.End.STANDS, true,
+                    Strings.SyncLog.syncAnsweredThenStopped(answeredS, first.alpha, first.places.size, SYNC_PLACES, Strings.SyncLog.SYNC_END_UNSAVED))
+            }
+            return
+        }
+        log(s, of.started, true, note)
+        app.threads.store {
+            app.sync.store.save(pairing)
+            main { tellBook(); finish(Strings.Sync.PAIRED, done = true) }
         }
     }
 
@@ -400,8 +360,8 @@ internal class PairingCard private constructor(private val host: MainActivity, p
             PairingAnswer.Card.FINISHING -> if (!finishing) {
                 finishing = true
                 // From here the key calls off only the rest of the search, so it is not named Cancel.
-                key.contentDescription = Strings.Sync.CLOSE
-                card.announceForAccessibility(Strings.Sync.PAIRED_FINISHING)
+                card.keyCloses()
+                card.say(Strings.Sync.PAIRED_FINISHING)
                 show()
             }
             PairingAnswer.Card.PAIRED -> finish(Strings.Sync.PAIRED, done = true)
@@ -437,14 +397,8 @@ internal class PairingCard private constructor(private val host: MainActivity, p
         app.threads.main { follow() }
     }
 
-    /** Runs `work` on the store's thread and waits: its result, or null when it threw or took over SAVE_WAIT_MS. Sync thread. */
-    private fun <T> stored(work: () -> T): T? {
-        val got = AtomicReference<T?>(null)
-        val done = CountDownLatch(1)
-        app.threads.store { try { got.set(work()) } finally { done.countDown() } }
-        done.await(SAVE_WAIT_MS, TimeUnit.MILLISECONDS)
-        return got.get()
-    }
+    /** [libri.app.shell.Threads.stored]: null means it was not done. Sync thread. */
+    private fun <T> stored(work: () -> T): T? = app.threads.stored(work = work)
 
     private fun main(task: () -> Unit) = app.threads.main { if (!cancelled && !host.isDestroyed) task() }
 
@@ -496,34 +450,7 @@ internal class PairingCard private constructor(private val host: MainActivity, p
     /** The result on the card for a few seconds of Libri on the screen (the key closes it sooner), the bar full when paired. */
     private fun finish(words: String, done: Boolean) {
         over = true
-        card.removeCallbacks(tick)
-        card.keepScreenOn = false
-        line.text = words
-        line.tone(false)
-        line.maxLines = 3
-        if (done) bar.moveTo(1f, TICK_MS / 2)
-        key.contentDescription = Strings.Sync.CLOSE
-        card.announceForAccessibility(words)
-        closeWhenSeen(Tokens.readingTime(host, RESULT_MS))
-    }
-
-    /**
-     * Closes the card once its window has been shown (Libri in front, the screen on) for `ms`, counted in steps of two
-     * steps' worth at most. Main thread.
-     */
-    private fun closeWhenSeen(ms: Long) {
-        var seen = 0L
-        var last = SystemClock.elapsedRealtime()
-        val step = object : Runnable {
-            override fun run() {
-                if (running !== this@PairingCard) return
-                val now = SystemClock.elapsedRealtime()
-                if (card.windowVisibility == View.VISIBLE) seen += minOf(now - last, 2 * SEEN_STEP_MS)
-                last = now
-                if (seen >= ms || host.isDestroyed) close() else app.threads.later(SEEN_STEP_MS, this)
-            }
-        }
-        app.threads.later(SEEN_STEP_MS, step)
+        card.result(words, done) { close() }
     }
 
     /** The search stops at its next check. True when answered before: that pair stands and only the rest is called off. */
@@ -538,12 +465,10 @@ internal class PairingCard private constructor(private val host: MainActivity, p
     /** The card goes, and another pairing may begin. */
     private fun close() {
         over = true
-        card.removeCallbacks(tick)
         if (running === this) running = null
         // The player open on this audiobook shows or drops its seal at once.
         (host.screens.top as? PlayerScreen)?.takeIf { it.id == audio.id }?.pairChanged()
-        if (!card.isAttachedToWindow) { host.undock(card); return }
-        card.animate().alpha(0f).setDuration(Tokens.ms(Tokens.LAMP)).withEndAction { if (!host.isDestroyed) host.undock(card) }
+        card.close()
     }
 
     private fun noVoice(language: String) {
@@ -585,7 +510,7 @@ internal class PairingCard private constructor(private val host: MainActivity, p
         for (u in unordered) out += w.syncUnordered(u.share * 100, u.ch, u.t)
         heard?.heard()?.forEach { h -> out += w.syncSoundFile(h.file, h.mime, h.rate, h.channels, h.media3, h.askedS, h.givenS, h.seekMs) }
         s?.voiceFits?.takeIf { it.isNotEmpty() }?.let { fits -> out += w.syncVoices(voiceNames, fits, s.chosen) }
-        if (s != null && s.known.a.isNotEmpty()) out += w.syncVoiceMap(s.voiceMap != null, SYNC_MAP_BAR)
+        if (s != null && s.modelS > 0.0) out += "  " + w.syncModel(s.modelNs / 1e6, s.modelS)
         voice?.let { v ->
             val said = v.said()
             out += w.syncVoiceLine(v.voice.name, said.read, said.blank, said.tooLong, said.failed, said.timedOut,
@@ -638,7 +563,7 @@ internal class PairingCard private constructor(private val host: MainActivity, p
         @Volatile private var behind: PairingCard? = null
 
         /** A pairing is under way (main thread): not once ended, but an answered one until its search ends too. */
-        private val busy: Boolean get() = (running?.let { !it.over } ?: false) || behind != null
+        private val busy: Boolean get() = (running?.let { !it.over } ?: false) || behind != null || SoundPairing.running != null
 
         /**
          * What to say to a jump or pairing asked for while one is under way (null when none is): pairing another book,
@@ -650,16 +575,22 @@ internal class PairingCard private constructor(private val host: MainActivity, p
             return if (b != null && (b.book.id == bookId || b.audio.id == audioId)) Strings.Sync.FINISHING else Strings.Sync.BUSY
         }
 
-        /** Pairs `book` with `audio` in a card over the screens; with one under way already, says so instead. */
+        /**
+         * Pairs `book` with `audio` by the sound (SoundPairing), which hands a book it cannot read to the phone's voice. In
+         * a card over the screens. With one under way, says so instead.
+         */
         fun start(host: MainActivity, book: BookRecord, audio: AudiobookRecord) {
+            busyLine(book.id, audio.id)?.let { host.toast(it); return }
+            SoundPairing.start(host, book, audio)
+        }
+
+        fun startByVoice(host: MainActivity, book: BookRecord, audio: AudiobookRecord) {
             if (running != null || behind != null) { host.toast(busyLine(book.id, audio.id) ?: Strings.Sync.BUSY); return }
             // A window made again from now on asks whether a pairing went with its old one.
             host.app.windowMade = ::cutOff
             PairingCard(host, book, audio).also { running = it }.begin()
         }
 
-        /** How long a task on the store's thread is waited for. */
-        private const val SAVE_WAIT_MS = 10_000L
         /** Fewer sentences than this are not a book to match. */
         private const val MIN_SENTENCES = 10
         /** Android's own screen for its text-to-speech engines and voices. */
@@ -668,12 +599,5 @@ internal class PairingCard private constructor(private val host: MainActivity, p
         /** The bar's creep through a place, in seconds: the first (it may take most of the minute), then each other. */
         private const val FIRST_PLACE_S = 45.0
         private const val PLACE_S = 4.0
-        /** How long the result stays on the card while Libri is on the screen, and how often that is looked at. */
-        private const val RESULT_MS = 4000L
-        private const val SEEN_STEP_MS = 250L
     }
 }
-
-/** The card is no key: it only keeps touches from the screen under it, and TalkBack reaches its own key. */
-@SuppressLint("ClickableViewAccessibility")
-private fun swallowTouches(v: View) = v.setOnTouchListener { _, _ -> true }

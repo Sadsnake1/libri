@@ -62,8 +62,8 @@ abstract class Screen {
     /** Where a docked card (MainActivity.dock) stands on this screen; null for the middle of the screen. */
     open fun dockArea(): View? = null
 
-    /** Whether the docked card stands at [area]'s foot, inside it, rather than across its middle (the player's cover). */
-    open fun dockAtFoot(area: View): Boolean = false
+    /** How far in from [dockArea]'s two sides the docked card's box stands, in px. */
+    open fun dockInset(): Int = 0
 
     /** The window has the focus again: Android showed its bars meanwhile, and a screen that hides them hides them again. */
     open fun onFocusBack() {}

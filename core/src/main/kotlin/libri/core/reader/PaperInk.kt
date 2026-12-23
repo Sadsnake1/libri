@@ -15,16 +15,9 @@ object PaperKind {
     const val LAID = "laid"
     // Not "grain": an older paper of that name reads as None.
     const val GRAIN = "filmgrain"
-    // The image papers: each a gray tile shipped with the app (PaperTexture).
-    const val PAPYRUS = "papyrus"
-    const val FIBER = "fiber"
-    const val PIQUE = "pique"
 }
 
-val PAPER_KINDS: List<String> = listOf(
-    PaperKind.DUSK, PaperKind.ONION, PaperKind.PRESS, PaperKind.LAID, PaperKind.GRAIN,
-    PaperKind.PAPYRUS, PaperKind.FIBER, PaperKind.PIQUE,
-)
+val PAPER_KINDS: List<String> = listOf(PaperKind.DUSK, PaperKind.ONION, PaperKind.PRESS, PaperKind.LAID, PaperKind.GRAIN)
 
 /** The inks, in the order shown. */
 object InkKind {
@@ -45,9 +38,6 @@ val PAPER_LABELS: Map<String, String> = linkedMapOf(
     PaperKind.PRESS to "Felt",
     PaperKind.LAID to "Laid",
     PaperKind.GRAIN to "Grain",
-    PaperKind.PAPYRUS to "Papyrus",
-    PaperKind.FIBER to "Fiber",
-    PaperKind.PIQUE to "Pique",
 )
 
 val INK_LABELS: Map<String, String> = linkedMapOf(
@@ -74,7 +64,7 @@ fun lookOf(paper: String, ink: String): Look? = LOOKS.firstOrNull { it.paper == 
 
 /**
  * What a paper gives an ink, each 0..1: how much of its height the ink feels at Strength 100 ([tooth]), how far a wet
- * edge creeps ([thirst]), how far the sheet takes an impression ([give]). The lab inks were tuned on the image papers'.
+ * edge creeps ([thirst]), how far the sheet takes an impression ([give]).
  */
 data class SheetNumbers(val tooth: Double, val thirst: Double, val give: Double)
 
@@ -85,9 +75,6 @@ fun sheetNumbers(paper: String): SheetNumbers = when (paper) {
     PaperKind.GRAIN -> SheetNumbers(0.30, 0.30, 0.25)
     PaperKind.PRESS -> SheetNumbers(0.55, 0.70, 0.90)
     PaperKind.LAID -> SheetNumbers(0.50, 0.45, 0.50)
-    PaperKind.PAPYRUS -> SheetNumbers(1.0, 0.60, 0.20)
-    PaperKind.FIBER -> SheetNumbers(1.0, 0.20, 0.10)
-    PaperKind.PIQUE -> SheetNumbers(1.0, 0.45, 0.40)
     else -> SheetNumbers(0.0, 0.30, 0.30)
 }
 
@@ -139,34 +126,14 @@ data class TileSpec(
     val light: Double? = null,
 )
 
-/**
- * An image paper's tile (`file`, under the app's papers/): gray read as height, lit from the top left already. Added
- * to the page signed, `page + dev × depth × tint` with `dev` = (value − 128) / 127, shadows warm by day, highlights by
- * night; on true black light only, `depth × dev^0.75`.
- */
-data class PaperTexture(
-    val file: String,
-    /** Levels (of 255) at the tile's fullest, the paper's Strength in them. */
-    val depth: Double,
-    val dark: Boolean,
-    /** A true black page (every channel under 12): light only, on its own curve. */
-    val black: Boolean,
-) {
-    companion object {
-        /** The tile's size on the page at Size 100%, in CSS px. */
-        const val SIZE = 384
-    }
-}
-
-/** One background layer of a paper: a noise tile, a CSS image (a wash) or an image paper's tile. */
+/** One background layer of a paper: a noise tile or a CSS image (a wash). */
 data class PaperLayer(
     val tile: TileSpec? = null,
     val image: String? = null,
-    val texture: PaperTexture? = null,
     val size: String,
     /** Stays with the screen (the vignette, the page's light); else it moves with the text. */
     val fixed: Boolean,
-    /** The layer whose height the ink grips (renderHeight): a computed paper's tooth or surface, one per paper. */
+    /** The layer whose height the ink grips (renderHeight): its tooth or its surface, one per paper. */
     val grip: Boolean = false,
 )
 
@@ -207,7 +174,6 @@ data class PaperOptions(
     /** Darker edges, 0..1. */
     val vignette: Double = 0.0,
     val black: Boolean = false,
-    val nearBlack: Boolean = false,
 )
 
 private val BLACK_PAGE = Regex("^#?0{6}$")
@@ -215,7 +181,7 @@ private val BLACK_PAGE = Regex("^#?0{6}$")
 /** A pure black page: its grain is drawn so that most pixels stay off. */
 fun isBlackPage(bg: String): Boolean = BLACK_PAGE.matches(bg)
 
-/** Every channel under 12: for an image paper, as good as black. */
+/** Every channel under 12: for an ink, as good as black. */
 fun isNearBlack(bg: String): Boolean {
     val hex = bg.removePrefix("#")
     if (hex.length != 6) return false
@@ -229,6 +195,9 @@ fun paperLayers(kind: String, dark: Boolean, options: PaperOptions = PaperOption
     return edges + textureLayers(kind, dark, options)
 }
 
+/** The layers of a sheet's back, as the Curl shows it: a thin sheet's has no lines of the page under it. */
+fun sheetBack(layers: List<PaperLayer>): List<PaperLayer> = layers.filter { it.tile?.kind != TileKind.GHOST }
+
 private fun textureLayers(kind: String, dark: Boolean, options: PaperOptions): List<PaperLayer> {
     // A tile is drawn scaled, not made anew, so a large one costs nothing more.
     val scale = maxOf(0.5, minOf(2.0, options.scale))
@@ -240,12 +209,6 @@ private fun textureLayers(kind: String, dark: Boolean, options: PaperOptions): L
     fun clouds(amount: Double, cells: Int, seed: Int) = tile(TileSpec(size = 480, cells = listOf(cells, cells), octaves = 4, seed = seed, kind = TileKind.MOTTLE, amount = amount, dark = dark))
     fun felt(amount: Double) = tile(TileSpec(size = 240, cells = listOf(64, 64), octaves = 2, seed = 4, kind = TileKind.RELIEF, amount = amount, dark = dark, depth = 0.3))
     fun surface(amount: Double, seed: Int) = tile(TileSpec(size = 200, cells = listOf(1, 1), octaves = 1, seed = seed, kind = TileKind.SURFACE, amount = amount, dark = dark))
-    // An image paper's depth in levels by day, by night and on a page all but black.
-    val nearBlack = dark && (options.black || options.nearBlack)
-    fun image(file: String, day: Double, night: Double, onBlack: Double) = PaperLayer(
-        texture = PaperTexture(file, if (nearBlack) onBlack else if (dark) night else day, dark, nearBlack),
-        size = square(Math.round(PaperTexture.SIZE * scale)), fixed = false,
-    )
     return when (kind) {
         // Felted cotton: a lit tooth, a felt relief under it by day, faint clouds, the page's light and a gutter.
         PaperKind.PRESS -> pageLight(1.0, dark, 0.075) + surface(if (dark) 0.08 else 0.055, 23).copy(grip = true) +
@@ -279,10 +242,6 @@ private fun textureLayers(kind: String, dark: Boolean, options: PaperOptions): L
             ),
         )
         PaperKind.GRAIN -> listOf(tile(TileSpec(size = 200, cells = listOf(1, 1), octaves = 1, seed = 91, kind = TileKind.GRAIN, amount = if (dark) 0.12 else 0.14, dark = dark)).copy(grip = true))
-        PaperKind.PAPYRUS -> pageLight(1.0, dark, 0.0) + image("papyrus", 9.0, 9.0, 24.0)
-        // The busiest under text: nothing else, and its depth never raised.
-        PaperKind.FIBER -> listOf(image("fiber", 9.0, 15.0, 26.0))
-        PaperKind.PIQUE -> pageLight(1.0, dark, 0.075) + image("pique", 5.0, 6.0, 12.0)
         else -> emptyList()
     }
 }

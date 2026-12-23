@@ -289,6 +289,26 @@ class HardBooksTest {
         assertFalse(FontKeys.adobe(font, uuid).contentEquals(font))
     }
 
+    /** Adobe's key is the identifier that is a UUID, whichever the book names as its own. */
+    @Test fun anAdobeFontIsUnscrambledWhereTheBooksOwnIdentifierIsItsIsbn() {
+        val font = ByteArray(2000) { (it * 7).toByte() }
+        val uuid = "urn:uuid:12345678-90ab-cdef-1234-567890abcdef"
+        val encryption = "<encryption><EncryptedData><EncryptionMethod Algorithm=\"http://ns.adobe.com/pdf/enc#RC\"/><CipherData><CipherReference URI=\"OEBPS/f.otf\"/></CipherData></EncryptedData></encryption>"
+        val opf = "<?xml version=\"1.0\"?><package xmlns=\"http://www.idpf.org/2007/opf\" version=\"2.0\" unique-identifier=\"isbn\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">" +
+            "<dc:title>T</dc:title><dc:identifier id=\"isbn\">9780000000002</dc:identifier><dc:identifier>$uuid</dc:identifier></metadata>" +
+            "<manifest><item id=\"c0\" href=\"text/c0.xhtml\" media-type=\"application/xhtml+xml\"/></manifest><spine><itemref idref=\"c0\"/></spine></package>"
+        val epub = Books.epub(listOf("<p>x</p>"), extra = mapOf("OEBPS/content.opf" to opf.toByteArray(), "META-INF/encryption.xml" to encryption.toByteArray(), "OEBPS/f.otf" to FontKeys.adobe(font, uuid)))
+        assertArrayEquals(font, EpubBook(Zip(ArraySource(epub)), Name.interner()).resource("OEBPS/f.otf"))
+    }
+
+    @Test fun anFb2CoverNamedWithoutItsNumberSignIsFound() {
+        val fb2 = String(OtherBooks.fb2("<body><section><p>a</p></section></body>"), charset("windows-1251"))
+        for (file in listOf(fb2, fb2.replace("href=\"#cover.png\"", "href=\"cover.png\""))) {
+            val book = open(file.toByteArray(charset("windows-1251")))
+            assertTrue(book.details.coverPath?.let { book.resource(it) } != null)
+        }
+    }
+
     @Test fun tagSoupBuildsTheTreeABrowserBuilds() {
         assertEquals("html(head,body(p(\"One\"),div(\"Two\"),\"Three\"))", shape(html("<p>One<div>Two</div>Three")))
         assertEquals("a formatting element closed out of order", "html(head,body(b(\"1\",i(\"2\")),i(\"3\"),\"4\"))", shape(html("<b>1<i>2</b>3</i>4")))

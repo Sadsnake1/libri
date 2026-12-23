@@ -49,6 +49,7 @@ import libri.core.game.fallAt
 import libri.core.game.fitField
 import libri.core.game.frameOf
 import libri.core.game.hits
+import libri.core.game.hold
 import libri.core.game.newGame
 import libri.core.game.pileRects
 import libri.core.game.scoreOf
@@ -673,12 +674,30 @@ class RunLibriRunTest {
         assertTrue("${g.x + BODY_RIGHT}", g.x + BODY_RIGHT < 120 + SPEED_START * 0.05)
     }
 
+    @Test fun heldHeJumpsAgainAsHeLandsAndBeginsNoRun() {
+        assertEquals(GamePhase.READY, hold(newGame()).phase)
+        var g = hold(on(listOf(Top(-1000.0, 1e9, level))))
+        var jumps = 1
+        // Three jumps' time: never a frame on the shelf, he leaves it as he comes to it.
+        while (jumps < 4) {
+            val before = g.air
+            g = step(hold(g), frame)
+            assertFalse(g.grounded)
+            if (g.air < before) jumps++
+        }
+        // Let go, he comes down and stays down.
+        g = run(g, JUMP_TIME + TAP_BUFFER)
+        assertTrue(g.grounded)
+        val over = g.copy(phase = GamePhase.OVER, since = 9.0)
+        assertEquals(GamePhase.OVER, hold(over).phase)
+    }
+
     @Test fun theFieldFitsTheCanvasInWholeDevicePixelsAndThereIsALetterForEveryWord() {
-        assertEquals(Field(unit = 5, fieldW = 158), fitField(788, 788))
+        assertEquals(Field(unit = 4, fieldW = 197), fitField(788, 788))
         // Enough shows over the shelf for Libri jumping from the highest top.
         assertTrue(SHOWN_H >= ROW_HIGH * ROW + JUMP_HEIGHT + LIBRI.h + SHELF)
         assertEquals(6, fitField(960, 960).unit)
         assertEquals(1, fitField(50, 50).unit)
-        for (ch in "RUN LIBRI RUN TAP TO START SCORE BEST NEW TAP TO RUN 0123456789") assertNotNull(ch.toString(), GLYPHS[ch])
+        for (ch in "RUN LIBRI RUN PRESS ^ TO START SCORE BEST NEW PRESS ^ TO RUN 0123456789") assertNotNull(ch.toString(), GLYPHS[ch])
     }
 }

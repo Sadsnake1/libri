@@ -9,6 +9,7 @@ import libri.core.reader.PaperOptions
 import libri.core.reader.TileKind
 import libri.core.reader.contrastRatio
 import libri.core.reader.isBlackPage
+import libri.core.reader.isNearBlack
 import libri.core.reader.lookOf
 import libri.core.reader.paperLayers
 import libri.core.reader.parseInk
@@ -108,10 +109,8 @@ class PrintInkTest {
     }
 
     @Test fun lightsEveryPrintPaperGivesOnlyTheBookPapersAGutterAndDrawsNothingAt0() {
-        // The print papers first, as they were; the image papers after them (ImagePapersTest).
-        assertEquals(listOf("dusk", "onion", "press", "laid", "filmgrain"), PAPER_KINDS.take(5))
-        assertEquals(listOf("papyrus", "fiber", "pique"), PAPER_KINDS.drop(5))
-        assertEquals("Grain", PAPER_LABELS[PaperKind.GRAIN])
+        assertEquals(listOf("dusk", "onion", "press", "laid", "filmgrain"), PAPER_KINDS)
+        assertEquals(listOf("None", "Dusk", "Onionskin", "Felt", "Laid", "Grain"), PAPER_LABELS.values.toList())
         // An older version's "grain" paper still reads as None; the new one is its own.
         assertEquals("none", parsePaper("grain", "press"))
         assertEquals(PaperKind.GRAIN, parsePaper("filmgrain", "none"))
@@ -127,6 +126,9 @@ class PrintInkTest {
         assertEquals("press", parsePaper("parchment", "none"))
         // Fine grain was dropped: a theme with it takes Dusk.
         assertEquals("dusk", parsePaper("fine", "none"))
+        // The papers that were pictures: the ribbed and the woven one read as Laid, the one of fibers as Felt.
+        assertEquals(listOf("laid", "laid", "press"), listOf("papyrus", "pique", "fiber").map { parsePaper(it, "none") })
+        assertEquals(listOf("press", "press", "onion", "none", "none"), listOf("rag", "wool", "tissue", "crumple", "brushed").map { parsePaper(it, "dusk") })
     }
 
     @Test fun addsAPaperForNightPagesDuskAVerticalGradientBehindTheWords() {
@@ -195,5 +197,17 @@ class PrintInkTest {
         assertTrue(paperLayers(PaperKind.DUSK, false)[0].image!!.contains("rgba(168,96,44,0.2) 100%"))
         assertEquals(listOf(listOf("grain", 0.12, 200, false)), amounts(PaperKind.GRAIN, true))
         assertEquals(listOf(listOf("grain", 0.14, 200, false)), amounts(PaperKind.GRAIN, false))
+    }
+
+    @Test fun sizeAndEdgesWorkOnEveryPaper() {
+        assertEquals("100px 100px", paperLayers(PaperKind.PRESS, false, PaperOptions(scale = 0.5)).first { it.tile != null }.size)
+        // The size slider's whole range, 50 to 200: twice its size at the top, a larger scale held there.
+        assertEquals("400px 400px", paperLayers(PaperKind.PRESS, false, PaperOptions(scale = 2.0)).first { it.tile != null }.size)
+        assertEquals("400px 400px", paperLayers(PaperKind.PRESS, false, PaperOptions(scale = 8.0)).first { it.tile != null }.size)
+        for (kind in PAPER_KINDS) assertEquals(paperLayers(kind, false).size + 1, paperLayers(kind, false, PaperOptions(vignette = 0.5)).size)
+    }
+
+    @Test fun aPageAllButBlack() {
+        assertEquals(listOf(true, true, false, false, false), listOf("#000000", "#0b0a00", "#0c0000", "#121212", "not a color").map { isNearBlack(it) })
     }
 }

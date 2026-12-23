@@ -189,8 +189,15 @@ class MainActivity : Activity() {
     /** The app came to the front: the shelf looks through the folders (LibraryScreen.entered). */
     override fun onStart() {
         super.onStart()
+        app.seen = true
+        app.threads.store { app.sync.filling.look() }
         if (::screens.isInitialized) (screens.all().firstOrNull() as? LibraryScreen)?.entered()
         holdKeys()
+    }
+
+    override fun onStop() {
+        app.seen = false
+        super.onStop()
     }
 
     /**
@@ -390,6 +397,7 @@ class MainActivity : Activity() {
     /**
      * Volume keys turn pages while a reading screen asks for them (SystemControls.volumeKeys), and page keys while a
      * screen asks for them ([pageKeys]). Neither is taken while a sheet or the drawer is open: the key is Android's then.
+     * While an audiobook plays, in the book or behind it, the volume keys are its volume.
      * With E-ink on, page keys turn every list that pages: an open sheet's or drawer's first, else the screen's.
      */
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
@@ -399,7 +407,8 @@ class MainActivity : Activity() {
             return true
         }
         val keys = volumeKeys
-        if (keys != null && sheets.open == null && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+        val volume = keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+        if (volume && keys != null && sheets.open == null && !app.platform.audio.state().playing) {
             keys(keyCode == KeyEvent.KEYCODE_VOLUME_UP)
             takenKey = keyCode
             if (Tokens.still) goWithKey()
@@ -614,7 +623,7 @@ class MainActivity : Activity() {
     }
 
     /**
-     * The docked card laid over `area`, its box as wide as the area and centered on it; null puts it back in the middle.
+     * The docked card laid over `area`, its box as wide as the box drawn there and centered on it; null puts it back in the middle.
      * Set only when the place asked changes (the panel grows the margins it is given, so those are not compared), so a
      * layout pass that calls this asks for no other.
      */
@@ -636,15 +645,13 @@ class MainActivity : Activity() {
             }
             // Measured as the frame will measure it, its shadow's room round its box included, for the box's height.
             val room = (view as? Panel)?.room ?: 0
-            view.measure(View.MeasureSpec.makeMeasureSpec(area.width + 2 * room, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(root.height, View.MeasureSpec.AT_MOST))
-            want.width = area.width
+            val inset = screens.top.dockInset()
+            view.measure(View.MeasureSpec.makeMeasureSpec(area.width - 2 * inset + 2 * room, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(root.height, View.MeasureSpec.AT_MOST))
+            want.width = area.width - 2 * inset
             want.gravity = Gravity.TOP or Gravity.START
-            want.leftMargin = x
+            want.leftMargin = x + inset
             want.rightMargin = 0
-            // Across the area's middle; or at its foot, inside it, a little above its edge (the player's cover).
-            val box = view.measuredHeight - 2 * room
-            want.topMargin = if (screens.top.dockAtFoot(area)) y + area.height - box - Tokens.dp(this, Tokens.S3)
-            else y + (area.height - box) / 2
+            want.topMargin = y + (area.height - (view.measuredHeight - 2 * room)) / 2
         }
         val asked = listOf(want.width, want.gravity, want.leftMargin, want.rightMargin, want.topMargin)
         if (asked == dockAsked) return
@@ -662,9 +669,6 @@ class MainActivity : Activity() {
     }
 
     private var docked: View? = null
-
-    /** Whether a card is docked over the screens (a pairing going on). */
-    val docking: Boolean get() = docked != null
 
     /** The frame the screens stand in: kept out of TalkBack's reach while a sheet is open (Sheets). */
     lateinit var screenFrame: FrameLayout

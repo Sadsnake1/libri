@@ -6,8 +6,9 @@ import libri.app.kit.NumberPad
 import libri.app.kit.Strings
 import libri.app.screens.library.LibraryScreen
 import libri.app.screens.sync.PairSheet
+import libri.app.screens.sync.PairingCard
 import libri.app.screens.sync.ReadAndListen
-import libri.core.audio.heardPlace
+import libri.core.model.AudiobookRecord
 import libri.core.reader.isNightHalf
 import libri.core.reader.withHalf
 import libri.core.sync.PAIRED_FORMATS
@@ -37,36 +38,33 @@ internal class ReaderBarKeys(private val screen: ReaderScreen) : ReaderBars.Acti
     }
 
     override fun more(anchor: View) {
-        if (screen.visiting || screen.book.format !in PAIRED_FORMATS) { menu(anchor, false, null, false); return }
-        // Whether the book is paired, and whether its audiobook has a place to go to.
+        if (screen.visiting || screen.book.format !in PAIRED_FORMATS) { menu(anchor, false, null, null); return }
         val app = screen.app
-        val live = app.platform.audio.state()
-        app.threads.load({
-            val pair = app.sync.store.forBook(screen.book.id)
-            val audio = pair?.let { app.audiobooks.get(it.audioId) }
-            pair to (audio != null && heardPlace(audio, live, app.platform.audio.savedPosition(audio.id)) != null)
-        }) { (pair, heard) -> if (!screen.closed) menu(anchor, true, pair, heard) }
+        app.threads.load({ app.sync.store.forBook(screen.book.id)?.let { it to if (app.sync.toMatch(it)) app.audiobooks.get(it.audioId) else null } }) { found ->
+            if (!screen.closed) menu(anchor, true, found?.first, found?.second)
+        }
     }
 
-    /** `heard`: the paired audiobook has a place to go to. */
-    private fun menu(anchor: View, pairable: Boolean, pair: Pairing?, heard: Boolean) {
+    /** `again`: the pair's audiobook when it can only be matched again. */
+    private fun menu(anchor: View, pairable: Boolean, pair: Pairing?, again: AudiobookRecord?) {
         BookMenu.show(screen.host, anchor, screen.book.id, flush = { screen.leave() }, passedOver = { screen.reader?.passedOver ?: 0 }) { menu ->
             menu.item(Strings.Reader.SEARCH_IN_BOOK, Icon.Search) { screen.host.sheets.show(SearchSheet(screen)) }
             if (screen.visiting) menu.item(Strings.Reader.ADD_TO_SHELF, Icon.Plus) {
                 (screen.host.screens.all().firstOrNull() as? LibraryScreen)?.addFromIntent(screen.book.file.uri)
             }
             if (pairable && pair == null) menu.item(Strings.Sync.PAIR_WITH_AUDIOBOOK, Icon.Link) { screen.host.sheets.show(PairSheet.forBook(screen.book)) }
-            // The pair's rows together: listen from here, go to where you listened, unpair.
+            // The pair's rows together.
             if (pair != null) {
-                menu.item(Strings.Sync.LISTEN_FROM_HERE, Icon.Listen) { ReadAndListen.listen(screen) }
-                if (heard) menu.item(Strings.Sync.TO_LISTENED, Icon.Target) { ReadAndListen.toListened(screen) }
+                if (again != null) menu.item(Strings.Sync.MATCH_AGAIN, Icon.Link) { PairingCard.start(screen.host, screen.book, again) }
+                else if (screen.listening.on) menu.item(Strings.Sync.OPEN_PLAYER, Icon.Listen) { ReadAndListen.openPlayer(screen) }
+                else menu.item(Strings.Sync.LISTEN_FROM_HERE, Icon.Listen) { ReadAndListen.listen(screen) }
                 menu.item(Strings.Sync.UNPAIR, Icon.Unlink) { unpair(pair.audioId) }
             }
         }
     }
 
     private fun unpair(audioId: String) {
-        screen.app.threads.load({ screen.app.sync.store.unpair(audioId) }) { if (!screen.closed) { screen.paired = false; screen.host.toast(Strings.Sync.UNPAIRED) } }
+        screen.app.threads.load({ screen.app.sync.unpair(audioId) }) { if (!screen.closed) { screen.paired = false; screen.listening.pairChanged(null); screen.host.toast(Strings.Sync.UNPAIRED) } }
     }
 
     override fun pageNumber() {

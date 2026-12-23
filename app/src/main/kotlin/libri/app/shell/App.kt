@@ -9,6 +9,7 @@ import android.util.Log
 import libri.app.audio.AndroidAudio
 import libri.app.audio.AudioFacts
 import libri.app.audio.Pairs
+import libri.app.audio.PlaybackService
 import libri.app.ink.Baker
 import libri.app.ink.PaperPainter
 import libri.app.kit.Palette
@@ -29,6 +30,7 @@ import libri.app.shared.StoreTimers
 import libri.app.store.Made
 import libri.app.store.SqlStorage
 import libri.core.audio.Audiobooks
+import libri.core.audio.NearPictures
 import libri.core.library.BookInfo
 import libri.core.library.Library
 import libri.core.library.LibraryBackup
@@ -160,6 +162,11 @@ class App : Application() {
 
     class Look(val night: Boolean)
 
+    /** Libri's version, its name and number: for the logs. */
+    val version: String by lazy {
+        try { packageManager.getPackageInfo(packageName, 0).let { "${it.versionName} (${it.longVersionCode})" } } catch (e: Exception) { "?" }
+    }
+
     /** Day until the settings are read. */
     var look = Look(false)
         private set
@@ -168,7 +175,7 @@ class App : Application() {
         super.onCreate()
         // A new process: the cold start's timeline begins at its start (Timings).
         Timings.startCold()
-        crash = CrashLog(File(filesDir, "crash"))
+        crash = CrashLog(File(filesDir, "crash"), version)
         crash.install()
         crash.echo = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
         // What this device's graphics can do, known once.
@@ -222,12 +229,14 @@ class App : Application() {
             BookInfo(info.title, info.authors.joinToString(", "), info.language, info.cover?.let { pictures.shrink(it) })
         }, background = { threads.background(it) })
         // A book renamed or moved in its folder gets a new id: its reading time follows it, what was made for it goes.
-        library.onRelink = { from, to -> stats.renameItem("book:$from", "book:$to"); made.drop(from); sync.relinked(from, to) }
+        library.onRelink = { from, to -> stats.renameItem("book:${from.id}", "book:${to.id}"); made.drop(from.id); sync.store.relinked(from.id, from.fileKey, to.id, to.fileKey) }
         library.onPurge = { id -> made.drop(id); sync.removed(id, null) }
-        audioFacts = AudioFacts(this, platform.files)
+        audioFacts = AudioFacts(this)
         audiobooks = Audiobooks(platform.files, platform.storage, shrink = { pictures.shrink(it) },
-            pictureNear = { folder, dir -> audioFacts.pictureNear(folder, dir) }, pictureIn = { audioFacts.pictureOf(it) })
+            pictureNear = NearPictures(platform.files)::of, pictureIn = { audioFacts.pictureOf(it) })
         audiobooks.folderInUse = { uri -> library.folders().any { it.folder.uri == uri } }
+        audiobooks.held = { id -> PlaybackService.instance?.bookId == id }
+        audiobooks.onGrown = { id, moved -> PlaybackService.moved(this, id, moved) }
         audiobooks.onRemoved = { id -> sync.removed(null, id) }
         // Preferences and cache files of removed developer tools a phone may still keep.
         threads.background {
@@ -263,7 +272,7 @@ class App : Application() {
         // The fonts folder's record, before any book can ask for one of its fonts (the database thread keeps the order).
         threads.store { fonts.read() }
         // The session's first copy of the library, once the start is long over.
-        threads.later(FIRST_COPY_MS) { threads.store { backup.writeWhenIdle() } }
+        threads.later(FIRST_COPY_MS) { threads.store { sync.tidy(); backup.writeWhenIdle() } }
     }
 
     /**
@@ -399,6 +408,9 @@ class App : Application() {
 
     /** Told when the screen is hidden (main thread): decoded pictures that are made again cheaply let go. */
     private val hidden = ArrayList<() -> Unit>()
+
+    /** Libri is on the screen now (MainActivity). */
+    @Volatile var seen = false
 
     /** How many times Libri has left the screen since it opened (the Sync log says whether it did during a pairing). */
     @Volatile var timesHidden = 0

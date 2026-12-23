@@ -164,6 +164,18 @@ class Dom(@JvmField val names: Interner, capacity: Int = 256) {
         return out.toString()
     }
 
+    /** [textOf] for a title: a space where a line ends inside it (a `<br>`, a paragraph of a title of several). */
+    fun titleOf(node: Int): String = StringBuilder().also { collectTitle(node, it) }.toString()
+
+    private fun collectTitle(node: Int, out: StringBuilder) {
+        if (kind[node] == TEXT) { out.append(chars, a0[node], a1[node] - a0[node]); return }
+        val ends = tag[node] == Name.BR || tag[node] == Name.P || tag[node] == Name.DIV || tag[node] in Name.H1..Name.H6
+        if (ends) out.append(' ')
+        var c = first[node]
+        while (c != 0) { collectTitle(c, out); c = next[c] }
+        if (ends) out.append(' ')
+    }
+
     private fun collectText(node: Int, out: StringBuilder) {
         if (kind[node] == TEXT) {
             out.append(chars, a0[node], a1[node] - a0[node])

@@ -2,7 +2,6 @@ package libri.app.screens.reader
 
 import android.net.Uri
 import android.os.ParcelFileDescriptor
-import libri.app.kit.Confirm
 import libri.app.kit.Strings
 import libri.app.page.ComicPages
 import libri.app.page.PdfPages
@@ -23,11 +22,7 @@ import java.nio.channels.FileChannel
 // Opening a PDF or a comic off the main thread, at its saved place.
 
 internal fun PagedScreen.open() {
-    app.threads.load({
-        val r = runCatching { if (visiting) app.library.openVisitor(book) else app.library.open(book.id) }
-        // Not opened: whether Android took back the file's permission, to ask for its folder again.
-        r to (r.isFailure && !visiting && BookAccess.lost(app, book))
-    }) { (result, lost) ->
+    app.threads.load({ BookAccess.open(app, book, visiting) }) { (result, lost) ->
         if (closed) { result.getOrNull()?.file?.close(); return@load }
         val got = result.getOrElse { e ->
             if (lost) { fail(null); BookAccess.ask(host, book) } else fail(said(e, Strings.Errors.MISSING))
@@ -165,14 +160,7 @@ private fun PagedScreen.pdfStart(n: Int): Int {
 
 /** `words` is null when the reader is asked something instead; then back to where it was opened. */
 private fun PagedScreen.fail(words: String?) {
-    if (closed) return
-    if (host.screens.all().lastOrNull() === this) {
-        host.sheets.close()
-        if (words != null) Confirm.tell(host, words) { if (!closed) host.screens.pop() } else host.screens.pop()
-    } else {
-        if (words != null) host.toast(words)
-        failed = true
-    }
+    if (!closed && notOpened(words) { closed }) failed = true
 }
 
 private fun PagedScreen.errorWords(e: Throwable): String = when ((e as? BookError)?.kind) {

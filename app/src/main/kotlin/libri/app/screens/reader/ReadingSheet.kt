@@ -8,6 +8,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import java.util.Locale
+import kotlin.math.floor
 import libri.app.kit.Choice
 import libri.app.kit.ColorBars
 import libri.app.kit.ColorKey
@@ -17,9 +19,9 @@ import libri.app.kit.Key
 import libri.app.kit.Menu
 import libri.app.kit.NumberRow
 import libri.app.kit.PageCard
-import libri.app.kit.SheetHead
 import libri.app.kit.Row
 import libri.app.kit.Segments
+import libri.app.kit.SheetHead
 import libri.app.kit.SheetPanel
 import libri.app.kit.Stepper
 import libri.app.kit.Strings
@@ -56,7 +58,6 @@ import libri.core.reader.withHalf
 import libri.core.reader.withHalfColors
 import libri.core.reader.withHalfLook
 import libri.core.reader.withHalfReset
-import java.util.Locale
 
 /** The cards over the page that open from Aa › Page (Margins, Status bar): one width, in dp. */
 private const val PAGE_CARD_W = 300f
@@ -153,7 +154,7 @@ class ReadingSheet(private val screen: ReaderScreen, private val startPage: Int,
         page.addView(pair(context, groupKey(context, Strings.Reader.SPACING, SPACING, Icon.Spacing), groupKey(context, Strings.Reader.PAGE_GROUP, PAGE, Icon.PageText)),
             gap(context, 12f))
         // The fonts beyond the wheel are in Settings › Fonts.
-        page.addView(pair(context, groupKey(context, Strings.Reader.NAVIGATION, TURNING, Icon.Turning), groupKey(context, Strings.Reader.PAPER_AND_INK, COLOR, Icon.InkPaper)),
+        page.addView(pair(context, groupKey(context, Strings.Reader.PAPER_AND_INK, COLOR, Icon.InkPaper), groupKey(context, Strings.Reader.NAVIGATION, TURNING, Icon.Turning)),
             gap(context, 10f))
         return page
     }
@@ -388,6 +389,7 @@ class ReadingSheet(private val screen: ReaderScreen, private val startPage: Int,
 class MarginsCard(private val screen: ReaderScreen) : Sheet() {
     override val clear: Boolean get() = true
     override val card: Boolean get() = true
+    private val shows = ArrayList<() -> Unit>()
 
     override fun create(context: Context): View {
         // The bars go while the card is up, so the whole page and its margins show.
@@ -397,26 +399,36 @@ class MarginsCard(private val screen: ReaderScreen) : Sheet() {
         val reset = WideKey(context, Strings.Reader.RESET, icon = Icon.Undo, chevron = false).apply { contentDescription = Strings.Reader.RESET_MARGINS }
         card.addView(SheetHead(context, Strings.Reader.MARGINS, backKey(context) { host.sheets.close() }, reset),
             LinearLayout.LayoutParams(Tokens.dp(context, PAGE_CARD_W), ViewGroup.LayoutParams.WRAP_CONTENT))
-        val shows = ArrayList<() -> Unit>()
-        fun row(name: String, side: String, key: String, read: (AppSettings) -> Double, write: (Double) -> AppSettings): Stepper {
+        fun row(name: String, side: String, key: String, read: () -> Double, room: (Double) -> Boolean, write: (Double) -> AppSettings): Stepper {
             val range = RANGES.getValue(key)
             val st = Stepper(context, name)
-            fun show() { val v = read(app.settings); st.value = formatSetting(key, v); st.ends(v > range.min, v < range.max) }
+            fun show() { val v = read(); st.value = formatSetting(key, v); st.ends(v > range.min, v < range.max && room(v)) }
             show()
             shows += ::show
             st.onStep { way ->
-                val v = snap(key, (read(app.settings) + way * range.step).coerceIn(range.min, range.max))
-                app.saveSettings(write(v))
-                show()
+                val now = read()
+                if (way > 0 && !room(now)) return@onStep
+                app.saveSettings(write(snap(key, (now + way * range.step).coerceIn(range.min, range.max))))
+                for (each in shows) each()
                 screen.applySettings()
                 screen.marginLines(side)
             }
             return st
         }
         val params = { top: Float -> LinearLayout.LayoutParams(Tokens.dp(context, PAGE_CARD_W), ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Tokens.dp(context, top) } }
-        card.addView(row(Strings.Reader.TOP, MarginLines.TOP, RangeKey.MARGIN_TOP, { it.marginTop }) { v -> app.settings.copy(marginTop = v) }, params(12f))
-        card.addView(row(Strings.Reader.SIDES, MarginLines.SIDES, RangeKey.MARGIN_LEFT, { it.marginLeft }) { v -> app.settings.copy(marginLeft = v, marginRight = v) }, params(8f))
-        card.addView(row(Strings.Reader.BOTTOM, MarginLines.BOTTOM, RangeKey.MARGIN_BOTTOM, { it.marginBottom }) { v -> app.settings.copy(marginBottom = v) }, params(8f))
+        // Top and Bottom show and step what this page has the room for, which may be less than what was set.
+        val top = { floor(screen.endMarginsNow().top) }
+        val bottom = { floor(screen.endMarginsNow().bottom) }
+        fun room(own: Double) = { v: Double -> v < own || screen.endMarginsNow().spare >= 1.0 }
+        card.addView(row(Strings.Reader.TOP, MarginLines.TOP, RangeKey.MARGIN_TOP, top, room(DEFAULT_SETTINGS.marginTop)) { v ->
+            app.settings.copy(marginTop = v, marginBottom = bottom())
+        }, params(12f))
+        card.addView(row(Strings.Reader.SIDES, MarginLines.SIDES, RangeKey.MARGIN_LEFT, { app.settings.marginLeft }, { true }) { v ->
+            app.settings.copy(marginLeft = v, marginRight = v)
+        }, params(8f))
+        card.addView(row(Strings.Reader.BOTTOM, MarginLines.BOTTOM, RangeKey.MARGIN_BOTTOM, bottom, room(DEFAULT_SETTINGS.marginBottom)) { v ->
+            app.settings.copy(marginTop = top(), marginBottom = v)
+        }, params(8f))
         reset.onTap {
             val d = DEFAULT_SETTINGS
             app.saveSettings(app.settings.copy(marginTop = d.marginTop, marginLeft = d.marginLeft, marginRight = d.marginRight, marginBottom = d.marginBottom))
@@ -425,6 +437,12 @@ class MarginsCard(private val screen: ReaderScreen) : Sheet() {
             screen.marginLines(MarginLines.TOP)
         }
         return card
+    }
+
+    /** The page has another room (the phone was turned): the numbers and the dashed lines are the new page's. */
+    fun resized() {
+        for (s in shows) s()
+        screen.marginLines(MarginLines.TOP)
     }
 
     override fun onShow() = screen.marginLines(MarginLines.TOP)

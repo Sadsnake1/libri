@@ -14,6 +14,7 @@ import libri.engine.io.Zip
 import libri.engine.layout.LayoutSpec
 import libri.engine.place.Search
 import libri.engine.xml.Name
+import libri.engine.place.Fold
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -167,6 +168,27 @@ class MarksTest {
         val s = word(r, "Four five", "five", row = 1)!!
         r.rectsOf(s.cfi, seen.current) { rects = it }
         assertArrayEquals(s.rects, rects, 0.01f)
+    }
+
+    /** The review's D: a much-marked chapter asked the reading thread once a highlight. */
+    @Test fun aPagesHighlightsAreAskedForInOne() {
+        val seen = Seen()
+        val r = open(listOf("<p>One two three</p><p>Four five</p>", "<p>else</p>"), seen = seen)
+        val cfis = listOf("epubcfi(/6/2!/4/2,/1:4,/1:7)", "epubcfi(/6/4!/4/2,/1:0,/1:4)", "epubcfi(", "epubcfi(/6/2!/4,/2/1:8,/4/1:4)")
+        val each = cfis.map { cfi -> var one = FloatArray(0); r.rectsOf(cfi, seen.current) { one = it }; one }
+        var all = emptyList<FloatArray>()
+        r.rectsOfAll(cfis, seen.current) { all = it }
+        assertEquals(listOf(4, 0, 0, 8), all.map { it.size })
+        for (i in cfis.indices) assertArrayEquals(each[i], all[i], 0f)
+    }
+
+    @Test fun otherSpellingsOfAPagesWordsAreNamed() {
+        val fold = Fold()
+        assertEquals(listOf("Țara", "ţara", "tar\u0103"), fold.spellings("Țara. ţara, tara TARA și tar\u0103 ȚARA", "tara"))
+        assertEquals("over a line's end", listOf("mână\r\nstângă"), fold.spellings("cu mână\r\nstângă", "mana stanga"))
+        assertEquals("a mark written apart goes with its letter", listOf("cafe\u0301"), fold.spellings("un cafe\u0301.", "cafe"))
+        assertEquals(listOf("Straße"), fold.spellings("Straße", "strasse"))
+        assertEquals(emptyList<String>(), fold.spellings("ce e aici", " "))
     }
 
     @Test fun searchFoldsCaseAndAccentsAndCrossesInlineElementsButNotParagraphs() {

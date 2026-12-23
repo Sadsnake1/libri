@@ -67,6 +67,11 @@ class ReaderBars(context: Context, private val actions: Actions) {
         frame = true
     }
 
+    /** The mini player, in the foot pill's place while listening in the book. */
+    val listen = ListenBar(context)
+    var listening = false
+        set(value) { field = value; show(shown) }
+
     /** Under Android's navigation while the bars are up, in the foot frame's color. */
     val strip: View = View(context).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
 
@@ -84,21 +89,23 @@ class ReaderBars(context: Context, private val actions: Actions) {
         shown = on
         val v = if (on) View.VISIBLE else View.GONE
         top.visibility = v
-        bottom.visibility = v
+        bottom.visibility = if (on && !listening) View.VISIBLE else View.GONE
         // Hidden while reading, so Android's buttons, shown for a moment, stand on the paper.
         strip.visibility = v
+        listen.pill.visibility = if (on && listening) View.VISIBLE else View.GONE
     }
 
     private var stripHeight = 0
 
     /** From the pill's top down through Android's navigation, in px. */
-    val footHeight: Int get() = bottom.covers + stripHeight
+    val footHeight: Int get() = stripHeight + if (listening) listen.pill.covers else bottom.covers
 
     fun insets(topInset: Int, bottomInset: Int, left: Int, right: Int) {
         stripHeight = bottomInset
         top.inset(topInset, left, right)
         // Clear at the sides too: in landscape the phone's keys stand at a side.
         (bottom.layoutParams as? FrameLayout.LayoutParams)?.let { it.bottomMargin = bottomInset; it.leftMargin = left; it.rightMargin = right; bottom.layoutParams = it }
+        (listen.pill.layoutParams as? FrameLayout.LayoutParams)?.let { it.bottomMargin = bottomInset; it.leftMargin = left; it.rightMargin = right; listen.pill.layoutParams = it }
         (strip.layoutParams as? FrameLayout.LayoutParams)?.let { it.height = bottomInset; strip.layoutParams = it }
     }
 
@@ -148,12 +155,14 @@ class ReaderBars(context: Context, private val actions: Actions) {
     fun paper(draw: ((Canvas, View) -> Unit)?) {
         top.paper = draw
         bottom.paper = draw
+        listen.pill.paper = draw
     }
 
     fun paperChanged() {
         if (!shown) return
         top.invalidate()
         bottom.invalidate()
+        listen.pill.invalidate()
     }
 
     fun repaint() {
@@ -166,8 +175,11 @@ class ReaderBars(context: Context, private val actions: Actions) {
         top.boxed = st.boxedTop
         bottom.frame = !st.floatingBars
         bottom.bare = st.floatingBars
+        listen.pill.frame = !st.floatingBars
+        listen.pill.bare = st.floatingBars
         top.paint()
         bottom.paint()
+        listen.pill.paint()
     }
 
     private fun percent(fraction: Double): String = "${(fraction.coerceIn(0.0, 1.0) * 100).roundToInt()}%"
@@ -345,9 +357,9 @@ class StatusLine(context: Context) : View(context) {
         private const val CAPS = 0.7f
         /** Room over and under the capitals, in dp: enough for descenders. */
         private const val PAD = 4f
-        /** The progress bar's thickness and the room under it, in dp. */
+        /** The progress bar's thickness and the room under it, in dp: clear of the screen's round corners. */
         private const val BAR = 2f
-        private const val UNDER_BAR = 2f
+        private const val UNDER_BAR = 6f
         private const val BAR_ROOM = BAR + UNDER_BAR
 
         /** The line's height in px for words `textSize` px high: the capitals with [PAD] over and under, and the bar's room. */

@@ -86,6 +86,8 @@ class FoundScreen(
     /** Ticked or not, by key: kept as the list is ordered or searched again. */
     private val ticked = HashMap<String, Boolean>()
     private val rows = ArrayList<Pair<Item, TickRow>>()
+    /** Every row made so far, by key: a letter typed in the search moves rows, it makes none. */
+    private val made = HashMap<String, TickRow>()
     private val typeTicks = ArrayList<Pair<String, TickChip>>()
     private var words = ""
 
@@ -215,9 +217,8 @@ class FoundScreen(
     }
 
     private fun row(i: Item) {
-        val r = TickRow(list.context, i.name, i.sub)
+        val r = made.getOrPut(i.key) { TickRow(list.context, i.name, i.sub).apply { onTap { on = !on; ticked[i.key] = on; count() } } }
         r.on = ticked[i.key] == true
-        r.onTap { r.on = !r.on; ticked[i.key] = r.on; count() }
         rows += i to r
         list.addView(r, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }

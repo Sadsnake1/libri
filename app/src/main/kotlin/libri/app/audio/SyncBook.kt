@@ -6,6 +6,8 @@ import libri.core.model.BookRecord
 import libri.core.sync.ChapterText
 import libri.core.sync.SyncFront
 import libri.core.sync.SyncText
+import libri.core.sync.beads.Letters
+import libri.core.sync.beads.Spoken
 import libri.engine.book.TextBook
 import libri.engine.book.TextBooks
 import libri.engine.book.chapterTree
@@ -50,6 +52,16 @@ class SyncBook private constructor(private val source: ChannelSource, private va
         return Section(c, pieces.map { it.text }, starts, ends, pieces.sumOf { it.text.length + 1 }, notes, SyncFront.ownTypes(dom))
     }
 
+    /** Section `c` as the voice reads it, to follow it word by word, by the letters it was paired with; the same sentences as [section] gives. */
+    fun spoken(c: Int, letters: Letters): Spoken {
+        val dom = try { book.chapterTree(c, names) } catch (e: Exception) { return Spoken(c, emptyList()) }
+        val text = StringBuilder()
+        val nodes = IntArray(dom.charCount + dom.size * 2 + 16)
+        val offsets = IntArray(nodes.size)
+        ChapterText.walk(dom, text, nodes, offsets)
+        return Spoken.of(c, text, SyncText.sentences(text), letters, { Place(c, nodes[it], offsets[it]) }, { Place(c, nodes[it], offsets[it] + 1) })
+    }
+
     /** The characters of the book's front matter (SyncFront), by its sections' types and its guide's; 0 for a non-EPUB. */
     fun frontChars(sections: List<Section>): Double {
         val byChapter = HashMap<Int, Set<String>>()
@@ -63,12 +75,11 @@ class SyncBook private constructor(private val source: ChannelSource, private va
     /** The CFI of `place`, as the reader saves places. */
     fun cfi(place: Place): String = Cfi.fromPlace(place, book, book.chapterTree(place.chapter, names))
 
-    /** The place a CFI (a saved place, as the reader saves them) names in this book; null when it names no section of it. */
-    fun place(cfi: String): Place? {
+    /** Where a CFI points, as [cfi] writes it; null when it points into no chapter that can be read. */
+    fun placeOf(cfi: String): Place? {
         val path = Cfi.parse(cfi) ?: return null
-        val chapter = Cfi.chapterOf(path, book)
-        if (chapter < 0) return null
-        return Cfi.toPlace(path, chapter, book.chapterTree(chapter, names))
+        val c = Cfi.chapterOf(path, book)
+        return if (c < 0) null else try { Cfi.toPlace(path, c, book.chapterTree(c, names)) } catch (e: Exception) { null }
     }
 
     /** The range CFI from one place to another in the same section: a jump's sentence, outlined on the page. */

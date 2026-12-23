@@ -150,6 +150,20 @@ class XmlCssTest {
         assertEquals("file", text.faceName(fonts.face(fonts.family("Garamond, serif"), 400, false)))
     }
 
+    @Test fun aFaceALaterChapterDeclaresIsUsedFromThenOn() {
+        // Chapter one's sheet brings the upright alone and asks for a bold; chapter two's sheet brings the bold.
+        val fonts = FontBook(FakeText(), "literata")
+        val read = ArrayList<String>()
+        fonts.declare("Garamond", 400, false) { read += "upright"; "F".toByteArray() }
+        val garamond = fonts.family("Garamond")
+        fonts.face(garamond, 700, false)
+        assertEquals(listOf("upright"), read)
+        fonts.declare("Garamond", 700, false) { read += "bold"; "F".toByteArray() }
+        fonts.face(garamond, 700, false)
+        fonts.face(garamond, 400, false)
+        assertEquals("the bold the book brings, each file read once", listOf("upright", "bold"), read)
+    }
+
     @Test fun theCascadeOrdersByOriginThenSpecificityThenPlace() {
         val (dom, _) = parse("<html><body><p class=\"n\" id=\"x\" style=\"margin-top: 3px\">a <b>b <span>c</span></b></p></body></html>")
         val text = FakeText()
@@ -231,5 +245,13 @@ class XmlCssTest {
         assertEquals("a width with no style draws nothing", 0f, ps[1].borderTop)
         assertEquals(listOf(2f, 2f, 2f, 2f), listOf(ps[2].borderTop, ps[2].borderRight, ps[2].borderBottom, ps[2].borderLeft))
         assertTrue("top solid, sides double", !ps[2].borderTopDouble && !ps[2].borderBottomDouble)
+    }
+
+    /** What a book means for a dark page alone is not laid on every page: Libri's own papers color its text. */
+    @Test fun aDarkPagesRulesAreLeftOut() {
+        assertFalse(CssParser.mediaApplies(" (prefers-color-scheme: dark)"))
+        assertFalse(CssParser.mediaApplies("screen and (prefers-color-scheme:dark)"))
+        assertTrue(CssParser.mediaApplies("(prefers-color-scheme: light)"))
+        assertTrue(CssParser.mediaApplies("not all and (prefers-color-scheme: dark)"))
     }
 }

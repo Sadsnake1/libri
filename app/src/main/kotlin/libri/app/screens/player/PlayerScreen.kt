@@ -31,11 +31,8 @@ import libri.app.screens.library.CoverFrame
 import libri.app.screens.library.MadeCoverPainter
 import libri.app.shell.CrashLog
 import libri.app.shell.Screen
-import libri.core.audio.Arrival
-import libri.core.audio.Arrive
 import libri.core.audio.Chapter
 import libri.core.audio.ReadsFiles
-import libri.core.audio.arrival
 import libri.core.audio.audioCoverName
 import libri.core.audio.chapterEnd
 import libri.core.audio.chapterLine
@@ -68,8 +65,6 @@ class PlayerScreen(private val audiobook: AudiobookRecord, arriving: SavedPositi
     internal val id = audiobook.id
     /** Where a jump from the paired book lands once the player has said what it holds; null to open where it was left. */
     private var arriveAt: SavedPosition? = arriving
-    /** Whether the player plays once at [arriveAt] (Listen from here), or is left as it was (Go to where you read). */
-    private var arrivePlays = true
     internal val app get() = host.app
     internal val audio get() = app.platform.audio
 
@@ -126,17 +121,11 @@ class PlayerScreen(private val audiobook: AudiobookRecord, arriving: SavedPositi
 
     private lateinit var body: PlayerBody
 
-    /**
-     * Where a docked pairing card stands: at the cover's foot; with no cover, or the way back on it, over the chapter line;
-     * nowhere while the way back stands over that line too.
-     */
-    override fun dockArea(): View? {
-        if (!::chapterCell.isInitialized || !::body.isInitialized) return null
-        if (body.coverFree()) return cover
-        return if (body.backOnFrame()) null else chapterCell.parent as? View
-    }
+    /** A docked pairing card stands in the chapter line's box, the cover free; nowhere here while the way back stands on that line. */
+    override fun dockArea(): View? =
+        if (!::chapterCell.isInitialized || !::body.isInitialized || body.backOnFrame()) null else chapterCell.parent as? View
 
-    override fun dockAtFoot(area: View): Boolean = ::cover.isInitialized && area === cover
+    override fun dockInset(): Int = body.lineEdge
     internal lateinit var times: TimesView
         private set
     private lateinit var slider: Slider
@@ -173,7 +162,6 @@ class PlayerScreen(private val audiobook: AudiobookRecord, arriving: SavedPositi
             if (best > s.runLibriRunBest) app.saveSettings(s.copy(runLibriRunBest = best))
         })
         game.onBack = { closeGame() }
-        game.cardOver = { host.docking && dockArea() === cover }
         game.alpha = 0f
         // Clipped to the cover's shape: the holders let shadows out, so the game's lines would run past its sides.
         game.outlineProvider = object : ViewOutlineProvider() {
@@ -261,7 +249,7 @@ class PlayerScreen(private val audiobook: AudiobookRecord, arriving: SavedPositi
     /** Asks again whether the audiobook is paired, for the cover's seal. */
     internal fun pairChanged() {
         if (!::cover.isInitialized) return
-        app.threads.load({ app.sync.store.of(id) != null }) { paired -> if (!destroyed) cover.linked = paired }
+        app.threads.load({ app.sync.store.of(id)?.also { app.sync.shown(it) } != null }) { paired -> if (!destroyed) cover.linked = paired }
     }
 
     override fun onShow() {
@@ -364,14 +352,10 @@ class PlayerScreen(private val audiobook: AudiobookRecord, arriving: SavedPositi
         val at = arriveAt
         if (at != null) {
             arriveAt = null
-            val plays = arrivePlays
-            arrivePlays = true
             val chosen = SavedPosition(at.index.coerceIn(0, max(0, b.tracks.size - 1)), max(0L, at.positionMs), recordSpeed ?: current?.speed ?: 1f)
             val loaded = current != null && current.id == id && current.count > 0
-            val other = current != null && current.playing && current.id != id
-            val a = arrival(decided = true, loaded = loaded, playing = loaded && current!!.playing, other = other, play = plays)
             if (loaded) takeState(current!!)
-            land(b, a, chosen)
+            land(b, loaded, loaded && current!!.playing, chosen)
             return
         }
         when {
@@ -465,37 +449,25 @@ class PlayerScreen(private val audiobook: AudiobookRecord, arriving: SavedPositi
         saveNow()
     }
 
-    /**
-     * A jump from the paired book lands at `positionMs` in file `index`, the way back kept; played, or with `play` false
-     * left playing or paused as it was.
-     */
-    internal fun arrive(index: Int, positionMs: Long, play: Boolean = true) {
+    /** A jump from the paired book lands at `positionMs` in file `index`, the way back kept, and plays. */
+    internal fun arrive(index: Int, positionMs: Long) {
         // The player's own place now: the one shown may be from before the screen was covered.
         val s = state?.let { shown -> if (!standby && shown.id == id) runCatching { audio.state() }.getOrNull()?.takeIf { it.id == id && it.count > 0 } ?: shown else shown }
         if (s != null && s !== state) takeState(s)
         val b = book
-        // Core's arrival chooses. A player that decided and holds no book loads this one, or shows the place while another
-        // plays, rather than keeping the place where nothing reads it again.
+        // Not decided yet what the player holds: maybeLoad lands it. One that decided and holds no book loads this one, rather
+        // than keeping the place where nothing reads it again.
         val loaded = !standby && s != null && s.id == id && s.count > 0
-        val other = standby || heard?.let { it.playing && it.id != id } == true
-        val a = arrival(decided && b != null, loaded, loaded && s!!.playing, other, play)
-        if (a.how == Arrive.WAIT || b == null) { arriveAt = SavedPosition(index, positionMs, recordSpeed ?: 1f); arrivePlays = play; return }
+        if (!decided || b == null) { arriveAt = SavedPosition(index, positionMs, recordSpeed ?: 1f); return }
         if (s != null) chapterNow()?.let { jumps.leaving(s, it, index, positionMs) }
-        land(b, a, SavedPosition(index, positionMs, recordSpeed ?: s?.speed ?: 1f))
+        land(b, loaded, loaded && s!!.playing, SavedPosition(index, positionMs, recordSpeed ?: s?.speed ?: 1f))
     }
 
-    private fun land(b: AudiobookRecord, a: Arrival, at: SavedPosition) {
-        when (a.how) {
-            Arrive.WAIT -> return
-            Arrive.SEEK -> { seek(at.positionMs, at.index); if (a.start) start(false) }
-            // The other book plays on: the place shown moves (into standby if not there yet), and Play starts from it.
-            Arrive.SHOW -> if (standby && state != null) seek(at.positionMs, at.index) else {
-                standby = true
-                chosenInStandby = true
-                takeState(waiting(at.index.coerceIn(0, max(0, b.tracks.size - 1)), at.positionMs, at.speed))
-            }
-            Arrive.LOAD -> load(b, at) { if (a.start) start(false) }
-        }
+    /** At `at` and playing: moved there when the player holds this book, else loaded there. */
+    private fun land(b: AudiobookRecord, loaded: Boolean, playing: Boolean, at: SavedPosition) {
+        if (!loaded) { load(b, at) { start(false) }; return }
+        seek(at.positionMs, at.index)
+        if (!playing) start(false)
     }
 
     /** Plays; `reloaded`: it was loaded afresh because it would not play. */
@@ -613,7 +585,7 @@ class PlayerScreen(private val audiobook: AudiobookRecord, arriving: SavedPositi
 
     private fun openSleep() = host.sheets.show(SleepSheet(this))
 
-    private fun openSpeed() = host.sheets.show(SpeedSheet(this, state?.speed ?: 1f))
+    private fun openSpeed() = host.sheets.show(SpeedSheet(state?.speed ?: 1f) { setSpeed(it) })
 
     /** The cover fades out and the game in; minus and plus become jumps. Not with E-ink on: the game moves every frame. */
     private fun openGame() {
@@ -624,6 +596,12 @@ class PlayerScreen(private val audiobook: AudiobookRecord, arriving: SavedPositi
         transport.game = true
         jumps.show()
     }
+
+    /** This audiobook's pairing has begun: something to do meanwhile. */
+    internal fun gameWhilePairing() { if (cover.isShown && cover.width > 0) openGame() }
+
+    /** The pairing is over: the cover back, unless a run was begun. */
+    internal fun pairingOver() { if (::game.isInitialized && game.idle) closeGame() }
 
     private fun closeGame() {
         if (!game.open) return

@@ -60,7 +60,7 @@ data class AppSettings(
     val font: String,
     /** CSS px. */
     val fontSize: Double,
-    /** 300–700; a font with only a regular and a bold takes the nearer. */
+    /** 300–800; a font with only a regular and a bold takes the nearer. */
     val fontWeight: Double,
     /** Hundredths of an em. */
     val letterSpacing: Double,
@@ -274,8 +274,9 @@ val RANGES: Map<String, SliderRange> = linkedMapOf(
     RangeKey.PARAGRAPH_INDENT to SliderRange(0.0, 4.0, 0.1),
     RangeKey.MARGIN_LEFT to SliderRange(0.0, 96.0, 1.0),
     RangeKey.MARGIN_RIGHT to SliderRange(0.0, 96.0, 1.0),
-    RangeKey.MARGIN_TOP to SliderRange(0.0, 120.0, 1.0),
-    RangeKey.MARGIN_BOTTOM to SliderRange(0.0, 120.0, 1.0),
+    // On a page without the room for them, less is drawn (endMargins).
+    RangeKey.MARGIN_TOP to SliderRange(0.0, 360.0, 1.0),
+    RangeKey.MARGIN_BOTTOM to SliderRange(0.0, 360.0, 1.0),
     // The percent the tiles are drawn at, shown as 0 to 100% (formatSetting); past twice, most papers grow too coarse.
     RangeKey.PAPER_SCALE to SliderRange(50.0, 200.0, 15.0),
     RangeKey.VIGNETTE to SliderRange(0.0, 100.0, 5.0),

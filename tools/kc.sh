@@ -66,6 +66,8 @@ build() {
   # Cleared first: a class whose source was deleted would otherwise stay and run.
   rm -rf $OUT/main; mkdir -p $OUT/main
   kotlinc -cp "$(cp "$STD")" -d $OUT/main $(find core/src/main engine/src/main desk/src/main -name "*.kt")
+  # What the modules read from their own jar (core's sync-model.bin).
+  for r in core/src/main/resources engine/src/main/resources; do if [ -d "$r" ]; then command cp -R "$r/." "$OUT/main/"; fi; done
 }
 case "$1" in
   build) build ;;
@@ -76,7 +78,9 @@ case "$1" in
     fi
     build
     rm -rf $OUT/test; mkdir -p $OUT/test
-    kotlinc -cp "$(cp "$STD" $OUT/main "$JUNIT_JAR" "$HAMCREST_JAR")" -d $OUT/test $(find core/src/test engine/src/test -name "*.kt")
+    # The tests see what is internal in the modules, as Gradle lets them.
+    kotlinc "-Xfriend-paths=$(native_path "$PWD/$OUT/main")" -cp "$(cp "$STD" "$PWD/$OUT/main" "$JUNIT_JAR" "$HAMCREST_JAR")" -d $OUT/test $(find core/src/test engine/src/test -name "*.kt")
+    for r in core/src/test/resources engine/src/test/resources; do if [ -d "$r" ]; then command cp -R "$r/." "$OUT/test/"; fi; done
     CLASSES=$(cd $OUT/test && find . -name "*Test.class" | sed 's#^./##; s#.class$##; s#/#.#g' | sort)
     # shellcheck disable=SC2086
     "$JAVA" -Djava.awt.headless=true -cp "$(cp "$STD" $OUT/main $OUT/test "$JUNIT_JAR" "$HAMCREST_JAR")" org.junit.runner.JUnitCore $CLASSES 2>&1 | grep -v "^Picked up"

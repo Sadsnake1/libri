@@ -53,9 +53,11 @@ object FontKeys {
         return xor(font, key, 1040)
     }
 
-    fun adobe(font: ByteArray, uniqueIdentifier: String): ByteArray {
-        val hex = uniqueIdentifier.trim().removePrefix("urn:uuid:").filter { it.isLetterOrDigit() }
-        if (hex.length < 32) return font
+    /** The 32 hex digits of an identifier that is a UUID, else null. */
+    fun uuid(identifier: String): String? = identifier.trim().removePrefix("urn:uuid:").filter { it.isLetterOrDigit() }.takeIf { id -> id.length == 32 && id.all { Character.digit(it, 16) >= 0 } }
+
+    fun adobe(font: ByteArray, identifier: String): ByteArray {
+        val hex = uuid(identifier) ?: return font
         val key = ByteArray(16) { ((Character.digit(hex[it * 2], 16) shl 4) or Character.digit(hex[it * 2 + 1], 16)).toByte() }
         return xor(font, key, 1024)
     }

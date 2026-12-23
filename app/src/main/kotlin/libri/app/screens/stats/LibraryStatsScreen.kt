@@ -416,6 +416,8 @@ class LibraryBooksScreen(private val startTab: String, private val onChange: () 
     private var entries: List<Entry> = emptyList()
     private var times: Map<String, Long> = emptyMap()
     private var rowsShown = ROWS_AT_A_TIME
+    /** [shownEntries] as last drawn: sorted once, not at every step of a scroll. */
+    private var shown: List<Entry> = emptyList()
     private lateinit var list: LinearLayout
     private lateinit var head: LinearLayout
     private lateinit var more: Label
@@ -438,7 +440,6 @@ class LibraryBooksScreen(private val startTab: String, private val onChange: () 
         frame.body.addView(more, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         // More rows as the list nears its end.
         frame.scroll.setOnScrollChangeListener { v, _, y, _, _ ->
-            val shown = shownEntries()
             if (rowsShown < shown.size && y + v.height > list.bottom - Tokens.dp(context, 600f)) {
                 val from = rowsShown
                 rowsShown += ROWS_AT_A_TIME
@@ -503,7 +504,7 @@ class LibraryBooksScreen(private val startTab: String, private val onChange: () 
             selected = chips.indexOfFirst { it.first == starsFilter }.coerceAtLeast(0)
             onPick { i -> starsFilter = chips[i].first; fromTop() }
         }), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = Tokens.dp(context, Tokens.S4) })
-        val shown = shownEntries()
+        shown = shownEntries()
         list.removeAllViews()
         for (e in shown.take(rowsShown)) addRow(context, e)
         more.text = if (shown.isEmpty()) Strings.Stats.NOTHING_HERE else ""

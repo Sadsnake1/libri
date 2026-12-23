@@ -4,11 +4,13 @@ import libri.app.kit.Tokens
 import libri.core.reader.BookFont
 import libri.core.reader.BookFonts
 import libri.core.reader.BuiltInFont
+import libri.core.reader.EndMargins
 import libri.core.reader.StatusItem
 import libri.core.reader.bookCss
 import libri.core.reader.builtInFont
 import libri.core.reader.customFaceName
 import libri.core.reader.customFamily
+import libri.core.reader.endMargins
 import libri.core.reader.sideMargins
 import libri.engine.layout.LayoutSpec
 
@@ -67,18 +69,26 @@ internal fun ReaderScreen.cardSafe(): IntArray {
     return intArrayOf(insets[0] + above, insets[1] + below)
 }
 
+/** What the top margin begins at: under the phone's bar and the status line over the text, in px. */
+private fun ReaderScreen.head(): Int =
+    if (topStrip()) stripHeight() else insets[0] + if (statusAboveShown()) band(false) else 0
+
+/** What the bottom margin ends at: over the status line under the text, in px. */
+private fun ReaderScreen.foot(): Int = viewH - if (statusShown()) footBand() else 0
+
+/** The top and bottom margins this page has the room for. */
+internal fun ReaderScreen.endMarginsNow(): EndMargins = endMargins(((foot() - head()) / density).toDouble(), app.settings)
+
 /** The text area in pixels: left, top, right, bottom. */
 internal fun ReaderScreen.area(): FloatArray {
     val s = app.settings
     val d = density
-    val above = if (statusAboveShown() && !topStrip()) band(false).toFloat() else 0f
-    val below = if (statusShown()) footBand().toFloat() else 0f
     val sides = sideMargins(((viewW - insets[2] - insets[3]) / d).toDouble(), s)
     val left = insets[2] + sides.left.toFloat() * d
     val right = viewW - insets[3] - sides.right.toFloat() * d
-    val head = if (topStrip()) stripHeight() else insets[0]
-    val top = head + above + s.marginTop.toFloat() * d
-    val bottom = viewH - below - s.marginBottom.toFloat() * d
+    val ends = endMarginsNow()
+    val top = head() + ends.top.toFloat() * d
+    val bottom = foot() - ends.bottom.toFloat() * d
     return floatArrayOf(left, top, right, bottom)
 }
 

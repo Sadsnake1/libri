@@ -7,11 +7,13 @@ plugins { id("com.android.application") }
 
 // The release this source makes: its APK is Libri-<n>.apk, its tag v<n>, its version name the same number.
 // One more than the newest v* tag; set before each release is built (docs/RELEASING.md).
-val releaseNumber = 103
+val releaseNumber = 104
 
 android {
     namespace = "libri.app"
     compileSdk = 37
+    // For the one C file of this project's own (src/main/cpp): the pairing's inner loops.
+    ndkVersion = "29.0.14206865"
     defaultConfig {
         // The old app's id, kept so the update carries the reader's library over (docs/DATA.md).
         applicationId = "io.github.sadsnake1.libri"
@@ -24,6 +26,8 @@ android {
         // The name under the icon: Libri for the release; the test builds say what they are, so they are not taken for
         // today's app beside them.
         manifestPlaceholders["appLabel"] = "Libri"
+        // Phones and the emulator; elsewhere the plain Kotlin does the work (FastRows).
+        externalNativeBuild { ndkBuild { abiFilters("arm64-v8a", "x86_64") } }
     }
     // Release signing with the project's own key: the key named in keystore.properties
     // beside this project's settings file. Neither that file nor the key ever goes in git (.gitignore: keystore.properties,
@@ -72,6 +76,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { buildConfig = false; resValues = false }
+    externalNativeBuild { ndkBuild { path = file("src/main/cpp/Android.mk") } }
     // Lint runs in CI against the release build. Libri's views are the platform's: no AndroidX library but Media3 and
     // ML Kit (CONTRIBUTING.md, rule 3), so not AppCompat's (nor its drawable loader), and not core-ktx's shorthands either
     // (UseKtx asks for that library).
@@ -87,7 +92,11 @@ android {
     androidResources { noCompress += "ttf" }
     // The app's own tests (src/test) run on the computer against Android's stubs: they test what needs no phone, and
     // anything that calls into Android fails loudly rather than getting a quiet default.
-    testOptions { unitTests.isReturnDefaultValues = false }
+    testOptions {
+        unitTests.isReturnDefaultValues = false
+        // A class to a process, some side by side: the longest is two minutes.
+        unitTests.all { it.maxParallelForks = 3 }
+    }
 }
 
 dependencies {

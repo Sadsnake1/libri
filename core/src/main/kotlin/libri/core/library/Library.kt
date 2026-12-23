@@ -32,6 +32,7 @@ import java.net.URLDecoder
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.text.Collator
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -352,7 +353,7 @@ class Library(
     }
 
     /** A book renamed or moved in its folder got a new id (its reading time follows: Stats.renameItem). */
-    @Volatile var onRelink: ((from: String, to: String) -> Unit)? = null
+    @Volatile var onRelink: ((from: BookRecord, to: BookRecord) -> Unit)? = null
 
     /** A book was taken off the shelf ([purge]): what was made for it can go. */
     @Volatile var onPurge: ((id: String) -> Unit)? = null
@@ -391,7 +392,6 @@ class Library(
         updateBook(id) { book -> if (book.readingDirection == direction) null else bookFields(book).apply { put("readingDirection", direction) } }
     }
 
-    /** The text's language, when the book names it wrong (TextLanguage in the engine). */
     /** The language book `id`'s text bears out, checked at its first opening: kept, and taken as it is from then on. */
     fun setLanguage(id: String, language: String) {
         updateBook(id) { book ->
@@ -509,35 +509,40 @@ class Library(
         val addedIds = ArrayList<String>()
         val failures = arrayOfNulls<ImportFailure>(refs.size)
         val now = now()
+        astray = astrayAmong(allBooks())
         onProgress?.invoke(0, refs.size, refs.firstOrNull()?.name ?: "")
-        runPool(refs, IMPORT_CONCURRENCY, background) { ref, i ->
-            var failure: ImportFailure? = null
-            var wasAdded = false
-            try {
-                // The first picked gets the latest time, so the shelf (latest added first) keeps the order.
-                val outcome = importOne(ref, folderId, now + (refs.size - 1 - i))
-                if (outcome.reason != null) failure = ImportFailure(ref.name, outcome.reason) else wasAdded = outcome.added
-            } catch (error: Exception) {
-                failure = ImportFailure(ref.name, errorText(error))
-            }
-            synchronized(lock) {
-                when {
-                    failure != null -> failures[i] = failure
-                    wasAdded -> {
-                        added++
-                        addedIds.add(ref.id)
+        try {
+            runPool(refs, IMPORT_CONCURRENCY, background) { ref, i ->
+                var failure: ImportFailure? = null
+                var wasAdded = false
+                try {
+                    // The first picked gets the latest time, so the shelf (latest added first) keeps the order.
+                    val outcome = importOne(ref, folderId, now + (refs.size - 1 - i))
+                    if (outcome.reason != null) failure = ImportFailure(ref.name, outcome.reason) else wasAdded = outcome.added
+                } catch (error: Exception) {
+                    failure = ImportFailure(ref.name, errorText(error))
+                }
+                synchronized(lock) {
+                    when {
+                        failure != null -> failures[i] = failure
+                        wasAdded -> {
+                            added++
+                            addedIds.add(ref.id)
+                        }
+                        else -> skipped++
                     }
-                    else -> skipped++
+                    val failed = failure != null
+                    if (failed != failedImports.containsKey(ref.id)) {
+                        if (failed) failedImports[ref.id] = fileStamp(ref) else failedImports.remove(ref.id)
+                        failedChanged = true
+                    }
+                    if (stoppedOnce.remove(ref.id) != null) stoppedChanged = true
+                    done++
+                    onProgress?.invoke(done, refs.size, ref.name)
                 }
-                val failed = failure != null
-                if (failed != failedImports.containsKey(ref.id)) {
-                    if (failed) failedImports[ref.id] = fileStamp(ref) else failedImports.remove(ref.id)
-                    failedChanged = true
-                }
-                if (stoppedOnce.remove(ref.id) != null) stoppedChanged = true
-                done++
-                onProgress?.invoke(done, refs.size, ref.name)
             }
+        } finally {
+            astray = null
         }
         if (failedChanged) try { storage.put(Storage.SETTINGS, FAILED_KEY, failedImports) } catch (_: Exception) { /* not kept: those books are tried again */ }
         if (stoppedChanged) try { storage.put(Storage.SETTINGS, STOPPED_KEY, stoppedOnce) } catch (_: Exception) { /* not kept: such a book is tried once more */ }
@@ -726,6 +731,7 @@ class Library(
             hasCover = info.cover != null,
         )
         storage.put(Storage.BOOKS, ref.id, bookFields(record))
+        if (folderId == null) astray?.add(againKey(ref))
         return Outcome.ADDED
     }
 
@@ -750,11 +756,22 @@ class Library(
      * still in its folder is never moved to another such file: that is a copy. Null when none, or more than one.
      */
     private fun findAgain(ref: FileRef): BookRecord? {
-        if (ref.size <= 0) return null
+        if (ref.size <= 0 || astray?.contains(againKey(ref)) == false) return null
         val kind = sizeAndKind(ref)
         val found = allBooks().filter { it.id != ref.id && it.file.name == ref.name && sizeAndKind(it.file) == kind && (it.missing || it.folderId == null) }
         return found.singleOrNull()
     }
+
+    /**
+     * Name, size and kind of the books [findAgain] could answer with, while many files are added or looked through: it
+     * reads the whole shelf, and nearly every file is of none of them. Null: not known, so it is asked each time.
+     */
+    @Volatile private var astray: MutableSet<String>? = null
+
+    private fun againKey(file: FileRef) = "${file.name}|${sizeAndKind(file)}"
+
+    private fun astrayAmong(books: List<BookRecord>): MutableSet<String> =
+        books.filter { it.missing || it.folderId == null }.mapTo(ConcurrentHashMap.newKeySet()) { againKey(it.file) }
 
     /** A folder inside a watched one, or holding one, would put its books on the shelf twice. */
     private fun refuseNested(folder: FolderRef) {
@@ -817,11 +834,20 @@ class Library(
      * missing too. An unreadable folder, or one that comes back empty where it had books, is left as it is.
      */
     fun refreshFolders(): RefreshReport {
+        val books = allBooks()
+        astray = astrayAmong(books)
+        try {
+            return refresh(books)
+        } finally {
+            astray = null
+        }
+    }
+
+    private fun refresh(books: List<BookRecord>): RefreshReport {
         var changed = 0
         val unreadable = ArrayList<FolderRef>()
         val listed = ArrayList<FolderFile>()
         val removedListed = ArrayList<FolderFile>()
-        val books = allBooks()
         val known = books.map { it.id }.toSet()
         // Failed before and unchanged since: not offered again, as a rescan does not try them again.
         val failedBefore = storedMap(FAILED_KEY)
@@ -855,7 +881,10 @@ class Library(
                     relink(b, file)
                     changed++
                     fresh.remove(file)
-                } else if (setMissing(b, true)) changed++
+                } else if (setMissing(b, true)) {
+                    changed++
+                    astray?.add(againKey(b.file))
+                }
             }
             // Books taken off the shelf whose files are still here: listed apart, to be put back if wanted.
             val refById = refs.associateBy { it.id }
@@ -922,8 +951,9 @@ class Library(
                 storage.put(store, "$to:$id", item)
             }
         }
+        // Told while both records are there: Libri ended here leaves a pair of a book that is.
+        parseBook(record)?.let { onRelink?.invoke(current, it) }
         removeRecords(book.id)
-        onRelink?.invoke(book.id, to)
     }
 
     private fun removeRecords(id: String) {
@@ -946,7 +976,6 @@ class Library(
         return if (file.isFile) file.readBytes() else null
     }
 
-    /** Opens a book's file (nothing is read here) with its saved position. */
     /**
      * A book's record (read once), its file opened and its saved place, each step `told` as it is done. Nothing is
      * written: its opened time waits for its first page ([markOpened]).

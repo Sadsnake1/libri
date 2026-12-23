@@ -35,14 +35,18 @@ import java.util.concurrent.atomic.AtomicInteger
  * Wiktionary, then English Wiktionary's Romanian section; another language on its own Wiktionary, then English
  * Wiktionary's section; in English, the short definitions and the full page asked at once, the full one coming after by
  * `better`. A word with no entry is tried as plainer forms, then as English, then in any language. The last
- * [CACHE_SIZE] full entries are kept in memory. [look] answers on the main thread.
+ * [CACHE_SIZE] full entries are kept in memory, and the words not found. [look] answers on the main thread.
  */
 class Lookup(private val threads: Threads, private val network: FetchLike, private val definitionsIn: () -> String) {
     /**
      * One look-up's asks: counted, and stopped once another look-up starts or the popup closes ([cancel]); unchecked, a
      * word not found would go on through some thirty asks after the popup had closed.
      */
-    internal class Ask(val run: Int) { val used = AtomicInteger() }
+    internal class Ask(val run: Int) {
+        val used = AtomicInteger()
+        /** A dictionary did not answer, or the look-up was left: that nothing was found tells nothing. */
+        @Volatile var unsure = false
+    }
     /** A look-up stopped by its budget or left: not a failure of the dictionary, a word not found. */
     private class Enough(message: String) : IOException(message)
     @Volatile private var run = 0
@@ -53,7 +57,7 @@ class Lookup(private val threads: Threads, private val network: FetchLike, priva
         override fun get(url: String, headers: Map<String, String>, timeoutMs: Long): FetchResult {
             val ask = asking.get()
             if (ask != null) {
-                if (ask.run != run) throw Enough("The look-up was left.")
+                if (ask.run != run) { ask.unsure = true; throw Enough("The look-up was left.") }
                 if (ask.used.incrementAndGet() > MOST_ASKS) throw Enough("Asked enough for one word.")
             }
             return network.get(url, headers, timeoutMs)
@@ -76,6 +80,11 @@ class Lookup(private val threads: Threads, private val network: FetchLike, priva
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, WebEntry>?): Boolean = size > CACHE_SIZE
     }
 
+    /** Words every dictionary answered without, until Libri closes: not asked for again. */
+    private val missing = object : LinkedHashMap<String, Unit>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Unit>?): Boolean = size > MOST_MISSING
+    }
+
     /** Looks `word` up as `language` (the book's); `done` gets the answer, `better` the full entry when it comes after. */
     fun look(word: String, language: String?, done: (Result) -> Unit, better: (Result) -> Unit) {
         val ask = Ask(++run)
@@ -87,6 +96,9 @@ class Lookup(private val threads: Threads, private val network: FetchLike, priva
 
     /** The look-up itself, on the calling thread, held to [ask]'s budget: what [look] hands to `done`. */
     internal fun answer(ask: Ask, word: String, language: String?, better: (Result) -> Unit): Result {
+        val query = cleanSelection(word)
+        val key = "${baseLanguage(language)}>${definitionsIn()}:$query"
+        if (synchronized(missing) { missing[key] } != null) return Result.NotFound(query)
         asking.set(ask)
         val result = try {
             val own = inLanguage(word, language, better)
@@ -97,9 +109,10 @@ class Lookup(private val threads: Threads, private val network: FetchLike, priva
             }
         } catch (e: Exception) {
             failure(e)
-            Result.NotFound(cleanSelection(word), if (e is Enough) null else failedNote())
+            Result.NotFound(query, if (e is Enough) null else failedNote())
         }
         asking.set(null)
+        if (result is Result.NotFound && result.note == null && !ask.unsure) synchronized(missing) { missing[key] = Unit }
         return result
     }
 
@@ -226,7 +239,11 @@ class Lookup(private val threads: Threads, private val network: FetchLike, priva
     /** Why the last ask failed, as the fetch said it: a site that answered with an error names its status. */
     @Volatile private var lastFailure: String? = null
 
-    private fun failure(e: Exception) { if (e !is Enough) lastFailure = e.message }
+    private fun failure(e: Exception) {
+        if (e is Enough) return
+        lastFailure = e.message
+        asking.get()?.unsure = true
+    }
 
     /**
      * What a failed look-up says: the dictionary's error status when it answered with one, else that it could not be
@@ -239,6 +256,7 @@ class Lookup(private val threads: Threads, private val network: FetchLike, priva
 
     private companion object {
         const val CACHE_SIZE = 150
+        const val MOST_MISSING = 500
         /** The most asks one look-up makes: the word and a few plainer forms (each its page and short definitions), English, any language. */
         const val MOST_ASKS = 12
     }

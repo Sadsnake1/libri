@@ -371,6 +371,12 @@ class Stats(
         later(0) { flush() }
     }
 
+    /** An audiobook reads the book along, or no more: the player counts that time as heard, so of the reading only the pages count. */
+    fun readAlong(on: Boolean) = synchronized(lock) {
+        if (along != on) { countReading(false); along = on }
+    }
+    private var along = false
+
     private fun countReading(turned: Boolean) {
         val now = now()
         val since = readingSince
@@ -378,7 +384,9 @@ class Stats(
         if (since == null) return
         val dwell = now - since
         if (dwell <= 0) return
-        add(DayStats(read = minOf(dwell, MAX_PAGE_MS), pages = if (turned && dwell >= MIN_PAGE_MS) 1 else 0), readingItem, now)
+        val pages = if (turned && dwell >= MIN_PAGE_MS) 1 else 0
+        if (along && pages == 0) return
+        add(DayStats(read = if (along) 0 else minOf(dwell, MAX_PAGE_MS), pages = pages), readingItem, now)
     }
 
     /** Time heard as the player counted it, so with the screen off or the app closed too. */

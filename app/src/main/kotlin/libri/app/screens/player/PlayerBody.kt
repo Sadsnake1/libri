@@ -20,8 +20,9 @@ internal class PlayerBody(
 
     internal fun backOnFrame(): Boolean = back.visibility == View.VISIBLE && !backOnCover
 
-    /** A cover with no way back on its foot: a docked card may stand there. */
-    internal fun coverFree(): Boolean = box.coverSide > 0 && !(back.visibility == View.VISIBLE && backOnCover)
+    /** How far in from the chapter line's sides its box stands, in px. */
+    internal val lineEdge: Int get() = box.lineEdge
+
     /** The air under the way back on the cover, and the cover's frame margin it may reach into, in px. */
     private val backLift = Tokens.dp(context, 4f)
     private val coverPad = Tokens.dp(context, DeckSizes.PAD)

@@ -324,6 +324,8 @@ class AndroidText : Fonts, Shaper {
         val measured = k.measured
         val bounds = k.bounds
         paint.typeface = synchronized(lock) { typefaces[face] }
+        // The paint is now in this face, so the next word sets its own again; without this it was shaped, and kept, in this one.
+        k.face = -1
         paint.getFontMetrics(measured)
         into.ascent = -measured.ascent / EM
         into.descent = measured.descent / EM

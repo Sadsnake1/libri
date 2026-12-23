@@ -113,17 +113,17 @@ class GamePaint {
 
     /**
      * The game on a canvas `width` by `height` device pixels, a whole `unit` of them to a unit so every drawn pixel is the
-     * same size. The shelf's foot stands on the canvas's foot, or [room] px above it (a docked card's place); the score and
-     * the panels stand from the canvas's top.
+     * same size. The shelf's foot stands on the canvas's foot; the score and the panels stand from the
+     * canvas's top.
      */
-    fun paintRunLibriRun(canvas: Canvas, game: Game, look: RunLook, unit: Int, width: Int, height: Int, calm: Boolean, room: Int) {
+    fun paintRunLibriRun(canvas: Canvas, game: Game, look: RunLook, unit: Int, width: Int, height: Int, calm: Boolean) {
         u = unit
         viewWidth = width
         val over = game.phase == GamePhase.OVER
         val running = game.phase == GamePhase.RUNNING
         // A hit rocks the picture back a unit for an instant.
         shake = if (over && !calm && game.since < 0.12) -1 else 0
-        top = height - room - Math.round((GROUND + SHELF) * u).toInt()
+        top = height - Math.round((GROUND + SHELF) * u).toInt()
         val fieldW = width.toDouble() / u
         val score = scoreOf(game)
         val speed = speedAt(score)
@@ -196,7 +196,7 @@ class GamePaint {
         for (w in words) w.setLength(0)
         if (game.phase == GamePhase.READY) {
             words[0].append("RUN LIBRI RUN"); wordSizes[0] = 1.25
-            words[1].append("TAP TO START"); wordSizes[1] = 0.75
+            words[1].append("PRESS ^ TO START"); wordSizes[1] = 0.75
             count = 2
         } else if (over && game.since >= HIT_FREEZE) {
             if (game.newBest) {
@@ -206,7 +206,7 @@ class GamePaint {
                 words[0].append("SCORE ").append(score); wordSizes[0] = 1.5
                 words[1].append("BEST ").append(game.best); wordSizes[1] = 0.75
             }
-            words[2].append("TAP TO RUN"); wordSizes[2] = 0.75
+            words[2].append("PRESS ^ TO RUN"); wordSizes[2] = 0.75
             count = 3
         }
         if (count > 0) {

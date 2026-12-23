@@ -11,6 +11,7 @@ import libri.engine.io.bytes
 import libri.engine.mobi.Huffman.Companion.u16
 import libri.engine.mobi.Huffman.Companion.u32
 import libri.engine.util.Interner
+import libri.engine.util.oneLine
 import libri.engine.xml.Dom
 import libri.engine.xml.Name
 import java.nio.charset.Charset
@@ -327,7 +328,7 @@ class MobiBook(private val source: ByteSource, private val names: Interner) : Te
             if (!dom.isElement(node) || dom.tag[node] != Name.A) continue
             val to = dom.attrText(node, filepos)?.trim()?.trim('"', '\'') ?: continue
             if (to.isEmpty() || to.any { it !in '0'..'9' }) continue
-            found.add(Triple(clean(dom.textOf(node)), to, indent(dom, node)))
+            found.add(Triple(oneLine(dom.titleOf(node), noBreak = true), to, indent(dom, node)))
         }
         if (found.isEmpty()) return null
         val levels = found.map { it.third }.distinct().sorted()
@@ -353,18 +354,11 @@ class MobiBook(private val source: ByteSource, private val names: Interner) : Te
             val dom = chapterTree(c, names)
             var title = ""
             for (node in 1 until dom.size) {
-                if (dom.isElement(node) && dom.tag[node] in Name.H1..Name.H6) { title = clean(dom.textOf(node)); break }
+                if (dom.isElement(node) && dom.tag[node] in Name.H1..Name.H6) { title = oneLine(dom.titleOf(node), noBreak = true); break }
             }
             out.add(ContentsEntry(title, c, null, 0))
         }
         return out
-    }
-
-    private fun clean(text: String): String {
-        val out = StringBuilder(text.length)
-        for (c in text) if (c <= ' ' || c == '\u00A0') { if (out.isNotEmpty() && out[out.length - 1] != ' ') out.append(' ') } else out.append(c)
-        if (out.isNotEmpty() && out[out.length - 1] == ' ') out.setLength(out.length - 1)
-        return out.toString()
     }
 
     private companion object {

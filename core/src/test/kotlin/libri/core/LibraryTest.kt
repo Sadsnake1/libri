@@ -16,8 +16,10 @@ import libri.core.library.tidyTitle
 import libri.core.model.BookRecord
 import libri.core.model.ReadingPosition
 import libri.core.model.Review
+import libri.core.platform.FileRef
 import libri.core.platform.FolderRef
 import libri.core.platform.MemoryStorage
+import libri.core.platform.Storage
 import libri.core.reader.Annotations
 import libri.core.util.Hash
 import org.junit.Assert.assertArrayEquals
@@ -690,12 +692,16 @@ class LibraryTest {
         files.content["c://f/sub/Renamed.epub"] = epubBytes()
         files.content.remove("c://f/a.epub")
         files.folders["tree://f"] = listOf("c://f/sub/Renamed.epub", "c://f/b.pdf")
+        // Told of the move before the old record goes: what follows a book (its pair) is moved while both are there.
+        var told: Pair<String, String>? = null
+        lib.onRelink = { from, to -> if (lib.book(from.id) != null && lib.book(to.id) != null) told = from.id to to.fileKey }
         val report = lib.refreshFolders()
         assertEquals("not offered as new", emptyList<String>(), report.fresh.map { it.ref.name })
 
         val now = Hash.of("c://f/sub/Renamed.epub")
         val book = lib.book(now)!!
         assertEquals("a.epub", book.title)
+        assertEquals(old to book.fileKey, told)
         assertEquals(0.4, book.progress, 0.0)
         assertNull(lib.book(old))
         val opened = lib.open(now)
@@ -759,6 +765,52 @@ class LibraryTest {
         assertEquals(0.5, (written["progress"] as Number).toDouble(), 0.0)
         assertEquals("a field this version knows and leaves out stays out", true, written["missing"])
     }
+
+    /** The review's I: each file read the whole shelf, so a folder's time grew with the square of its size. */
+    @Test fun theShelfIsNotReadAnewForEachFileAdded() {
+        var reads = 0
+        val storage: Storage = MemoryStorage()
+        val counted = object : Storage by storage {
+            override fun all(store: String, prefix: String): List<Any?> { if (store == Storage.BOOKS) reads++; return storage.all(store, prefix) }
+        }
+        fun ref(i: Int, uri: String = "c://f/$i") = FileRef(Hash.of(uri), uri, "book $i.epub", 1000L + i, "application/epub+zip", 1)
+        val uris = (0 until 100).map { "c://f/$it" } + listOf("c://alone", "c://a/700", "c://a/701")
+        val lib = Library(fakeFiles(uris.associateWith { epubBytes() }), counted, { f, _ -> info(f.name) })
+        // Picked alone, and found again where a folder holds it now.
+        lib.add(listOf(ref(3, "c://alone")), null)
+        reads = 0
+        lib.add((0 until 100).map { ref(it) }, "folder")
+        assertTrue("$reads reads", reads < 10)
+        assertEquals(100, lib.books().size)
+        assertEquals("c://f/3", lib.books().single { it.file.name == "book 3.epub" }.file.uri)
+        // Two of one name, size and kind picked alone in one go: the second is not the first one moved.
+        reads = 0
+        lib.add(listOf(ref(700, "c://a/700"), ref(701, "c://a/701")), null)
+        assertEquals(102, lib.books().size)
+    }
+
+    @Test fun theShelfIsNotReadAnewForEachFileLookedThrough() {
+        var reads = 0
+        val storage: Storage = MemoryStorage()
+        val counted = object : Storage by storage {
+            override fun all(store: String, prefix: String): List<Any?> { if (store == Storage.BOOKS) reads++; return storage.all(store, prefix) }
+        }
+        val uris = (0 until 100).map { "c://f/book $it.epub" }
+        val files = fakeFiles((uris + "c://alone/book 7.epub" + "c://g/book 9.epub").associateWith { epubBytes() }, mapOf("tree://f" to emptyList(), "tree://g" to listOf("c://g/book 9.epub")))
+        val lib = Library(files, counted, { f, _ -> info(f.name) })
+        lib.add(listOf(files.ref("c://alone/book 7.epub")), null)
+        lib.addFolder(FolderRef("a", "tree://g", "G"))
+        lib.addFolder(FolderRef("f", "tree://f", "F"))
+        // The one picked alone, and the one that leaves its own folder, both turn up among the new files.
+        files.folders["tree://f"] = uris
+        files.folders["tree://g"] = listOf("c://g/else.txt")
+        reads = 0
+        val report = lib.refreshFolders()
+        assertTrue("$reads reads", reads < 10)
+        assertEquals(98, report.fresh.count { it.ref.name.endsWith(".epub") })
+        assertEquals(setOf("c://f/book 7.epub", "c://f/book 9.epub"), lib.books().map { it.file.uri }.toSet())
+    }
+
     // A file replaced in place takes its new size and date in the record (and a new page index); a book found at
     // another address is the same book, not a new one at 0%; nested folders do not hold it twice.
     @Test fun refreshesABookWhoseFileWasReplacedInPlace() {
@@ -802,7 +854,7 @@ class LibraryTest {
         lib.refreshFolders()
         assertTrue(lib.books().none { it.file.name == "a.epub" })
         files.folders["tree://g"] = listOf("c://g/a.epub")
-        lib.addFolder(FolderRef("g", "tree://g", "G"))
+        lib.addFolder(FolderRef("a", "tree://g", "G"))
         val back = lib.books().single { it.file.name == "a.epub" }
         assertEquals("c://g/a.epub", back.file.uri)
         assertEquals(0.6, back.progress, 0.0)

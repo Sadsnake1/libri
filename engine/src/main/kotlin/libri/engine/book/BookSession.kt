@@ -174,7 +174,7 @@ class BookSession(
     /** A picture element's file, resolved against its chapter's path, or null when it names none. */
     private fun pathOf(dom: Dom, node: Int, chapterPath: String): String? {
         val href = dom.attrText(node, Name.SRC) ?: dom.attrText(node, Name.XLINK_HREF) ?: dom.attrText(node, Name.HREF) ?: return null
-        return Paths.resolve(chapterPath, Paths.percentDecode(href))
+        return Paths.resolve(chapterPath, href)
     }
 
     /** The sheets a chapter names, with the engine's own and the reader's, as one indexed set; kept per distinct list. */
@@ -196,7 +196,7 @@ class BookSession(
                     if (dom.tag[node] == Name.LINK && (dom.attrText(node, Name.REL) ?: "").contains("stylesheet", ignoreCase = true)) {
                         val href = dom.attrText(node, Name.HREF)
                         if (href != null) {
-                            val sheetPath = Paths.resolve(path, Paths.percentDecode(href))
+                            val sheetPath = Paths.resolve(path, href)
                             addBookSheet(sheetPath, sheets, 0, addedSheets)
                             key.append('|').append(sheetPath)
                         }

@@ -1,6 +1,7 @@
 package libri.app.page
 
 import android.graphics.Canvas
+import android.graphics.PointF
 import libri.app.ink.FootStrip
 import libri.app.ink.PageLetters
 import libri.app.kit.Strings
@@ -112,7 +113,7 @@ class TextPages(private val reader: Reader, private val pen: AndroidPen, private
         }
         if (offset != 0) CrashLog.step("turn ${if (offset > 0) "on" else "back"}: now ${tag(shown)} (before ${tag(before)}, after ${tag(after)})")
         if (offset != 0 && shown == null) CrashLog.step(if (offset > 0) "turned forward onto a page not made yet" else "turned back onto a page not made yet")
-        shown?.let { host.onPage(it) }
+        shown?.let { host.onPage(it, turn = true) }
     }
 
     /** A page as "chapter/page" for the crash log; numbers only, never the book's text. */
@@ -170,8 +171,17 @@ class TextPages(private val reader: Reader, private val pen: AndroidPen, private
         val r = if (right > left) right else width - left
         reader.piecesOf(page) { pieces ->
             if (shown !== page) return@piecesOf
-            done(pieces.map { Spoken(it.text, left, top + it.top * scale, r, top + it.bottom * scale) })
+            done(pieces.map { Spoken(it.text, left, top + it.top * scale, r, top + it.bottom * scale, linkIn(page.links, it.top, it.bottom)) })
         }
+    }
+
+    /** The middle, in view px, of the first of the links (four page px each) standing between two heights of the page; null for none. */
+    private fun linkIn(links: FloatArray, from: Float, to: Float): PointF? {
+        for (i in 0 until links.size / 4) {
+            val y = (links[i * 4 + 1] + links[i * 4 + 3]) / 2
+            if (y >= from && y <= to) return PointF(left + (links[i * 4] + links[i * 4 + 2]) / 2 * scale, top + y * scale)
+        }
+        return null
     }
 
     override fun pageLabel(): String = shown?.let { Strings.Speak.page(it.number, it.of) } ?: ""
@@ -224,7 +234,8 @@ class TextPages(private val reader: Reader, private val pen: AndroidPen, private
 
     /** What the reading screen is told. */
     interface Host {
-        fun onPage(page: Page)
+        /** `turn`: turned to, else handed over by the reader (gone to, or laid out anew). */
+        fun onPage(page: Page, turn: Boolean = false)
         fun onPageNumbers(ready: Boolean)
         fun onError(error: BookError)
         /** The page view's size in px: the screen works out the text area and lays out for it. */

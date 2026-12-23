@@ -120,6 +120,18 @@ class StatusBarWordsTest {
         assertEquals("", statusItemText(StatusItem.BATTERY, base.copy(battery = null)))
     }
 
+    /** Pages the voice turned teach nothing, nor does the first turn after it. */
+    @Test fun aVoicesTurnsAreNotTheReadersPace() {
+        val read = ReadingPace()
+        val along = ReadingPace()
+        var now = 1_000_000L
+        for (i in 0 until 12) { now += 40_000; read.turned(now, i * 0.01); along.turned(now, i * 0.01) }
+        for (i in 12 until 20) { now += 90_000; along.turnedByVoice() }
+        along.turned(now + 5_000, 0.20)
+        assertEquals(read.pagesTime(10), along.pagesTime(10))
+        assertTrue(read.known)
+    }
+
     @Test fun formatsDurations() {
         assertEquals("under a minute", formatDuration(20_000))
         assertEquals("45 min", formatDuration(45 * 60000L))

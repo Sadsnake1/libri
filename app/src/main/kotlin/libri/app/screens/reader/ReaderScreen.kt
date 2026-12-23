@@ -124,8 +124,8 @@ class ReaderScreen(
         TranslatePanel(app, { translation ?: Translation(app).also { translation = it } }, book.id) { bookLanguage }
     }
     internal val searchState = SearchState()
-    /** A search's find or a jump's sentence just gone to: its words are outlined when its page arrives. */
-    internal var outlineNext: String? = null
+    /** The sentence a jump opens the book at: underlined when its page arrives. */
+    internal var underlineNext: String? = null
 
     internal val statusLines = ReaderStatus(this)
     private val touches = ReaderTouches(this)
@@ -133,6 +133,8 @@ class ReaderScreen(
     private val halfFade = HalfFade(this)
     internal val jumps = ReaderJumps(this)
     internal val pictures = ReaderPictures(this)
+    /** The paired audiobook read in the book itself. */
+    internal val listening = Listening(this)
 
     override fun create(context: Context): View {
         app = context.libri
@@ -159,6 +161,13 @@ class ReaderScreen(
         // Over the pill, so a handle near the page's foot is never under it; a touch not on a handle goes on to the pill.
         root.addView(selection.layer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(bars.top, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
+        bars.listen.actions = object : ListenBar.Actions {
+            override fun step(way: Int) = listening.step(way)
+            override fun playPause() = listening.playPause()
+            override fun speed() = listening.speed()
+            override fun close() = listening.close()
+        }
+        root.addView(bars.listen.pill, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         root.addView(bars.bottom, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         root.addView(bars.strip, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, Gravity.BOTTOM))
         // The backup takes each saved place with its next write, starting no timer of its own.
@@ -251,6 +260,7 @@ class ReaderScreen(
         pages?.relaid()
         page.relaying()
         marks.relaid()
+        listening.relaid()
         r.respec(next)
     }
 
@@ -259,14 +269,20 @@ class ReaderScreen(
     override fun onSize(width: Int, height: Int) {
         viewW = width
         viewH = height
-        if (!opened) start() else applySettings()
+        if (opened) resized() else start()
+    }
+
+    /** The page has another room: the phone was turned, or its bars came or went. */
+    private fun resized() {
+        applySettings()
+        (host.sheets.open as? MarginsCard)?.resized()
     }
 
     override fun chapterAfter(page: Page): String? = chapterNameAfter(page)
 
     override fun openChapterAfter(page: Page) = goToChapterAfter(page)
 
-    override fun onPage(page: Page) {
+    override fun onPage(page: Page, turn: Boolean) {
         if (bars.shown) paperBands()
         val before = shownPage
         val turned = before != null && (before.chapter != page.chapter || before.index != page.index)
@@ -276,11 +292,12 @@ class ReaderScreen(
         if (turned) lineTarget = null
         shownPage = page
         if (turned) jumps.turned()
+        if (turned) listening.turned(turn)
         time.page(page.fraction, turned)
         marks.onShown(page)
         refreshBookmark()
         placeWatch?.invoke()
-        if (turned) pace.turned(System.currentTimeMillis(), page.fraction)
+        if (turned) { if (listening.reads) pace.turnedByVoice() else pace.turned(System.currentTimeMillis(), page.fraction) }
         val chapter = titleOf(page)
         bars.chapter(chapter)
         showNumbers(page)
@@ -525,7 +542,7 @@ class ReaderScreen(
 
     private fun readPaired() {
         if (visiting || book.format !in PAIRED_FORMATS) return
-        app.threads.load({ app.sync.store.forBook(book.id) != null }) { p -> if (!closed) paired = p }
+        app.threads.load({ app.sync.store.forBook(book.id)?.also { app.sync.shown(it) } != null }) { p -> if (!closed) paired = p }
     }
 
     override fun onShow() {
@@ -534,10 +551,13 @@ class ReaderScreen(
         time.shown()
         // Back from a screen that may have changed the settings; with nothing changed this only repaints.
         applySettings()
+        listening.back()
         ticking()
     }
 
     override fun onHide() {
+        // Leaving the book stops the voice, but for its player opened over it.
+        listening.leave()
         host.pageColors(null)
         time.hidden()
         if (::root.isInitialized) root.removeCallbacks(minute)
@@ -580,7 +600,7 @@ class ReaderScreen(
         if (next.contentEquals(insets)) return
         next.copyInto(insets)
         paint()
-        if (opened) applySettings() else start()
+        if (opened) resized() else start()
     }
 
     override fun onPalette() = bars.repaint()
@@ -602,6 +622,7 @@ class ReaderScreen(
         // The ink's page-sized text buffer goes with the book.
         Baker.dropText(app.threads)
         time.closed()
+        listening.gone()
         closed = true
         selection.end()
         translator.cancel()
@@ -663,7 +684,7 @@ class ReaderScreen(
      * The page under view height `y`: the shown one, or with scrolled text the one before or after. What a finger points
      * at is asked of that page from its own top, or a long press on the next one would find nothing.
      */
-    private fun pageUnder(y: Float): PageOnScreen? {
+    internal fun pageUnder(y: Float): PageOnScreen? {
         val tp = pages ?: return null
         val shown = tp.current ?: return null
         val top = tp.top + tp.scrolled
@@ -682,7 +703,7 @@ class ReaderScreen(
     }
 
     /** Where page `p` stands on screen now; null when it is not on it. */
-    private fun topOf(p: Page): Float? {
+    internal fun topOf(p: Page): Float? {
         val tp = pages ?: return null
         val top = tp.top + tp.scrolled
         if (samePage(tp.current, p)) return top
@@ -698,12 +719,14 @@ class ReaderScreen(
 
     internal var toldPassedOver = false
 
-    /** A jump from the paired audiobook: the way back noted, then the place's page, the sentence heard outlined on it. */
+    /** A jump from the paired audiobook: the way back noted, then the place's page, the sentence heard underlined on it. */
     internal fun arrive(cfi: String, sentence: String? = null) {
-        outlineNext = sentence
         val r = reader
-        if (r == null || !opened) { arriving = cfi; return }
+        if (r == null || !opened) { arriving = cfi; underlineNext = sentence; return }
         hideBars()
+        // The text follows the voice by itself (Listening.back): a jump would take the voice to the page's top.
+        if (listening.on) return
+        sentence?.let { marks.outline(it, under = true) }
         jumps.noteJump()
         r.goToCfi(cfi)
     }
@@ -723,6 +746,7 @@ class ReaderScreen(
         val r = reader ?: return
         val was = shownPage
         if (r.follow(href)) {
+            listening.jumped()
             if (was != null) { jumps.wasAt = was.fraction; jumps.leftFrom(was.place, was.number) }
         } else if (!openLink(href)) host.toast(Strings.Marks.LINK_NOT_OPENED)
     }
@@ -741,7 +765,7 @@ class ReaderScreen(
 
     /** A search's find: its page, and its words outlined on it for a few seconds. */
     internal fun goToFound(cfi: String) {
-        outlineNext = cfi
+        marks.outline(cfi, under = false)
         goToMark(cfi)
     }
 

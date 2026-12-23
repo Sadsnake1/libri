@@ -23,8 +23,8 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * The Curl turn: the held edge rolls over towards the spine like lifted paper, showing the page's back (its text
- * mirrored, faint), a highlight along the bend and soft shadows on the page beneath. Forward the shown page curls off;
+ * The Curl turn: the held edge rolls over towards the spine like lifted paper, showing the page's back (its paper, its
+ * text mirrored, faint), a highlight along the bend and soft shadows on the page beneath. Forward the shown page curls off;
  * back the previous one uncurls over it.
  *
  * Geometry: n is the unit direction across the fold towards the lifting edge, m runs along it. A point s = p·n − d0 past
@@ -183,6 +183,7 @@ internal class PageCurl(private val work: Work, private val redraw: () -> Unit) 
     private val texs = FloatArray(MAX_COLS * 4)
     private val inkColors = IntArray(MAX_COLS * 2)
     private val paperColors = IntArray(MAX_COLS * 2)
+    private val grainColors = IntArray(MAX_COLS * 2)
     private val glowColors = IntArray(MAX_COLS * 2)
     private val skirt = FloatArray(MAX_SKIRT * 2)
     private val skirtColors = IntArray(MAX_SKIRT)
@@ -201,8 +202,11 @@ internal class PageCurl(private val work: Work, private val redraw: () -> Unit) 
     /** The band gradient made for: 0 none yet, 1 day, 2 night. */
     private var bandFor = 0
 
-    /** Draws the bend and its shadows over the flat parts. On a `dark` page the shadow is a faint light. */
-    fun draw(canvas: Canvas, page: Any, content: Int, width: Int, height: Int, paper: Int, dark: Boolean) {
+    /**
+     * Draws the bend and its shadows over the flat parts, the page's back with its paper's `texture`. On a `dark` page the
+     * shadow is a faint light.
+     */
+    fun draw(canvas: Canvas, page: Any, content: Int, width: Int, height: Int, paper: Int, texture: BitmapShader?, dark: Boolean) {
         if (sMax <= 0f) return
         val from = max(0f, sMin)
         val bend = PI_F * r
@@ -217,9 +221,9 @@ internal class PageCurl(private val work: Work, private val redraw: () -> Unit) 
         // An older still is fine for the bend, but not one on another page color: plain paper until the new still comes.
         val picture = pictureFor(page, content, width, height)?.takeIf { colorOf(page) == paper }
         val frontTo = min(sMax, HALF_PI * r)
-        if (frontTo > from + 0.25f) strip(canvas, from, frontTo, false, picture, paper, dark)
+        if (frontTo > from + 0.25f) strip(canvas, from, frontTo, false, picture, paper, texture, dark)
         val backFrom = max(from, HALF_PI * r)
-        if (sMax > backFrom + 0.25f) strip(canvas, backFrom, sMax, true, picture, paper, dark)
+        if (sMax > backFrom + 0.25f) strip(canvas, backFrom, sMax, true, picture, paper, texture, dark)
         canvas.restore()
     }
 
@@ -310,16 +314,19 @@ internal class PageCurl(private val work: Work, private val redraw: () -> Unit) 
     }
 
     /**
-     * One strip of the bend from `from` to `to`: the front (the picture, shaded) or the back (shaded paper, the picture
-     * faintly through it, and the highlight).
+     * One strip of the bend from `from` to `to`: the front (the picture, shaded) or the back (shaded paper with its
+     * texture, the picture faintly through it, and the highlight).
      */
-    private fun strip(canvas: Canvas, from: Float, to: Float, back: Boolean, picture: BitmapShader?, paper: Int, dark: Boolean) {
+    private fun strip(canvas: Canvas, from: Float, to: Float, back: Boolean, picture: BitmapShader?, paper: Int, texture: BitmapShader?, dark: Boolean) {
         columns(from, to, true)
         var n = 0
         val bend = PI_F * r
         val inkAlpha = if (!back) 255 else ((if (dark) NIGHT_BACK_INK else DAY_BACK_INK) * 255f).toInt()
         val glowPeak = if (dark) NIGHT_GLOW else DAY_GLOW
         val tint = if (back) (if (dark) 1f else BACK_TINT) else 1f
+        // By day the shade warms as it deepens and the gloss is the paper's own color, lighter: gray looks like another sheet.
+        val warm = if (dark) 0f else SHADE_WARMTH
+        val gloss = if (dark) 0xFFFFFF else lifted(paper, 0.5f)
         for (i in 0 until cols) {
             val s = colS[i]
             if (!span(s)) continue
@@ -343,16 +350,19 @@ internal class PageCurl(private val work: Work, private val redraw: () -> Unit) 
             } else {
                 BACK_AMBIENT + (1f - BACK_AMBIENT) * max(0f, -cos(a))
             }
-            val ink = gray(inkAlpha, light * tint)
+            val ink = shade(0xFFFFFF, inkAlpha, light * tint, warm)
             inkColors[n * 2] = ink
             inkColors[n * 2 + 1] = ink
             // By night the back is lifted a little, so a black page's back reads as a sheet, not a hole.
-            val p = if (back && dark) lifted(shaded(paper, light), NIGHT_BACK_LIFT * light) else shaded(paper, light * tint)
+            val p = if (back && dark) lifted(shade(paper, 255, light, warm), NIGHT_BACK_LIFT * light) else shade(paper, 255, light * tint, warm)
             paperColors[n * 2] = p
             paperColors[n * 2 + 1] = p
+            val grain = shade(0xFFFFFF, 255, light * tint, warm)
+            grainColors[n * 2] = grain
+            grainColors[n * 2 + 1] = grain
             // The highlight, a little past upright.
             val g = if (back && s < bend) ((a - GLOW_AT) / GLOW_SPREAD).let { k -> glowPeak * exp(-k * k) } else 0f
-            val glow = withAlpha(0xFFFFFF, g)
+            val glow = withAlpha(gloss, g)
             glowColors[n * 2] = glow
             glowColors[n * 2 + 1] = glow
             n++
@@ -361,12 +371,17 @@ internal class PageCurl(private val work: Work, private val redraw: () -> Unit) 
         val count = n * 4
         val mode = Canvas.VertexMode.TRIANGLE_STRIP
         if (back || picture == null) canvas.drawVertices(mode, count, verts, 0, null, 0, paperColors, 0, null, 0, 0, plain)
-        if (picture != null) {
-            textured.shader = picture
-            canvas.drawVertices(mode, count, verts, 0, texs, 0, inkColors, 0, null, 0, 0, textured)
-            textured.shader = null
-        }
+        // The front's picture has its paper in it; the back's, faint, does not bring enough of it.
+        if (texture != null && (back || picture == null)) through(canvas, texture, count, grainColors)
+        if (picture != null) through(canvas, picture, count, inkColors)
         if (back) canvas.drawVertices(mode, count, verts, 0, null, 0, glowColors, 0, null, 0, 0, plain)
+    }
+
+    /** Draws `picture` through the strip's mesh, each column in its color. */
+    private fun through(canvas: Canvas, picture: BitmapShader, count: Int, colors: IntArray) {
+        textured.shader = picture
+        canvas.drawVertices(Canvas.VertexMode.TRIANGLE_STRIP, count, verts, 0, texs, 0, colors, 0, null, 0, 0, textured)
+        textured.shader = null
     }
 
     /** The sorted columns from `from` to `to`: both ends, the page's corners between, and with `bend` even angle steps. */
@@ -516,17 +531,11 @@ internal class PageCurl(private val work: Work, private val redraw: () -> Unit) 
         }
     }
 
-    private fun gray(alpha: Int, v: Float): Int {
-        val g = (v.coerceIn(0f, 1f) * 255f).toInt()
-        return (alpha shl 24) or (g shl 16) or (g shl 8) or g
-    }
-
-    private fun shaded(color: Int, v: Float): Int {
-        val k = v.coerceIn(0f, 1f)
-        val red = ((color shr 16 and 0xFF) * k).toInt()
-        val green = ((color shr 8 and 0xFF) * k).toInt()
-        val blue = ((color and 0xFF) * k).toInt()
-        return (0xFF shl 24) or (red shl 16) or (green shl 8) or blue
+    /** `color` at `v` of its light, its red darkening less and its blue more by a share `warm`. */
+    private fun shade(color: Int, alpha: Int, v: Float, warm: Float): Int {
+        val lost = 1f - v.coerceIn(0f, 1f)
+        fun channel(shift: Int, share: Float) = ((color shr shift and 0xFF) * (1f - lost * share).coerceIn(0f, 1f)).toInt()
+        return (alpha shl 24) or (channel(16, 1f - warm) shl 16) or (channel(8, 1f) shl 8) or channel(0, 1f + warm)
     }
 
     /** `color` taken a share `k` of the way to white. */
@@ -559,10 +568,11 @@ internal class PageCurl(private val work: Work, private val redraw: () -> Unit) 
         private const val MAX_SKIRT = 192
         private const val EDGE_EPS = 0.01f
 
-        /** Lightness of the inner and outer face at their darkest; the back a little grayer by day. */
+        /** Lightness of the inner and outer face at their darkest; the back a little darker by day; how much its shade warms. */
         private const val FRONT_AMBIENT = 0.58f
         private const val BACK_AMBIENT = 0.66f
-        private const val BACK_TINT = 0.95f
+        private const val BACK_TINT = 0.96f
+        private const val SHADE_WARMTH = 0.18f
         /** How strongly the text shows through on the back; more by night, or a black page's back turns too dark. */
         private const val DAY_BACK_INK = 0.1f
         private const val NIGHT_BACK_INK = 0.17f

@@ -2,11 +2,13 @@ package libri.core
 
 import libri.core.sync.Features
 import libri.core.sync.Laying
+import libri.core.sync.SyncParallel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /*
  * The voice trial's port_check (docs/sync/reference/port_check.py, its expected
@@ -69,5 +71,55 @@ class SyncPortTest {
             assertTrue("band number $k", alone.v.map { it.toRawBits() } == together[k].v.map { it.toRawBits() })
         }
         assertTrue("fewer than a frame gives none", Features.energies(ShortArray(799), banks).all { it.n == 0 })
+    }
+
+    /** The model in front of the laying: port_check.txt's THE MODEL, side by side and one by one the same bits. */
+    @Test fun matchesTheReferencesModel() {
+        val net = MadeNet.net()
+        assertEquals(80393, net.weights)
+        val e = Features.energies(sound(0, 200, 1.0), Features.bank(1.0))
+        val m = net.through(e)
+        assertEquals(2635, m.n)
+        assertEquals(9, m.d)
+        fun row(name: String, want: DoubleArray, got: (Int) -> Double) { for (k in 0 until 9) assertEquals("$name, number $k", want[k], got(k), 0.0001) }
+        row("frame 0", doubleArrayOf(-0.30700, 20.96476, 28.26445, 11.79607, 5.36382, -4.05602, -6.46691, -4.16078, 2.71107)) { m.v[it].toDouble() }
+        row("frame 60", doubleArrayOf(1.01137, 1.53521, -17.71393, 3.24490, -1.23666, -18.41215, 0.33960, 8.11020, 18.07585)) { m.v[60 * 9 + it].toDouble() }
+        row("the last frame", doubleArrayOf(0.09734, -3.48524, -9.39055, 3.52754, -2.06218, -5.52967, 4.36188, 4.91350, 15.39130)) { m.v[(m.n - 1) * 9 + it].toDouble() }
+        row("the mean", doubleArrayOf(0.01648, -0.02046, -0.03967, -0.00253, 0.02791, -0.00336, -0.00363, -0.00141, 0.01918)) { k -> (0 until m.n).sumOf { m.v[it * 9 + k].toDouble() } / m.n }
+        row("the root mean square", doubleArrayOf(0.89861, 12.77202, 11.31939, 5.55414, 4.97869, 8.27915, 6.46063, 6.85074, 10.06128)) { k ->
+            sqrt((0 until m.n).sumOf { val x = m.v[it * 9 + k].toDouble(); x * x } / m.n)
+        }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+        val side = net.through(e, SyncParallel { count, task -> (0 until count).map { i -> pool.submit { task(i) } }.forEach { it.get() } })
+        pool.shutdown()
+        assertTrue("side by side the same", m.v.map { it.toRawBits() } == side.v.map { it.toRawBits() })
+        assertEquals("no frame, none out", 0, net.through(Features.energies(ShortArray(10), Features.bank(1.0))).n)
+    }
+
+    /** The app's own weights, read from its resources: port_check.txt's THE MODEL THAT SHIPS. */
+    @Test fun theModelThatShipsIsTheReferences() {
+        val net = libri.core.sync.Net.SHIPPED
+        assertEquals(80393, net.weights)
+        val m = net.through(Features.energies(sound(0, 200, 1.0), Features.bank(1.0)))
+        assertEquals(2635, m.n)
+        fun row(name: String, want: DoubleArray, got: (Int) -> Double) { for (k in 0 until 9) assertEquals("$name, number $k", want[k], got(k), 0.0001) }
+        row("frame 0", doubleArrayOf(-0.03028, -0.28052, 1.47575, 0.71745, 0.11908, 0.59027, -0.44767, -0.81805, 0.16220)) { m.v[it].toDouble() }
+        row("frame 60", doubleArrayOf(0.12867, 0.58315, -0.73328, 0.24634, 0.34496, -1.39608, 0.15458, 0.61793, 0.20060)) { m.v[60 * 9 + it].toDouble() }
+        row("the last frame", doubleArrayOf(-0.33866, 0.07914, -0.41771, 0.21403, 0.11445, -0.41219, 0.43603, 0.12373, 0.04980)) { m.v[(m.n - 1) * 9 + it].toDouble() }
+        row("the root mean square", doubleArrayOf(0.46074, 0.48726, 0.67566, 0.44403, 0.34039, 0.41538, 0.37759, 0.41331, 0.62918)) { k ->
+            sqrt((0 until m.n).sumOf { val x = m.v[it * 9 + k].toDouble(); x * x } / m.n)
+        }
+    }
+
+    /** A file that is no model, a model cut short or one with a byte too many is refused, never half read. */
+    @Test fun aModelNotWholeIsRefused() {
+        val whole = MadeNet.bytes()
+        assertEquals(323044, whole.size)
+        val other = whole.copyOf().also { it[4 + 4 + 4 * 4] = 5 }
+        for ((name, b) in listOf("empty" to ByteArray(0), "not one" to ByteArray(400) { 7 }, "cut short" to whole.copyOf(whole.size - 4), "cut in its head" to whole.copyOf(10),
+            "too long" to whole.copyOf(whole.size + 4), "another input" to other)) {
+            val failed = try { libri.core.sync.Net.read(b.inputStream()); false } catch (e: java.io.IOException) { true }
+            assertTrue(name, failed)
+        }
     }
 }

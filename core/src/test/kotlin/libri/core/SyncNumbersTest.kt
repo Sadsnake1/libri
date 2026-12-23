@@ -50,9 +50,11 @@ class SyncNumbersTest {
         val chapters = kotlin("Chapters.kt")
         val phone = python("phone_search.py")
         val voice = python("voice.py")
+        val net = kotlin("Net.kt")
+        val netOfReference = python("model/net.py")
         // Kotlin's name, its value; the reference's name, its value.
         val pairs = listOf(
-            "SYNC_BAR" to "BAR", "HOP_S" to "HOP_S", "BEST" to "BEST", "NARROW" to "NARROW", "WIDE" to "WIDE", "WIDEST" to "WIDEST",
+            "SYNC_BAR" to "BAR", "SYNC_MODEL_BAR" to "MODEL_BAR", "MODEL_SIDE" to "MODEL_SIDE", "HOP_S" to "HOP_S", "BEST" to "BEST", "NARROW" to "NARROW", "WIDE" to "WIDE", "WIDEST" to "WIDEST",
             "SHARE" to "SHARE", "PROBES" to "PROBES", "PLACES" to "PLACES", "NEED" to "NEED", "EDGE" to "EDGE", "ALPHAS" to "ALPHAS",
             "SYNC_CPS" to "CPS0", "INSIDE" to "INSIDE", "TENTH" to "TENTH",
         ).map { (k, p) -> Triple("Search.$k", search[k], phone[p]) } +
@@ -61,6 +63,7 @@ class SyncNumbersTest {
                 .map { (k, p) -> Triple("VoiceMap.$k", kotlin("VoiceMap.kt")[k], phone[p]) } +
             listOf("HOP", "WIN", "NFFT", "FMAX", "NMEL", "NCEP", "FLOOR").map { Triple("Features.$it", features[it], voice[it]) } +
             listOf(Triple("Features.FPS", features["FPS"], phone["FPS"])) +
+            listOf("CTX", "MEAN_F").map { Triple("Net.$it", net[it], netOfReference[it]) } +
             listOf("GRID", "STEP", "SLACK", "UNIT", "LOOSE", "FAR", "FILL", "CLEAR", "RUNS", "EVEN").map { Triple("Chapters.$it", chapters[it], phone[it]) }
         for ((name, ours, theirs) in pairs) {
             assertTrue("$name read from the Kotlin", ours != null)

@@ -3,6 +3,7 @@ package libri.app.kit
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.RectF
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
@@ -302,6 +303,7 @@ abstract class Part(context: Context, liftDp: Float, private val raisable: Boole
             if (inBox && Style.of(p.dark).flatKeys) {
                 // Washed while on only: a press colors nothing, it shrinks and nudges as everywhere.
                 if (sunk && washWhenSunk) Surface.shared.wash(canvas, shape.left, shape.top, shape.right, shape.bottom, corner, p.ink, 1f, p)
+                if (sunk && washWhenSunk && Tokens.still) frame(canvas, p)
             } else drawShape(canvas, p)
         }
         val shift = density * push.coerceAtLeast(0f)
@@ -309,6 +311,14 @@ abstract class Part(context: Context, liftDp: Float, private val raisable: Boole
         drawContent(canvas, p)
         canvas.restore()
         if (moving) postInvalidateOnAnimation()
+    }
+
+    /** Round a key that is on, with E-ink on: a panel's quick drawing drops a faint wash. */
+    private fun frame(canvas: Canvas, p: Palette) {
+        val half = FRAME * density / 2
+        FRAME_PAINT.color = p.ink
+        FRAME_PAINT.strokeWidth = 2 * half
+        canvas.drawRoundRect(shape.left + half, shape.top + half, shape.right - half, shape.bottom - half, corner - half, corner - half, FRAME_PAINT)
     }
 
     /** Pressed in because it is on: it rests raised and sinks for its state (not always pressed in, not resting level). */
@@ -351,6 +361,9 @@ abstract class Part(context: Context, liftDp: Float, private val raisable: Boole
         const val ROLE_SWITCH = "android.widget.Switch"
         const val ROLE_RADIO = "android.widget.RadioButton"
         const val ROLE_TEXT = "android.widget.TextView"
+        /** In dp. */
+        private const val FRAME = 2f
+        private val FRAME_PAINT = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val EASE = DecelerateInterpolator(1.5f)
         private val SPRING = OvershootInterpolator(Tokens.SPRING)
     }

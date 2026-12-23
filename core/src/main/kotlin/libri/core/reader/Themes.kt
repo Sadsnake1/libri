@@ -119,6 +119,7 @@ private val DROPPED_PAPERS: Map<String, String> = mapOf(
     "cotton" to "none", "grain" to "none", "newsprint" to "none", "antique" to PaperKind.PRESS, "linen" to "none",
     "aged" to PaperKind.PRESS, "parchment" to PaperKind.PRESS, "vellum" to "none", "typing" to "none", "fine" to PaperKind.DUSK,
     "rag" to PaperKind.PRESS, "wool" to PaperKind.PRESS, "tissue" to PaperKind.ONION, "crumple" to "none", "brushed" to "none",
+    "papyrus" to PaperKind.LAID, "pique" to PaperKind.LAID, "fiber" to PaperKind.PRESS,
 )
 
 /** A stored paper (a PaperKind or "none"). */

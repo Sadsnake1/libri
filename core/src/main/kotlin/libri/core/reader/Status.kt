@@ -157,6 +157,9 @@ class ReadingPace {
         samples++
     }
 
+    /** The page was turned by a voice reading it: it tells nothing of the reader, nor does the time till the next. */
+    fun turnedByVoice() { turnedBefore = false }
+
     val known: Boolean get() = samples >= SAMPLES_NEEDED
 
     /** In ms, or null while unknown. */

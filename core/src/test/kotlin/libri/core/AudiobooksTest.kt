@@ -3,6 +3,7 @@ package libri.core
 import libri.core.audio.Audiobooks
 import libri.core.audio.Chapter
 import libri.core.audio.FolderGroup
+import libri.core.audio.NearPictures
 import libri.core.audio.ReadsFiles
 import libri.core.audio.authorFromDir
 import libri.core.audio.bookDirOf
@@ -39,6 +40,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.io.IOException
 import java.nio.channels.FileChannel
 
 /** test/audiobooks.test.ts: chapters and progress, the Audiobooks store, folder plans and the chapter line. */
@@ -183,6 +185,39 @@ class AudiobooksTest {
         assertEquals(listOf("c://Dune/1.mp3 c://Dune/2.mp3"), files())
     }
 
+    /** The review's M: a serial's new parts, and one put between two it had. */
+    @Test fun aFoldersNewFilesJoinItsAudiobookAndItsPlacesStayOnTheirFiles() {
+        val entries = mutableMapOf("tree://shelf" to listOf("c://Serial/01.mp3", "c://Serial/03.mp3", "c://Alone.m4b"))
+        val books = Audiobooks(FakeFiles(entries), MemoryStorage())
+        val folder = FolderRef("s", "tree://shelf", "Shelf")
+        val id = books.addFolder(folder).first { it.tracks.size == 2 }.id
+        books.saveProgress(id, 1, 7000, 60_000)
+        books.addBookmark(id, 0, 500, "One"); books.addBookmark(id, 1, 5000, "Three")
+        val told = ArrayList<String>()
+        books.onGrown = { book, moved -> told += "$book ${moved(0)} ${moved(1)}" }
+        entries["tree://shelf"] = listOf("c://Serial/01.mp3", "c://Serial/02.mp3", "c://Serial/03.mp3", "c://Serial/04.mp3", "c://Alone.m4b")
+        books.held = { it == id }
+        assertEquals("the player has it: later", 0, books.refreshFolders().fresh.size)
+        assertEquals(2, books.get(id)!!.tracks.size)
+        books.held = { false }
+        assertEquals(0, books.refreshFolders().fresh.size)
+        val grown = books.get(id)!!
+        assertEquals(listOf("01.mp3", "02.mp3", "03.mp3", "04.mp3"), grown.tracks.map { it.name })
+        assertEquals("a length learned stays", 60_000L, grown.tracks[2].durationMs)
+        assertEquals(2 to 7000L, grown.resumeIndex to grown.resumePositionMs)
+        assertEquals(listOf(0 to 500L, 2 to 5000L), books.bookmarks(id).map { it.index to it.positionMs })
+        assertEquals(listOf("$id 0 2"), told)
+        books.refreshFolders()
+        assertEquals("told once", 1, told.size)
+        // Added again by hand, as a rescan does.
+        entries["tree://shelf"] = entries.getValue("tree://shelf") + "c://Serial/05.mp3"
+        assertEquals(listOf(1, 5), books.addFolder(folder).map { it.tracks.size }.sorted())
+        // One gone and one come: not known which is which, so it is left as it is.
+        entries["tree://shelf"] = listOf("c://Serial/01.mp3", "c://Serial/02b.mp3", "c://Serial/03.mp3", "c://Serial/04.mp3", "c://Serial/05.mp3", "c://Serial/06.mp3")
+        books.refreshFolders()
+        assertEquals(5, books.get(id)!!.tracks.size)
+    }
+
     @Test fun leavesAudiobooksAloneWhenTheirFolderComesBackEmptyAndKeepsAMissingOneForItsReturn() {
         val entries = mutableMapOf("tree://shelf" to listOf("c://Dune/1.mp3", "c://Dune/2.mp3", "c://Myths of Old.m4b"))
         val books = Audiobooks(FakeFiles(entries), MemoryStorage())
@@ -207,6 +242,61 @@ class AudiobooksTest {
         storage.put(Storage.AUDIOBOOKS, "twin", twin)
         books.refreshFolders().let { assertEquals(0, it.fresh.size); assertEquals(1, it.removed) }
         assertEquals(listOf("twin"), books.list().map { it.id })
+    }
+
+    @Test fun anOldFolderIsNotTakenApartWhenTheNewOnesCannotBeKept() {
+        val inner = MemoryStorage()
+        var full = false
+        val storage = object : Storage by inner {
+            override fun put(store: String, key: String, value: Any?) { if (full && key != "old") throw IOException("full"); inner.put(store, key, value) }
+        }
+        val names = listOf("The Hollows.m4b", "Myths of Old.m4b")
+        val books = Audiobooks(FakeFiles(mutableMapOf("tree://audiobooks" to names)) { ref(it) }, storage, { 7L })
+        inner.put(Storage.AUDIOBOOKS, "old", linkedMapOf(
+            "id" to "old", "title" to "Audiobooks", "added" to 1, "opened" to 5, "progress" to 0.1,
+            "tracks" to names.map { linkedMapOf("uri" to "c://$it", "name" to it, "title" to it, "durationMs" to -1) },
+            "source" to linkedMapOf("kind" to "folder", "folder" to linkedMapOf("id" to "f", "uri" to "tree://audiobooks", "name" to "Audiobooks")),
+        ))
+        full = true
+        runCatching { books.splitOldFolders { null } }
+        assertEquals("the storage full, the old one stays", "Audiobooks", books.get("old")?.title)
+        full = false
+        assertEquals(1, books.splitOldFolders { null })
+        assertEquals(listOf("Myths of Old", "The Hollows"), books.list().map { it.title }.sorted())
+    }
+
+    @Test fun ofTwoRecordsOfTheSameFilesTheOneOnTheShelfStaysWithBothsBookmarks() {
+        val storage = MemoryStorage()
+        val names = listOf("a/01.mp3", "a/02.mp3")
+        val books = Audiobooks(FakeFiles(mutableMapOf("tree://t" to names)) { ref(it) }, storage, { 7L })
+        fun record(id: String, vararg more: Pair<String, Any?>) = storage.put(Storage.AUDIOBOOKS, id, linkedMapOf(
+            "id" to id, "title" to id, "added" to 1, "progress" to 0.1, "planned" to true,
+            "tracks" to names.map { linkedMapOf("uri" to "c://$it", "name" to it, "title" to it, "durationMs" to -1) },
+            "source" to linkedMapOf("kind" to "folder", "folder" to linkedMapOf("id" to "f", "uri" to "tree://t", "name" to "t")),
+        ) + more)
+        // Taken off the shelf after it was heard, then its folder's files added again under another id.
+        record("before", "opened" to 9, "removed" to true)
+        record("now")
+        books.addBookmark("before", 1, 5_000L, "Two")
+        books.refreshFolders()
+        assertEquals(listOf("now"), books.list().map { it.id })
+        assertEquals(listOf(1 to 5_000L), books.bookmarks("now").map { it.index to it.positionMs })
+    }
+
+    @Test fun aFolderOfManyAudiobooksIsLookedThroughForPicturesOnce() {
+        var scans = 0
+        val files = object : Files by FakeFiles(HashMap()) {
+            override fun scan(folder: FolderRef, extensions: List<String>): List<FileRef> { scans++; return (1..100).map { ref("b$it/cover.jpg") } + ref("b1/other.jpg") }
+        }
+        var time = 0L
+        val pictures = NearPictures(files) { time }
+        val folder = FolderRef("f", "tree://t", "t")
+        for (i in 1..100) assertEquals(10, pictures.of(folder, "b$i")?.size)
+        assertNull(pictures.of(folder, "none"))
+        assertEquals(1, scans)
+        time = 60_000
+        pictures.of(folder, "b1")
+        assertEquals("looked for again later", 2, scans)
     }
 
     @Test fun savesProgressAndLearnedFileLengths() {
@@ -319,6 +409,20 @@ class AudiobooksTest {
 
     private fun kind(group: FolderGroup) = if (group is FolderGroup.Single) "single" else "tracks"
 
+    /** Discs are one book whatever they are called; two folders named only "Book 1" and "Book 2" are one where their album tag says so. */
+    @Test fun aSeriesInNumberedFoldersIsSeveralBooks() {
+        val files = listOf("S/Book 1/01.mp3", "S/Book 1/02.mp3", "S/Book 2/01.mp3", "S/Book 2/02.mp3").map(::ref)
+        fun dirs(albums: Map<String, String?>, of: List<FileRef> = files) = planAudioFolder(of, albums).map { (it as FolderGroup.Tracks).let { t -> t.dir to t.files.size } }
+        assertEquals(listOf("S/Book 1" to 2, "S/Book 2" to 2), dirs(emptyMap()))
+        assertEquals(listOf("S/Book 1" to 2, "S/Book 2" to 2), dirs(mapOf(files[0].uri to "One", files[2].uri to "Two")))
+        assertEquals(listOf("S" to 4), dirs(mapOf(files[0].uri to "The Whole", files[2].uri to "the whole ")))
+        assertEquals("their tags are asked for", listOf(files[0], files[2]).map { it.uri }, needsAlbums(files).map { it.uri })
+        val discs = listOf("S/CD 1/01.mp3", "S/CD 1/02.mp3", "S/CD 2/01.mp3").map(::ref)
+        assertEquals(listOf("S" to 3), dirs(emptyMap(), discs))
+        assertEquals(0, needsAlbums(discs).size)
+        assertEquals("one alone", listOf("S" to 2), dirs(emptyMap(), files.take(2)))
+    }
+
     @Test fun joinsDiscFoldersIntoOneBookInDiscOrderAndReadsTheAuthorFromTheFolders() {
         val plan = planAudioFolder(
             listOf("Tolkien/The Hobbit/CD2/01 Riddles.mp3", "Tolkien/The Hobbit/CD1/02 Roast Mutton.mp3", "Tolkien/The Hobbit/CD1/01 An Unexpected Party.mp3", "Tolkien/The Hobbit/CD10/01 End.mp3").map { ref(it) },
@@ -382,7 +486,11 @@ class AudiobooksTest {
             "tracks" to sorted.map { linkedMapOf("uri" to "c://$it", "name" to it, "title" to it, "durationMs" to -1) },
             "source" to linkedMapOf("kind" to "folder", "folder" to folder),
         ))
+        val gone = ArrayList<String>()
+        books.onRemoved = { gone += it }
+        books.addBookmark("old", 1, 65_000L, "Of Rain and Rivers")
         val split = books.splitOldFolders { id -> if (id == "old") 2 to 10_863_000L else null }
+        assertEquals("a pair with it goes", listOf("old"), gone)
         assertEquals(1, split)
         val list = books.list()
         assertEquals(listOf("Myths of Old", "Of Rain and Rivers", "The Hollows"), list.map { it.title }.sorted())
@@ -390,6 +498,7 @@ class AudiobooksTest {
         assertEquals(0, hollows.resumeIndex)
         assertEquals(10_863_000L, hollows.resumePositionMs)
         assertNull(books.get("old"))
+        assertEquals("its bookmark is with its file", listOf(0 to 65_000L), books.bookmarks(list.find { it.title == "Of Rain and Rivers" }!!.id).map { it.index to it.positionMs })
         // Nothing more to split the second time.
         assertEquals(0, books.splitOldFolders { null })
     }

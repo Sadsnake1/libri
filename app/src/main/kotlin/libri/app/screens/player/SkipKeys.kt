@@ -13,7 +13,7 @@ import kotlin.math.pow
 
 /**
  * The player's minus and plus: a tap skips 10 seconds; held, a count runs on, faster the longer it is held, and letting
- * go jumps there. While the game shows, they are its jump.
+ * go jumps there. While the game shows, they are its jump; held, one jump after another.
  */
 internal class SkipKeys(private val screen: PlayerScreen) {
     private var holdCancel: (() -> Unit)? = null
@@ -39,7 +39,7 @@ internal class SkipKeys(private val screen: PlayerScreen) {
 
     fun skipDown(dir: Int) {
         if (screen.game.open) {
-            screen.game.jump()
+            screen.game.press()
             return
         }
         holding = false
@@ -82,6 +82,7 @@ internal class SkipKeys(private val screen: PlayerScreen) {
 
     /** The finger is off the button; `skips` false: it slid off, and nothing is skipped. */
     fun skipUp(dir: Int, skips: Boolean) {
+        screen.game.release()
         if (screen.game.open) return
         holdCancel?.invoke()
         holdCancel = null

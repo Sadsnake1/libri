@@ -49,6 +49,8 @@ internal class PagedTouches(private val screen: PagedScreen) : Gestures.Listener
         }
     }
 
+    override fun onMenu() = screen.showBars(true)
+
     /** Only where a tap would show the bars: a tap that turns is never held back. */
     override fun tapWaits(x: Float, y: Float): Boolean {
         if (screen.bars.shown || screen.pages?.zoomed == true) return false

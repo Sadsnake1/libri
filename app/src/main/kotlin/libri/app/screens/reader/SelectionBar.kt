@@ -653,7 +653,7 @@ class SelectionBar(context: Context, text: String, current: String?, private val
                 1 -> { o.onSearch(text); close(false) }
                 2 -> startTranslating()
                 3 -> { o.onShare(); close(false) }
-                5 -> { o.onListen?.invoke(); close(false) }
+                5 -> { o.onListen?.invoke(); close() }
                 4 -> {
                     pick = tapHighlight(pick)
                     invalidate()

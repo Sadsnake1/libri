@@ -51,10 +51,11 @@ class ReaderMarks(private val app: App, bookId: String, private val view: PageVi
     private var outlineColor = Color.BLACK
     private var outlineRun = 0
     /**
-     * The range outlined (a search's find, a jump's sentence), asked for again when new pages come. `outlineEnds` is 0
-     * until it is first drawn.
+     * The range outlined (a search's find) or underlined (a jump's sentence), looked for on the page shown and again when
+     * new pages come. `outlineEnds` is 0 until it is first drawn.
      */
     private var outlining: String? = null
+    private var outlineUnder = false
     private var outlineAsked = 0L
     private var outlineEnds = 0L
 
@@ -204,9 +205,10 @@ class ReaderMarks(private val app: App, bookId: String, private val view: PageVi
         return floatArrayOf(tp.left + l * tp.scale, y0 + t * tp.scale, tp.left + rt * tp.scale, y0 + b * tp.scale)
     }
 
-    /** A range CFI outlined on the page shown for [OUTLINE_MS] or until the next turn. */
-    fun outline(cfi: String) {
+    /** A range CFI outlined, or underlined (`under`), on the page shown for [OUTLINE_MS] or until the next turn. */
+    fun outline(cfi: String, under: Boolean) {
         outlining = cfi
+        outlineUnder = under
         outlineAsked = SystemClock.uptimeMillis()
         outlineEnds = 0L
         drawOutline()
@@ -221,9 +223,14 @@ class ReaderMarks(private val app: App, bookId: String, private val view: PageVi
         val r = reader ?: return
         val page = kept[1] ?: return
         val run = ++outlineRun
-        r.rectsOf(cfi, page) { rects ->
-            if (run != outlineRun || !same(page, kept[1]) || rects.isEmpty()) return@rectsOf
-            view.outline(toView(rects), outlineColor)
+        r.rectsOf(cfi, page, outlineUnder) { rects ->
+            if (run != outlineRun || !same(page, kept[1])) return@rectsOf
+            if (rects.isEmpty()) {
+                // Gone to another page while it stood: it goes, as this asking has ended its own time.
+                if (outlineEnds != 0L) { outlining = null; view.outline(EMPTY, outlineColor) }
+                return@rectsOf
+            }
+            view.outline(toView(rects), outlineColor, outlineUnder)
             if (outlineEnds == 0L) outlineEnds = SystemClock.uptimeMillis() + OUTLINE_MS
             app.threads.later(maxOf(0L, outlineEnds - SystemClock.uptimeMillis())) {
                 if (run == outlineRun) { outlining = null; view.outline(EMPTY, outlineColor) }
@@ -247,7 +254,7 @@ class ReaderMarks(private val app: App, bookId: String, private val view: PageVi
         ask(page)
     }
 
-    /** Asks for the rectangles of each highlight of the page's chapter; the page shows them when all have answered. */
+    /** Asks for the rectangles of the page's chapter's highlights, all in one. */
     private fun ask(page: Page) {
         val r = reader ?: return
         val k = key(page)
@@ -260,17 +267,11 @@ class ReaderMarks(private val app: App, bookId: String, private val view: PageVi
             return
         }
         val gen = generation
-        val answers = arrayOfNulls<FloatArray>(mine.size)
-        var left = mine.size
-        mine.forEachIndexed { i, h ->
-            r.rectsOf(h.cfi, page) { rects ->
-                if (gen != generation) return@rectsOf
-                answers[i] = rects
-                if (--left > 0) return@rectsOf
-                asking.remove(k)
-                known[k] = mine.indices.mapNotNull { j -> answers[j]?.takeIf { it.isNotEmpty() }?.let { mine[j] to it } }
-                pushPage(k)
-            }
+        r.rectsOfAll(mine.map { it.cfi }, page) { rects ->
+            if (gen != generation) return@rectsOfAll
+            asking.remove(k)
+            known[k] = mine.zip(rects).filter { it.second.isNotEmpty() }
+            pushPage(k)
         }
     }
 

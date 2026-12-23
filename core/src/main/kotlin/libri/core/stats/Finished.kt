@@ -5,6 +5,7 @@ import libri.core.library.sortable
 import libri.core.model.AudiobookRecord
 import libri.core.model.BookRecord
 import libri.core.model.Review
+import libri.core.util.NameCollator
 import libri.core.util.shortDate
 import java.text.Collator
 import java.util.Calendar
@@ -239,38 +240,6 @@ object FinishedSort {
 }
 
 val FINISHED_SORTS: List<String> = listOf(FinishedSort.DATE, FinishedSort.STARS, FinishedSort.TITLE, FinishedSort.AUTHOR)
-
-/**
- * Names compared in the phone's language with case and marks aside and numbers by value. java.text cannot compare
- * numbers by value, so each run of digits is rewritten to sort so: its length's length, its length, its digits without
- * leading zeros ("7" becomes "117", "10" becomes "1210").
- */
-private class NameCollator {
-    private val collator: Collator = Collator.getInstance().apply {
-        strength = Collator.PRIMARY
-        decomposition = Collator.CANONICAL_DECOMPOSITION
-    }
-
-    fun compare(a: String, b: String): Int = collator.compare(numbered(a), numbered(b))
-
-    private fun numbered(text: String): String {
-        if (text.none { it in '0'..'9' }) return text
-        val out = StringBuilder(text.length + 8)
-        var i = 0
-        while (i < text.length) {
-            if (text[i] !in '0'..'9') {
-                out.append(text[i++])
-                continue
-            }
-            var from = i
-            while (i < text.length && text[i] in '0'..'9') i++
-            while (from < i - 1 && text[from] == '0') from++
-            val count = (i - from).toString()
-            out.append(count.length).append(count).append(text, from, i)
-        }
-        return out.toString()
-    }
-}
 
 /** The items in a FinishedSort order: Author by name (those without one last), then by title; the rest as arrange. */
 fun sortFinished(items: List<FinishedItem>, sort: String): List<FinishedItem> {

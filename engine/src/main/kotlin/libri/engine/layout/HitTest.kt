@@ -78,8 +78,11 @@ object HitTest {
         return Place(place.chapter, l.segNode[start.s], l.segFrom[start.s] + start.k) to Place(place.chapter, l.segNode[end.s], last)
     }
 
-    /** Adds to `into` the rectangles covering the text from `from` to `to` (not included) on page `page`, one per row. */
-    fun rects(l: ChapterLayout, words: WordCache, page: Int, from: Place, to: Place, into: FloatList) {
+    /**
+     * Adds to `into` the rectangles covering the text from `from` to `to` (not included) on page `page`, one per row.
+     * `underLetters`: each ends just under its row's letters, not at the row's foot, which stands far off in wide-set lines.
+     */
+    fun rects(l: ChapterLayout, words: WordCache, page: Int, from: Place, to: Place, into: FloatList, underLetters: Boolean = false) {
         if (page < 0 || page >= l.pageCount || from >= to) return
         val first = l.pageRow[page]
         val pageTop = l.rowY[first]
@@ -115,9 +118,50 @@ object HitTest {
             }
             if (lo.isNaN()) continue
             val top = l.rowY[row] - pageTop
-            into.add(lo); into.add(top); into.add(hi); into.add(top + l.rowHeight[row])
+            var foot = l.rowHeight[row]
+            if (underLetters) {
+                var size = 0f
+                for (s in l.rowSeg0[row] until l.rowSeg1[row]) size = maxOf(size, l.segSize[s])
+                if (size > 0f) foot = minOf(foot, l.rowBase[row] - l.rowY[row] + size * UNDER)
+            }
+            into.add(lo); into.add(top); into.add(hi); into.add(top + foot)
         }
     }
+
+    /**
+     * Where the text before `at` ends on page `page` and that from it on begins: across at `x`, in the row from `top` to `foot`,
+     * which meets its neighbors halfway; what comes after stands to the row's right (`left`: its left) and under `foot`. Null
+     * when `at` stands after the page: all of it is before. A page after `at` has it all still to come: a row of no height at
+     * its top.
+     */
+    class Edge(@JvmField val x: Float, @JvmField val top: Float, @JvmField val foot: Float, @JvmField val left: Boolean)
+
+    fun edge(l: ChapterLayout, words: WordCache, chapter: Int, page: Int, at: Place): Edge? {
+        if (page < 0 || page >= l.pageCount) return null
+        val first = l.pageRow[page]
+        val end = l.pageRow[page + 1]
+        if (at <= firstPlace(l, chapter, page)) return Edge(0f, 0f, 0f, false)
+        if (at.chapter > chapter) return null
+        val row = rowOf(l, at)
+        if (row >= end) return null
+        val pageTop = l.rowY[first]
+        // Between a row and the one under it; a table's cells side by side are no rows under one another.
+        fun under(r: Int): Float {
+            var n = r + 1
+            val foot = l.rowY[r] + l.rowHeight[r]
+            while (n < end && l.rowY[n] < l.rowY[r] + l.rowHeight[r] / 2) n++
+            return (if (n < end) (foot + l.rowY[n]) / 2 else foot) - pageTop
+        }
+        val top = if (row == first) 0f else under(row - 1).coerceAtMost(l.rowY[row] - pageTop + l.rowHeight[row] / 2)
+        val before = FloatList(4)
+        rects(l, words, page, startOf(l, chapter, row), at, before)
+        if (before.size == 0) return Edge(0f, top, top, false)
+        val left = l.rowFlags[row] and ChapterLayout.RTL != 0
+        return Edge(before.data[if (left) 0 else 2], top, under(row), left)
+    }
+
+    /** How far under the letters' line a line under them stands, in their size: clear of a g's tail. */
+    private const val UNDER = 0.36f
 
     /** The text from `from` to `to` (not included) as the page shows it: white space folded, line breaks kept, no soft hyphens. */
     fun text(l: ChapterLayout, from: Place, to: Place): String {

@@ -16,6 +16,7 @@ import libri.app.ink.InkLayer
 import libri.app.ink.InkParams
 import libri.app.ink.PaperPainter
 import libri.app.ink.PaperParams
+import libri.app.kit.Tokens
 import libri.app.kit.libri
 import libri.app.shell.CrashLog
 import libri.core.reader.HighlightLine
@@ -66,7 +67,7 @@ class PageView(context: Context) : View(context), PageSource.Listener {
     private var touchY = 0f
 
     /** Made on the first look; their pictures go when the view leaves the window. */
-    val paper: PaperPainter by lazy { PaperPainter(context.libri.threads, context.assets) }
+    val paper: PaperPainter by lazy { PaperPainter(context.libri.threads) }
     internal val ink: InkLayer by lazy { InkLayer(context.libri.threads) }
     /** A flat paper (colors()), or the reading theme's (look()). */
     internal var flat = true
@@ -141,7 +142,7 @@ class PageView(context: Context) : View(context), PageSource.Listener {
     internal var shift = 0f
 
     /**
-     * A book read right to left (the reader's Page direction): forward is a drag to the right, the next page
+     * A book read right to left (its Reading direction): forward is a drag to the right, the next page
      * slides in from the left and the Curl lifts the left edge (drawn mirrored, its stills too, so the words read right).
      */
     var rightToLeft = false
@@ -283,6 +284,15 @@ class PageView(context: Context) : View(context), PageSource.Listener {
     /** The finger moved scrolled text `dy` px; false when nothing moved (ScrolledText.drag). */
     fun pan(dy: Float): Boolean = scroll.drag(dy)
 
+    /** The scrolled text moved `dy` px under a voice (ScrolledText.follow). */
+    fun follow(dy: Float): Boolean = scroll.follow(dy)
+
+    /** Whether scrolled text still glides from the finger. */
+    val gliding: Boolean get() = !scroll.scroller.isFinished
+
+    /** Whether the shown page is its chapter's last: scrolled text does not run on under it. */
+    val endsChapter: Boolean get() = source?.endsChapter(0) == true
+
     /** Opens the chapter after kept page `offset` (its last): a turn when its first page is kept next, else via the source. */
     internal fun openChapterAfter(offset: Int) {
         val s = source ?: return
@@ -409,6 +419,8 @@ class PageView(context: Context) : View(context), PageSource.Listener {
     internal val markLines by lazy { MarkerLines(resources.displayMetrics.density) }
     internal var outlineRects = FloatArray(0)
     internal var outlineColor = 0
+    /** A line under each rectangle, in place of a box round it. */
+    internal var outlineUnder = false
     internal val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
     /**
@@ -428,9 +440,10 @@ class PageView(context: Context) : View(context), PageSource.Listener {
         invalidate()
     }
 
-    /** A search's find outlined on the shown page, in view px; gone at the next turn or with an empty array. */
-    fun outline(rects: FloatArray, color: Int) {
-        if (outlineRects.contentEquals(rects) && color == outlineColor) return
+    /** A search's find outlined on the shown page, or a sentence gone to underlined (`under`), in view px; gone at the next turn or with an empty array. */
+    fun outline(rects: FloatArray, color: Int, under: Boolean = false) {
+        if (outlineRects.contentEquals(rects) && color == outlineColor && under == outlineUnder) return
+        outlineUnder = under
         outlineRects = rects
         outlineColor = color
         slots[1].recorded = false
@@ -535,6 +548,7 @@ class PageView(context: Context) : View(context), PageSource.Listener {
             // The page beside it on the side it moves away from: the next at the right, the left read right to left.
             if (shift < 0f) drawPage(canvas, if (rightToLeft) -1 else 1, shift + w, 1f) else drawPage(canvas, if (rightToLeft) 1 else -1, shift - w, 1f)
         }
+        val inking = drawVoice(canvas, w, bending != null)
         // Paper again over the bands, its grain unbroken.
         if (paperAbove > 0) paperBand(canvas, 0f, paperAbove.toFloat())
         if (paperBelow > 0) paperBand(canvas, (height - paperBelow).toFloat(), height.toFloat())
@@ -542,13 +556,53 @@ class PageView(context: Context) : View(context), PageSource.Listener {
         if (lookWaiters.isNotEmpty() && lookWhole()) post(lookTimeout)
         if (openWaiters.isNotEmpty() && source?.has(0) == true && lookWhole()) post(openTimeout)
         inkAhead()
-        if (fading || (!flat && paper.fading)) postInvalidateOnAnimation()
+        if (fading || inking || (!flat && paper.fading)) postInvalidateOnAnimation()
         if (!flat) {
             // The bars take the page color: tell them when the paper or the color changes, not every frame of a fade.
             val stamp = System.identityHashCode(paper.drawn) * 31 + paper.page
             if (stamp != paperStamp) { paperStamp = stamp; onPaper?.invoke() }
         }
     }
+
+    private val voiceInk = VoiceInk { Tokens.calm }
+    private val voicePainter = VoicePainter(resources.displayMetrics.density)
+
+    /** What a voice reading the page marks on it; null for none ([VoiceInk.show]). */
+    fun voice(v: Voice?, slow: Boolean = false) {
+        if (v == null && (voiceInk.voice == null || voiceInk.going)) return
+        voiceInk.show(v, SystemClock.uptimeMillis(), slow)
+        invalidate()
+    }
+    val voiced: Boolean get() = voiceInk.voice != null && !voiceInk.going
+
+    /** The voice's marks over the drawn page; true while they change. A page sliding in is still to be read, unless it is one before. */
+    private fun drawVoice(canvas: Canvas, w: Float, bending: Boolean): Boolean {
+        val v = voiceInk.voice ?: return false
+        val now = SystemClock.uptimeMillis()
+        if (bending) { voiceInk.hidden(now); return false }
+        val h = height.toFloat()
+        val aside = if (scrolling) 0f else shift
+        canvas.save()
+        if (aside != 0f) canvas.clipRect(aside, 0f, aside + w, h)
+        canvas.translate(aside, 0f)
+        voicePainter.ink(canvas, v, voiceInk, now, w, h, flat, flatColor) { c -> c.translate(-aside, 0f); paper.draw(c); c.translate(aside, 0f) }
+        if (!v.inks && !voiceInk.going) {
+            // In scrolled text the lines stay in the window the text is seen through, clear of the status lines.
+            if (scrolling) scroll.clipWindow(canvas, w)
+            voicePainter.underline(canvas, v, previewText ?: textColor)
+        }
+        canvas.restore()
+        if (aside != 0f && (aside < 0f) != rightToLeft) {
+            canvas.save()
+            canvas.clipRect(if (aside < 0f) aside + w else 0f, 0f, if (aside < 0f) w else aside, h)
+            voicePainter.ink(canvas, TO_COME, voiceInk, now, w, h, flat, flatColor) { c -> paper.draw(c) }
+            canvas.restore()
+        }
+        return voiceInk.settle(now)
+    }
+
+    /** Scrolled text: whether the chapter's end is in view. */
+    fun chapterEndSeen(): Boolean = scroll.endSeen() >= 0
 
     private fun paperBand(canvas: Canvas, top: Float, bottom: Float) {
         canvas.save()
@@ -584,6 +638,10 @@ class PageView(context: Context) : View(context), PageSource.Listener {
     }
 
     internal companion object {
+        /** The height of a line drawn under text, in dp. */
+        internal const val LINE_THICK = 1.4f
+        /** A page of which nothing is read. */
+        private val TO_COME = Voice(emptyList(), inks = true, cameOn = false)
         /** Turns that may queue while one runs. */
         private const val MOST_QUEUED = 3
         const val TURN_MS = 180L

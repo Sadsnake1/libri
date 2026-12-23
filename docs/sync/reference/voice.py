@@ -48,6 +48,12 @@ def lay(q, r, quiet_cost=1.0, use=slice(0, 99)):
     """(for each frame of q the frame of r it meets, mean cost). q, r: raw features; each is normalized alone."""
     qq = quiet(q); rq = quiet(r); q = norm(q[:, use]); r = norm(r[:, use]); out = np.zeros(len(q), dtype=np.int32)
     return out, _d.dtw(q, len(q), r, len(r), q.shape[1], qq, rq, quiet_cost, out)
+def lean(path, r):
+    """The share of the path's one-second pieces that run at a limit of the laying: 1.8 frames of r or more to one of q, or 0.6 or
+    less. Pieces mostly pause in r are left out (a pause may stretch freely); fewer than five left: 1. A trial's number
+    (model/walls.py): nothing is believed by it."""
+    k = (len(path) - 1) // 50; p = np.asarray(path); speed = (p[50:50 * k + 1:50] - p[:50 * k:50]) / 50.0; use = quiet(r)[p[:50 * k]].reshape(k, 50).mean(1) < 0.4
+    return float(((speed >= 1.8) | (speed <= 0.6))[use].mean()) if use.sum() >= 5 else 1.0
 def dtw_frames(q, r, qq, rq, out, quiet_cost=1.0):
     """lay's laying for numbers already normalized (q and r), their quiet frames given: for numbers prepared another way
     (phone_search's voice map). out gets the path; returns the fit."""

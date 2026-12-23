@@ -115,7 +115,7 @@ object QuoteShare {
             val w = letters.width
             val h = letters.height
             val d = context.resources.displayMetrics.density
-            val paper = paper ?: PaperPainter(app.threads, context.assets).also { paper = it }
+            val paper = paper ?: PaperPainter(app.threads).also { paper = it }
             val ink = ink ?: InkLayer(app.threads).also { ink = it }
             val bg = parse(t.bg, Color.WHITE)
             paper.set(PaperParams.of(t, dark, bg))

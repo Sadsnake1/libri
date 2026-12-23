@@ -16,7 +16,7 @@ import java.util.Locale
  * book's text, a file name or a search. Installed first in App.onCreate as the default uncaught-exception handler, which
  * it then hands on to.
  */
-class CrashLog(private val folder: File) {
+class CrashLog(private val folder: File, private val version: String = "?") {
     private val steps = ArrayDeque<String>()
     private val file get() = File(folder, "crash.txt")
 
@@ -28,13 +28,15 @@ class CrashLog(private val folder: File) {
                 val trace = StringWriter().also { error.printStackTrace(PrintWriter(it)) }.toString()
                 val recent = synchronized(steps) { steps.joinToString("\n") }
                 folder.mkdirs()
-                file.writeText(scrub("Thread: ${thread.name}\n\nLast steps:\n$recent\n\n$trace"))
+                file.writeText(scrub(head(System.currentTimeMillis(), version) + "Thread: ${thread.name}\n\nLast steps:\n$recent\n\n$trace"))
             } catch (_: Throwable) {
                 // Nothing more can be done while the app is falling over.
             }
             before?.uncaughtException(thread, error)
         }
     }
+
+    private fun head(at: Long, version: String) = "$WHEN${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(at))}\nLibri: $version\n\n"
 
     private val clock = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
 
@@ -55,6 +57,7 @@ class CrashLog(private val folder: File) {
 
     companion object {
         const val KEPT = 200
+        private const val WHEN = "When: "
         @Volatile private var installed: CrashLog? = null
 
         /** Notes a step in the installed log, from anywhere (nothing before App.onCreate installs it). */
@@ -65,7 +68,11 @@ class CrashLog(private val folder: File) {
     fun recent(): String = scrub(synchronized(steps) { steps.joinToString("\n") })
 
     /** Null when Libri has not crashed. */
-    fun last(): String? = file.takeIf { it.isFile }?.readText()?.let { scrub(it) }
+    fun last(): String? = file.takeIf { it.isFile }?.let { f ->
+        val text = scrub(f.readText())
+        // One written before the date and the version were kept: the file knows when.
+        if (text.startsWith(WHEN)) text else head(f.lastModified(), "not kept") + text
+    }
 
     /** An exception's message can carry a content:// address or a path naming the reader's books: taken out (Unnamed). */
     private fun scrub(text: String): String = Unnamed.of(text)

@@ -124,6 +124,25 @@ class StatsTest {
         assertEquals(2, day?.pages)
     }
 
+    /** Ten minutes read with the voice playing are ten minutes heard, not twenty; the pages it turned count. */
+    @Test fun readingAlongWithAnAudiobookCountsOnce() {
+        val c = Clock(at(10))
+        val stats = stats(MemoryStorage(), c)
+        stats.readingResumed("kim")
+        c.add(30_000)
+        stats.readAlong(true)
+        repeat(5) { c.add(2 * MIN); stats.pageTurned() }
+        stats.addHeard(listOf(Heard("2026-11-17", 10, "kim-read", 10 * MIN)))
+        // Paused, it is reading again.
+        stats.readAlong(false)
+        c.add(60_000)
+        stats.readingPaused()
+        val day = stats.snapshot().days["2026-11-17"]!!
+        assertEquals(10 * MIN, day.listen)
+        assertEquals(90_000L, day.read)
+        assertEquals(5, day.pages)
+    }
+
     @Test fun keepsEachBooksAndAudiobooksShareOfTheDayItsHoursAndTheLongestSitting() {
         val c = Clock(at(20))
         val stats = stats(MemoryStorage(), c)

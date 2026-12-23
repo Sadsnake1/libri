@@ -53,7 +53,7 @@ internal fun ReaderScreen.paint() {
     bars.repaint()
     // A still (e-ink) screen gets no turn animation, whatever is chosen.
     page.turnStyle = if (s.stillScreen) TurnAnimation.NONE else s.turnAnimation
-    // Page direction: right to left turns forward with a swipe to the right, slides and curls from the left, and swaps the sides' taps.
+    // Reading direction: right to left turns forward with a swipe to the right, slides and curls from the left, and swaps the sides' taps.
     val rtl = s.pageDirection == PageDirection.RTL
     page.rightToLeft = rtl
     page.gestures?.rightToLeft = rtl

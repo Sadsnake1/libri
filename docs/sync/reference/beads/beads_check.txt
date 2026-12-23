@@ -1,0 +1,22 @@
+ok    the reference finds the cheapest of every threading there is: 60 of 60 costs, 29 of 29 paths
+ok    a sound made from a text is threaded back onto it
+ok    beads.c gives the reference's threading, its cost alone, and its following: 2000, 2000 and 2000 of 2000
+ok    following with a look-ahead gives what the reference, heard that far, reads back: 400 of 400
+ok    a long sound is followed from its first bead and back from its last; sums do not grow: 100.0, 100.0 and 100.0% of the frames
+ok    one bead for each sound of the letters: 17 beads
+ok    five kinds: the hushed hiss is a hiss, a pause is cheap to pass over
+ok    one pause between two sentences, whether the first has a full stop or not
+ok    the scores are the model's own, the pause what is left of sound
+ok    a search with no guess finds the place, as the reference does, sure by the rival and by two searches
+ok    a sound that belongs nowhere is believed by neither sign: by the rival 0, by two searches 4 of 20
+ok    a jump with a guess 8 s off
+ok    a clip on every piece, or on some: the reference's costs, and its beads at the quarters, with nothing read back: 400 of 400
+ok    a chain of clips costs what the cheapest of every chain costs: 200 of 200
+ok    a piece that is cheap for every clip is so no more
+ok    half detail: two frames in one; passing a bead 1.5, a pause as before
+ok    a kind that is heard everywhere costs no less than another
+ok    nailed at both ends, whole or halved down to nothing: the least cost there is, as the reference finds it: 600 of 600, 494 that can be joined
+ok    a hole of 12 minutes: the same nailed in a megabyte as in 325: 100.00% of the frames alike, 100.00% true
+ok    islands: one where nothing moved, four where two blocks changed places, a stray clip in none
+ok    islands keep as much as the best of every choice: 200 of 200
+all passed

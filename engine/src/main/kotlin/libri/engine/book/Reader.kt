@@ -249,8 +249,44 @@ class Reader(
     /** The words from `anchor` (the end that stays) to the char edge nearest (x, y) on page `on`; null when none lie between. */
     fun selectBetween(on: Page, anchor: Place, x: Float, y: Float, done: (Selection?) -> Unit) = ask(done, null) { between(on, anchor, x, y) }
 
-    /** The rectangles of a saved range CFI on `page`, as [Selection.rects] has them; empty when none of it is on that page. */
-    fun rectsOf(cfi: String, page: Page, done: (FloatArray) -> Unit) = ask(done, NO_RECTS) { rangeRects(cfi, page) }
+    /**
+     * The rectangles of a saved range CFI on `page`, as [Selection.rects] has them, or ending just under the letters
+     * (`underLetters`); empty when none of it is on that page.
+     */
+    fun rectsOf(cfi: String, page: Page, underLetters: Boolean = false, done: (FloatArray) -> Unit) = ask(done, NO_RECTS) { rangeRects(cfi, page, underLetters) }
+
+    /** [rectsOf] for many at once, a page's highlights: one asking of the reading thread, not one each; answers in their order. */
+    fun rectsOfAll(cfis: List<String>, page: Page, done: (List<FloatArray>) -> Unit) = ask(done, emptyList()) { cfis.map { rangeRects(it, page, false) } }
+
+    /** The place of the letter nearest (x, y) on page `on`, in its px; null when the page is not laid out as shown. */
+    fun placeAt(on: Page, x: Float, y: Float, done: (Place?) -> Unit) = ask(done, null) {
+        laidOut(on)?.let { l -> HitTest.placeAt(l, live!!.words, on.chapter, on.index, x, y) }
+    }
+
+    /**
+     * What a page shows of a voice reading it, in rectangles of its px, a row each: `lines` under the sentence's words, their foot
+     * a little under the letters ([HitTest.rects]); `word` the word spoken and `fresh` the words come to since the last
+     * time, whole rows high; `edge` where the text read ends, null when that is after the page.
+     */
+    class SpokenOn(@JvmField val lines: FloatArray, @JvmField val word: FloatArray, @JvmField val fresh: FloatArray, @JvmField val edge: HitTest.Edge?)
+
+    /**
+     * [SpokenOn] for the sentence from `from` to `to`, read up to `at`, the end of the word that begins at `word` (null: none is
+     * spoken yet); `since`: where it was read up to the last time, null when the voice did not come on from there. All in one
+     * answer, so they change together; null when the page is not laid out as shown.
+     */
+    fun spokenOn(page: Page, from: Place, to: Place, word: Place?, at: Place, since: Place?, done: (SpokenOn?) -> Unit) = ask(done, null) {
+        laidOut(page)?.let { l ->
+            val words = live!!.words
+            fun rects(a: Place?, b: Place, underLetters: Boolean = false): FloatArray {
+                if (a == null || a.chapter != page.chapter) return NO_RECTS
+                val into = FloatList(16)
+                HitTest.rects(l, words, page.index, a, b, into, underLetters)
+                return into.data.copyOf(into.size)
+            }
+            SpokenOn(rects(from, to, underLetters = true), rects(word, at), rects(since, at), HitTest.edge(l, words, page.chapter, page.index, at))
+        }
+    }
 
     /** A page's text for the screen reader, a piece per paragraph in reading order ([HitTest.pieces]). */
     fun piecesOf(page: Page, done: (List<TextPiece>) -> Unit) =
@@ -486,14 +522,14 @@ class Reader(
         return Selection(from, to, text, rects.data.copyOf(rects.size), Cfi.range(from, to, book, l.dom!!))
     }
 
-    private fun rangeRects(cfi: String, on: Page): FloatArray {
+    private fun rangeRects(cfi: String, on: Page, underLetters: Boolean): FloatArray {
         val path = Cfi.parse(cfi) ?: return NO_RECTS
         if (Cfi.chapterOf(path, book) != on.chapter) return NO_RECTS
         val l = layoutOf(on.chapter)
         val dom = l.dom ?: return NO_RECTS
         val (from, to) = Cfi.rangeToPlaces(cfi, book, dom) ?: return NO_RECTS
         val rects = FloatList(16)
-        HitTest.rects(l, live!!.words, on.index, from, to, rects)
+        HitTest.rects(l, live!!.words, on.index, from, to, rects, underLetters)
         return if (rects.size == 0) NO_RECTS else rects.data.copyOf(rects.size)
     }
 
@@ -753,7 +789,8 @@ class Reader(
         val heading = if (entry >= 0 && entryStart < 0 && dom != null && (entryStarts[chapter]?.size ?: 0) == 0)
             headings.getOrPut(chapter) { headingIn(dom) } else ""
         return Page(chapter, page, pages, list, first, fraction, if (idx.complete) idx.pageNumber(chapter, page) else -1, idx.total, links, bottomOf(l, layoutPage),
-            entry, opens, tops, if (opens) firstEntryOn(chapter, page, first) else -1, rowBottomsOf(l, layoutPage, tops.size), endsEntry, heading)
+            entry, opens, tops, if (opens) firstEntryOn(chapter, page, first) else -1, rowBottomsOf(l, layoutPage, tops.size), endsEntry, heading,
+            if (layoutPage + 1 < l.pageCount) HitTest.firstPlace(l, chapter, layoutPage + 1) else null)
     }
 
     // Set by [entryOf], reading thread: where the entry it found starts (-1 for one of a chapter before), and the page's last node.

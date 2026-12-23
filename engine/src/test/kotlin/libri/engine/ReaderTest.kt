@@ -141,6 +141,8 @@ class ReaderTest {
         r.open(LayoutSpec(80f, 400f, 16f, "serif", "p{line-height:20px}", libriSetting = true), null, 0.0)
         val pages = ArrayList<Page>()
         do pages += seen.current while (r.next())
+        // A page ends where the one after it begins; a file's last says nothing.
+        for ((a, b) in pages.zipWithNext()) assertEquals(if (a.chapter == b.chapter) b.place else null, a.end)
         val two = pages.indexOfFirst { it.entry == 1 }
         val three = pages.indexOfFirst { it.entry == 2 }
         assertTrue("Three begins pages after Two", three > two + 1)

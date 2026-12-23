@@ -26,7 +26,7 @@ class LayoutSpec(
 ) {
     companion object {
         /** Raise with every engine change that could move a line or a page break: every saved page index is made again. */
-        const val LAYOUT_VERSION = 42
+        const val LAYOUT_VERSION = 44
 
         /** In Libri's way ([libriSetting]): the largest an h1, an h2 and every smaller heading may be, in the reader's text size. */
         @JvmField val HEADING_SIZES = floatArrayOf(1.6f, 1.35f, 1.15f)

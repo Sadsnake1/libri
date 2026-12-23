@@ -1,17 +1,20 @@
 package libri.app.screens.reader
 
 import libri.app.platform.PdfDoc
+import libri.app.platform.PdfMatch
 import libri.app.shell.Threads
 import libri.engine.book.Reader
 import libri.engine.book.SearchHit
 import libri.engine.place.Cfi
+import libri.engine.place.Fold
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Search in a PDF with PdfRenderer.Page.searchText (case-insensitive), on the reading thread where the renderer lives, a
- * few pages a turn so the pages being read are still drawn between turns. A find's place is `epubcfi(/6/N!/0:start)`;
+ * Search in a PDF with PdfRenderer.Page.searchText, on the reading thread where the renderer lives, a
+ * few pages a turn so the pages being read are still drawn between turns. The renderer minds accents, so it is asked for the
+ * words and then for each other spelling of them on the page ([Fold.spellings]), as a book's own search finds them. A find's place is `epubcfi(/6/N!/0:start)`;
  * its boxes are kept by that place for the outline. At most [Reader.SEARCH_LIMIT] finds are made; the rest are counted.
  * Main thread, but for the asking.
  */
@@ -47,6 +50,18 @@ class PdfSearch(private val doc: PdfDoc, private val threads: Threads, private v
     var textUnread = false
         private set
 
+    private val fold = Fold()
+    private class Match(val words: String, val at: PdfMatch)
+
+    /** Every find of a page in its order, and the page's text. Reading thread. */
+    private fun findsOn(page: Int, query: String): Pair<String, List<Match>> {
+        val text = try { doc.text(page) } catch (e: Exception) { "" }
+        val all = (listOf(query) + fold.spellings(text, query)).flatMap { words ->
+            try { doc.matches(page, words).map { Match(words, it) } } catch (e: Exception) { emptyList() }
+        }
+        return text to all.sortedBy { it.at.start }.distinctBy { it.at.start }
+    }
+
     private class Find(val hit: SearchHit, val boxes: FloatArray)
 
     /** From the `from`-th page on until a turn's time is up (one page at least); then the finds go out and the next turn is asked. */
@@ -60,19 +75,18 @@ class PdfSearch(private val doc: PdfDoc, private val threads: Threads, private v
             val found = ArrayList<Find>()
             while (n < pageCount && (n == from || System.nanoTime() - started < TURN_NS)) {
                 val i = (start + n) % pageCount
-                val matches = try { doc.matches(i, query) } catch (e: Exception) { emptyList() }
+                val (text, matches) = findsOn(i, query)
                 if (matches.isNotEmpty() && total < Reader.SEARCH_LIMIT) {
-                    val text = try { doc.text(i) } catch (e: Exception) { "" }
                     val size = try { doc.size(i) } catch (e: Exception) { floatArrayOf(0f, 0f) }
                     var after = 0
                     for (m in matches) {
                         if (++total > Reader.SEARCH_LIMIT) continue
-                        val at = startOf(text, query, m.start, after)
-                        val end = min(text.length, at + query.length)
+                        val at = startOf(text, m.words, m.at.start, after)
+                        val end = min(text.length, at + m.words.length)
                         after = end
                         val (words, a, b) = excerptOf(text, at, end)
-                        val place = placeOf(i, m.start)
-                        found += Find(SearchHit(place, i, words, a, b, (i + 1.0) / pageCount), fractions(m.boxes, size))
+                        val place = placeOf(i, m.at.start)
+                        found += Find(SearchHit(place, i, words, a, b, (i + 1.0) / pageCount), fractions(m.at.boxes, size))
                     }
                 } else {
                     total += matches.size

@@ -71,8 +71,8 @@ class PlannedAudiobook(
     val whole: Boolean,
 )
 
-/** A look through the audiobook folders: how many left the shelf, and the new audiobooks found, to be picked from. */
-class AudioRefresh(val removed: Int, val fresh: List<PlannedAudiobook>)
+/** A look through the audiobook folders: how many left the shelf, the new audiobooks found, to be picked from, and how many files joined one. */
+class AudioRefresh(val removed: Int, val fresh: List<PlannedAudiobook>, val joined: Int)
 
 fun chaptersOf(tracks: List<AudioTrack>, marks: List<AudioMark>): List<Chapter> {
     if (tracks.size == 1 && marks.isNotEmpty()) return marks.map { Chapter(it.title, 0, it.startMs) }
@@ -498,11 +498,8 @@ class Audiobooks(
         return planAudioFolder(found, albums)
     }
 
-    /** The audiobooks a folder would make that are not on the shelf yet, without adding them. */
-    fun planFolder(folder: FolderRef): List<PlannedAudiobook> {
-        val found = files.scan(folder, AUDIO_EXTENSIONS)
-        if (found.isEmpty()) return emptyList()
-        val plan = planFiles(found)
+    /** Those of the audiobooks a folder would make that are not on the shelf yet, without adding them. */
+    private fun plannedOf(folder: FolderRef, plan: List<FolderGroup>): List<PlannedAudiobook> {
         val known = listAll().filter { it.source.folder?.uri == folder.uri && !it.removed }
         val planned = ArrayList<PlannedAudiobook>()
         for (group in plan) {
@@ -577,30 +574,30 @@ class Audiobooks(
 
     /**
      * Makes audiobooks of a folder's audio files. Files already in one of its audiobooks stay there, so a changed plan
-     * does not add them again under another id.
+     * does not add them again under another id; `but`: one that is to be parted into these, and holds none back.
      */
-    private fun addFound(folder: FolderRef, found: List<FileRef>): List<AudiobookRecord> {
+    private fun addFound(folder: FolderRef, found: List<FileRef>, but: String? = null): List<AudiobookRecord> {
         val plan = planFiles(found)
-        val known = list().filter { it.source.folder?.uri == folder.uri }
+        val known = list().filter { it.source.folder?.uri == folder.uri && it.id != but }
         val records = ArrayList<AudiobookRecord>()
         for (group in plan) {
             val uris = groupFiles(group).map { it.uri }.toSet()
             val held = known.find { a -> a.tracks.any { it.uri in uris } }
             if (held == null) records += addGroup(folder, group, plan.size == 1)
-            else if (records.none { it === held }) records += held
+            else if (records.none { it.id == held.id }) records += grown(held, group, known)
         }
         return records
     }
 
     /**
      * Marks a folder's audiobooks missing or found by the `present` files, and deletes a second record of the same files
-     * (the one opened last stays). Returns how many became missing and the ids deleted.
+     * (one on the shelf stays before one taken off it, then the one opened last; it takes over what the other had). Returns how many became missing and the ids deleted.
      */
     private fun markFound(inFolder: List<AudiobookRecord>, present: Set<String>): Pair<Int, List<String>> {
         var missing = 0
         val deleted = ArrayList<String>()
-        val seen = HashSet<String>()
-        val ordered = inFolder.sortedWith(compareByDescending<AudiobookRecord> { it.opened ?: 0L }.thenByDescending { it.progress })
+        val seen = HashMap<String, AudiobookRecord>()
+        val ordered = inFolder.sortedWith(compareBy<AudiobookRecord> { it.removed }.thenByDescending { it.opened ?: 0L }.thenByDescending { it.progress })
         for (a in ordered) {
             if (a.tracks.none { it.uri in present }) {
                 // Its place and bookmarks are kept: a rescan deletes nothing saved.
@@ -610,13 +607,60 @@ class Audiobooks(
             }
             setMissing(a, false)
             val key = a.tracks.map { it.uri }.sorted().joinToString("\n")
-            if (key in seen) {
-                removeRecords(a.id)
-                deleted += a.id
-            }
-            seen += key
+            val stays = seen.putIfAbsent(key, a) ?: continue
+            carryMarks(a, listOf(stays))
+            if (stays.review == null) a.review?.let { setReview(stays.id, it) }
+            removeRecords(a.id)
+            onRemoved?.invoke(a.id)
+            deleted += a.id
         }
         return missing to deleted
+    }
+
+    /**
+     * A folder's audiobook with the files its folder has now: new ones join it in their place, and its own place, its
+     * bookmarks and the lengths learned stay with their files. Left as it is when one of its files is gone (renamed, or
+     * taken away: not known which), when a file is another audiobook's, and while the player holds it (it grows the next
+     * time the folders are looked in).
+     */
+    private fun grown(book: AudiobookRecord, group: FolderGroup, inFolder: List<AudiobookRecord>): AudiobookRecord {
+        if (group !is FolderGroup.Tracks || book.source.kind != "folder") return book
+        val now = group.files.map { it.uri }
+        val had = book.tracks.mapTo(HashSet()) { it.uri }
+        if (now.size <= had.size || !now.containsAll(had) || held(book.id)) return book
+        if (inFolder.any { other -> other.id != book.id && other.tracks.any { it.uri in now } }) return book
+        fun moved(index: Int): Int = book.tracks.getOrNull(index)?.let { now.indexOf(it.uri) } ?: index
+        update(book.id) { b ->
+            if (b.tracks.map { it.uri } != book.tracks.map { it.uri }) return@update null
+            val kept = b.tracks.associateBy { it.uri }
+            val tracks = group.files.map { kept[it.uri] ?: AudioTrack(it.uri, it.name, chapterTitleFromFileName(it.name), -1) }
+            audiobookFields(b).apply {
+                put("tracks", trackFields(tracks))
+                if (b.resumeIndex >= 0) {
+                    put("resume", linkedMapOf("index" to moved(b.resumeIndex), "positionMs" to b.resumePositionMs))
+                    put("progress", progressAt(tracks, moved(b.resumeIndex), b.resumePositionMs))
+                }
+            }
+        }
+        // From the last file on, so none is written over one not moved yet.
+        for (mark in bookmarks(book.id).asReversed()) {
+            val index = moved(mark.index)
+            if (index == mark.index) continue
+            saveMark(book.id, AudioBookmark("$index-${mark.positionMs}", index, mark.positionMs, mark.chapter, mark.created))
+            removeBookmark(book.id, mark.id)
+        }
+        onGrown?.invoke(book.id, ::moved)
+        return get(book.id) ?: book
+    }
+
+    /** The bookmarks of an audiobook about to go, set in those that hold its files now. */
+    private fun carryMarks(from: AudiobookRecord, to: List<AudiobookRecord>) {
+        for (mark in bookmarks(from.id)) {
+            val uri = from.tracks.getOrNull(mark.index)?.uri ?: continue
+            val holder = to.find { a -> a.tracks.any { it.uri == uri } } ?: continue
+            val index = holder.tracks.indexOfFirst { it.uri == uri }
+            saveMark(holder.id, AudioBookmark("$index-${mark.positionMs}", index, mark.positionMs, mark.chapter, mark.created))
+        }
     }
 
     private fun canRead(uri: String): Boolean = files.canRead(listOf(uri)).firstOrNull() ?: false
@@ -633,6 +677,7 @@ class Audiobooks(
         for (a in known) a.source.folder?.let { folders[it.uri] = it }
         for (f in keptFolders()) folders.getOrPut(f.uri) { f }
         var removed = 0
+        var joined = 0
         for (folder in folders.values) {
             if (!runCatching { canRead(folder.uri) }.getOrDefault(false)) continue
             val found = runCatching { files.scan(folder, AUDIO_EXTENSIONS) }.getOrNull() ?: continue
@@ -642,7 +687,13 @@ class Audiobooks(
             val (missing, deleted) = markFound(inFolder, found.map { it.uri }.toHashSet())
             removed += missing + deleted.size
             if (found.isEmpty()) continue
-            fresh += runCatching { planFolder(folder) }.getOrDefault(emptyList())
+            val plan = runCatching { planFiles(found) }.getOrNull() ?: continue
+            val here = inFolder.filter { !it.removed && it.id !in deleted }
+            for (group in plan) {
+                val uris = groupFiles(group).mapTo(HashSet()) { it.uri }
+                here.find { a -> a.tracks.any { it.uri in uris } }?.let { joined += grown(it, group, here).tracks.size - it.tracks.size }
+            }
+            fresh += plannedOf(folder, plan)
         }
         for (a in known) {
             if (a.source.kind != "file" || a.source.folder != null) continue
@@ -651,7 +702,7 @@ class Audiobooks(
             if (!readable && !a.missing) removed++
             setMissing(a, !readable)
         }
-        return AudioRefresh(removed, fresh)
+        return AudioRefresh(removed, fresh, joined)
     }
 
     private fun addGroup(folder: FolderRef, group: FolderGroup, whole: Boolean): AudiobookRecord = when (group) {
@@ -685,7 +736,8 @@ class Audiobooks(
 
     /**
      * Splits folder audiobooks stored without `planned` (each folder taken as one) into the several the folder holds,
-     * the one that was playing resuming where it was (`position`: the player's file index and ms). Returns how many split.
+     * the one that was playing resuming where it was (`position`: the player's file index and ms), the bookmarks with
+     * their files. The old one goes last: cut off before, it is split at the next look. Returns how many split.
      */
     fun splitOldFolders(position: (id: String) -> Pair<Int, Long>?): Int {
         var split = 0
@@ -700,8 +752,8 @@ class Audiobooks(
             }
             val saved = runCatching { position(old.id) }.getOrNull()
             val playingUri = if (saved != null) old.tracks.getOrNull(saved.first)?.uri else null
-            removeRecords(old.id)
-            for (record in addFolder(folder)) {
+            val parts = addFound(folder, found, but = old.id).map { backOnShelf(it) }
+            for (record in parts) {
                 val index = if (playingUri != null) record.tracks.indexOfFirst { it.uri == playingUri } else -1
                 if (saved != null && index >= 0) {
                     storage.put(Storage.AUDIOBOOKS, record.id, audiobookFields(record).apply {
@@ -710,6 +762,9 @@ class Audiobooks(
                     })
                 }
             }
+            carryMarks(old, parts)
+            removeRecords(old.id)
+            onRemoved?.invoke(old.id)
             split++
         }
         return split
@@ -729,7 +784,7 @@ class Audiobooks(
     fun saveProgress(id: String, index: Int, positionMs: Long, durationMs: Long) {
         update(id) { book ->
             // The player's length replaces the kept one only past a second's difference: a millisecond's would change
-            // the pair's audio key (Pairs.audioKey) and ask for Match again.
+            // the pair's audio key (PairLengths) and ask for Match again.
             val tracks = book.tracks.mapIndexed { i, t ->
                 if (i == index && durationMs > 0 && (t.durationMs <= 0 || abs(t.durationMs - durationMs) > LENGTH_SLACK_MS)) AudioTrack(t.uri, t.name, t.title, durationMs) else t
             }
@@ -758,6 +813,12 @@ class Audiobooks(
             }
         }
     }
+
+    /** Whether the player holds an audiobook now: its files are not changed under it. Any thread. */
+    var held: (String) -> Boolean = { false }
+
+    /** Told of an audiobook whose folder had more files, with where each file it had went; on the caller's thread. */
+    var onGrown: ((id: String, moved: (Int) -> Int) -> Unit)? = null
 
     /** Told of an audiobook removed or taken off the shelf (its pair with a book goes), on the caller's thread. */
     var onRemoved: ((String) -> Unit)? = null
@@ -794,12 +855,14 @@ class Audiobooks(
 
     fun addBookmark(id: String, index: Int, positionMs: Long, chapter: String): AudioBookmark {
         val mark = AudioBookmark("$index-$positionMs", index, positionMs, chapter, now())
-        storage.put(
-            Storage.BOOKMARKS, bookmarkPrefix(id) + mark.id,
-            linkedMapOf("id" to mark.id, "index" to mark.index, "positionMs" to mark.positionMs, "chapter" to mark.chapter, "created" to mark.created),
-        )
+        saveMark(id, mark)
         return mark
     }
+
+    private fun saveMark(id: String, mark: AudioBookmark) = storage.put(
+        Storage.BOOKMARKS, bookmarkPrefix(id) + mark.id,
+        linkedMapOf("id" to mark.id, "index" to mark.index, "positionMs" to mark.positionMs, "chapter" to mark.chapter, "created" to mark.created),
+    )
 
     fun removeBookmark(id: String, markId: String) {
         storage.delete(Storage.BOOKMARKS, bookmarkPrefix(id) + markId)

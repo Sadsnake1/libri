@@ -7,6 +7,7 @@ import libri.core.model.AudioTrack
 import libri.core.model.AudiobookRecord
 import libri.core.model.BookRecord
 import libri.core.platform.FileRef
+import libri.core.sync.lengthsKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -46,11 +47,11 @@ class PairsTest {
     }
 
     @Test fun anAudiobooksKeyIsItsFilesAndTheirLengthsNotItsRecord() {
-        assertEquals(Pairs.audioKey(audio(parts)), Pairs.audioKey(audio(parts, id = "a2", title = "Another Title")))
+        assertEquals(lengthsKey(audio(parts)), lengthsKey(audio(parts, id = "a2", title = "Another Title")))
     }
 
     @Test fun anAudiobooksKeyChangesWithAFilesLengthAddressOrPlace() {
-        val key = Pairs.audioKey(audio(parts))
+        val key = lengthsKey(audio(parts))
         val others = listOf(
             listOf(parts[0], parts[1].first to 1_750_001L),
             listOf(parts[0], "content://audio/part2b.mp3" to 1_750_000L),
@@ -58,7 +59,7 @@ class PairsTest {
             listOf(parts[0]),
             parts.reversed(),
         )
-        for (tracks in others) assertNotEquals(tracks.toString(), key, Pairs.audioKey(audio(tracks)))
+        for (tracks in others) assertNotEquals(tracks.toString(), key, lengthsKey(audio(tracks)))
     }
 
     private fun entry(way: String, note: String = "", lines: List<String> = emptyList(), found: Boolean = true, fit: Double = 1.25) =
@@ -99,6 +100,39 @@ class PairsTest {
         assertEquals(listOf(1.5, 2.25, 3.5, 4.75, 11.0), seconds)
         assertEquals("3 of 5 places\nkept at the third", pairing.note)
         assertEquals(listOf("  look one", "  look two"), pairing.lines)
+    }
+
+    @Test fun anEntrySaysWhenAndByWhichLibriAndAnOldOneIsStillRead() {
+        val before = System.currentTimeMillis()
+        val log = SyncLog(logFile(), "104 (2111)")
+        log.load()
+        log.add(entry("pairing", lines = listOf("  look one")))
+        val back = reread().single()
+        assertTrue(back.at in before..System.currentTimeMillis())
+        assertEquals("104 (2111)", back.version)
+        // As Libri wrote them before: ten fields.
+        val rows = logFile().readText().split("\n")
+        logFile().writeText((listOf(rows[0].split("\t").take(10).joinToString("\t")) + rows.drop(1)).joinToString("\n"))
+        val old = reread().single()
+        assertEquals("pairing", old.way)
+        assertEquals(0L, old.at)
+        assertEquals(listOf("  look one"), old.lines)
+    }
+
+    @Test fun theLastCrashSaysWhenAndByWhichLibriAndAnOldOneWhenItWasWritten() {
+        val folder = temp.newFolder()
+        val was = Thread.getDefaultUncaughtExceptionHandler()
+        try {
+            Thread.setDefaultUncaughtExceptionHandler { _, _ -> }
+            val log = libri.app.shell.CrashLog(folder, "104 (2111)")
+            log.install()
+            Thread.getDefaultUncaughtExceptionHandler()!!.uncaughtException(Thread.currentThread(), IllegalStateException("made"))
+            assertTrue(log.last()!!, Regex("When: \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d\nLibri: 104 \\(2111\\)\n\nThread: ").find(log.last()!!)?.range?.first == 0)
+            File(folder, "crash.txt").apply { writeText("Thread: main\n\nLast steps:\n"); setLastModified(1_700_000_000_000) }
+            assertTrue(log.last()!!, log.last()!!.startsWith("When: 2023-11-1") && "Libri: not kept\n\nThread: main" in log.last()!!)
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(was)
+        }
     }
 
     @Test fun aTabInAFieldComesBackAsASpaceAndTheEntryIsKept() {

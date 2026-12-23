@@ -20,11 +20,8 @@ class SheetNumbersTest {
             val n = sheetNumbers(paper)
             assertTrue(paper, n.tooth in 0.0..1.0 && n.thirst in 0.0..1.0 && n.give in 0.0..1.0)
         }
-        // Plain gives no tooth; the image papers keep the thirst the lab inks were tuned on, and their full tooth.
+        // Plain gives no tooth.
         assertEquals(0.0, sheetNumbers("none").tooth, 0.0)
-        assertEquals(0.60, sheetNumbers(PaperKind.PAPYRUS).thirst, 1e-9)
-        assertEquals(0.20, sheetNumbers(PaperKind.FIBER).thirst, 1e-9)
-        assertEquals(0.45, sheetNumbers(PaperKind.PIQUE).thirst, 1e-9)
         // Felt drinks more than Onionskin, and takes an impression more.
         assertTrue(sheetNumbers(PaperKind.PRESS).thirst > sheetNumbers(PaperKind.ONION).thirst)
         assertTrue(sheetNumbers(PaperKind.PRESS).give > sheetNumbers(PaperKind.ONION).give)
@@ -34,17 +31,15 @@ class SheetNumbersTest {
         // The dent times mix(0.4, 1.3, give), against Plain's, so on Plain it is the dent as tuned.
         assertEquals(1.0, dentOn(sheetNumbers("none").give), 1e-9)
         val felt = dentOn(sheetNumbers(PaperKind.PRESS).give)
-        val fiber = dentOn(sheetNumbers(PaperKind.FIBER).give)
-        // Worn on Felt bites deep; on Fiber it barely marks.
+        val onion = dentOn(sheetNumbers(PaperKind.ONION).give)
+        // Worn on Felt bites deep; on Onionskin it barely marks.
         assertTrue(felt > 1.5)
-        assertTrue(fiber < 0.75)
-        val order = listOf(PaperKind.FIBER, PaperKind.ONION, PaperKind.PAPYRUS, PaperKind.PIQUE, PaperKind.LAID, PaperKind.PRESS)
+        assertTrue(onion < 0.85)
+        val order = listOf(PaperKind.ONION, PaperKind.GRAIN, PaperKind.LAID, PaperKind.PRESS)
         assertEquals(order, order.sortedBy { dentOn(sheetNumbers(it).give) })
     }
 
     @Test fun theInkFeelsAsMuchToothAsThePaperShows() {
-        // The paper's own tooth times its Strength's curve; at 100 the image papers read exactly as tuned, at 0 flat.
-        assertEquals(1.0, sheetNumbers(PaperKind.PAPYRUS).tooth, 1e-9)
         assertEquals(0.55, sheetNumbers(PaperKind.PRESS).tooth, 1e-9)
     }
 
@@ -60,8 +55,7 @@ class SheetNumbersTest {
         assertEquals(TileKind.MOTTLE, grips(PaperKind.ONION, dark = true).single().tile?.kind)
         assertTrue(grips(PaperKind.ONION).single().tile!!.cells[0] > 100)
         assertEquals(TileKind.GRAIN, grips(PaperKind.GRAIN).single().tile?.kind)
-        // The image papers' tile is their height already; Plain has none.
-        assertTrue(grips(PaperKind.PAPYRUS).isEmpty() && grips("none").isEmpty())
+        assertTrue("Plain has none", grips("none").isEmpty())
     }
 
     @Test fun theOldInksGripThePaperByHowTheyWereMade() {

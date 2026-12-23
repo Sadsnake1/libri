@@ -8,12 +8,13 @@ import libri.app.kit.Menu
 import libri.app.kit.Strings
 import libri.app.screens.stats.FinishedParts
 import libri.app.screens.sync.PairSheet
+import libri.app.screens.sync.PairingCard
 import libri.app.screens.sync.ReadAndListen
 import libri.app.shell.MainActivity
-import libri.core.audio.readFrom
 import libri.core.library.isFinished
 import libri.core.library.sortable
 import libri.core.model.AudiobookRecord
+import libri.core.model.BookRecord
 import libri.core.stats.FinishedKind
 import libri.core.stats.itemsForKeys
 import libri.core.sync.Pairing
@@ -22,23 +23,20 @@ import libri.core.sync.Pairing
 internal class MoreMenu(private val screen: PlayerScreen) {
     fun open(anchor: View) {
         val b = screen.book ?: return
-        // The pair, and whether its book has a place to go to (core's readFrom, as the jump asks it).
-        val shown = ReadAndListen.pagesShown(screen)
         val app = screen.app
-        app.threads.load({
-            val pair = app.sync.store.of(b.id)
-            pair to (pair != null && readFrom(shown[pair.bookId], app.library.savedPosition(pair.bookId)) != null)
-        }) { (pair, read) -> if (!screen.destroyed) show(anchor, b, pair, read) }
+        app.threads.load({ app.sync.store.of(b.id)?.let { it to if (app.sync.toMatch(it)) app.library.book(it.bookId) else null } }) { found ->
+            if (!screen.destroyed) show(anchor, b, found?.first, found?.second)
+        }
     }
 
-    /** `read`: the paired book has a place to go to (Go to where you read is shown only then). */
-    private fun show(anchor: View, b: AudiobookRecord, pair: Pairing?, read: Boolean) {
+    /** `again`: the pair's book when it can only be matched again. */
+    private fun show(anchor: View, b: AudiobookRecord, pair: Pairing?, again: BookRecord?) {
         val finished = isFinished(sortable(b))
         val menu = Menu(anchor.context)
-        // The pair's rows together: read from here, go to where you read, unpair.
+        // The pair's rows together.
         if (pair != null) {
-            menu.item(Strings.Sync.READ, Icon.PageText) { ReadAndListen.read(screen) }
-            if (read) menu.item(Strings.Sync.TO_READ, Icon.Target) { ReadAndListen.toRead(screen) }
+            if (again != null) menu.item(Strings.Sync.MATCH_AGAIN, Icon.Link) { PairingCard.start(screen.host, again, b) }
+            else menu.item(Strings.Sync.READ, Icon.PageText) { ReadAndListen.read(screen) }
             menu.item(Strings.Sync.UNPAIR, Icon.Unlink) { unpair(pair.audioId) }
         } else menu.item(Strings.Sync.PAIR_WITH_BOOK, Icon.Link) { screen.host.sheets.show(PairSheet.forAudio(b)) }
         menu
@@ -49,7 +47,7 @@ internal class MoreMenu(private val screen: PlayerScreen) {
     }
 
     private fun unpair(audioId: String) {
-        screen.app.threads.load({ screen.app.sync.store.unpair(audioId) }) {
+        screen.app.threads.load({ screen.app.sync.unpair(audioId) }) {
             if (!screen.destroyed) { screen.host.toast(Strings.Sync.UNPAIRED); screen.pairChanged() }
         }
     }

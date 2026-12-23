@@ -18,7 +18,7 @@ sealed class FolderGroup {
     class Tracks(val dir: String, val album: String?, val files: List<FileRef>) : FolderGroup()
 }
 
-private fun parentOf(path: String): String {
+internal fun parentOf(path: String): String {
     val slash = path.lastIndexOf('/')
     return if (slash > 0) path.substring(0, slash) else ""
 }
@@ -29,6 +29,9 @@ private fun dirOf(file: FileRef): String = parentOf(pathOf(file))
 
 /** A folder for one disc or part of a book: "CD1", "Disc 2", "Part 03", "Vol. 1", "1". */
 private val DISC = Regex("(?:(?:cd|disc|disk|part|pt|volume|vol|book|tape|side)(?:$JS_SPACE|[._-])*[0-9]+[a-z]?|[0-9]{1,2})", RegexOption.IGNORE_CASE)
+
+/** Those of them that are as often a series' books, each its own: "Book 1", "Volume 2". */
+private val VOLUME = Regex("(?:volume|vol|book)(?:$JS_SPACE|[._-])*[0-9]+[a-z]?", RegexOption.IGNORE_CASE)
 
 /** The folder of the book a file belongs to: disc and part folders count as their parent. */
 fun bookDirOf(file: FileRef): String {
@@ -86,6 +89,23 @@ private fun byBookDir(files: List<FileRef>) = groupBy(files.filter { !isM4b(it) 
 /** Whether a book folder's files came from disc or part subfolders (then they are one book). */
 private fun hasDiscs(files: List<FileRef>, dir: String): Boolean = files.any { dirOf(it) != dir }
 
+/** The files of book folder `dir` by the numbered book or volume right under it ("Book 1"); by null those in none. */
+private fun volumes(dir: String, files: List<FileRef>): Map<String?, List<FileRef>> = files.groupBy { f ->
+    val under = if (dir.isEmpty()) dirOf(f) else dirOf(f).removePrefix(dir).removePrefix("/")
+    under.substringBefore('/').takeIf { VOLUME.matches(jsTrim(it)) }
+}
+
+/**
+ * The book folders with their files. Numbered books or volumes of one folder are apart, each its own, unless one album tag
+ * says they are one: they are named as discs are, and as a series is.
+ */
+private fun bookDirs(files: List<FileRef>, albums: Map<String, String?>): List<Pair<String, List<FileRef>>> = byBookDir(files).flatMap { (dir, inDir) ->
+    val volumes = volumes(dir, inDir)
+    val named = volumes.filterKeys { it != null }.values.map { normalAlbum(albums[it.first().uri]) }
+    if (named.size < 2 || named[0].isNotEmpty() && named.all { it == named[0] }) listOf(dir to inDir)
+    else volumes.map { (name, its) -> (if (name == null) dir else if (dir.isEmpty()) name else "$dir/$name") to its }
+}
+
 /** The audiobooks of one book folder's non-M4B files. */
 private fun planDir(dir: String, files: List<FileRef>, albums: Map<String, String?>): List<FolderGroup> {
     val first = files.firstOrNull() ?: return emptyList()
@@ -118,7 +138,7 @@ fun planAudioFolder(files: List<FileRef>, albums: Map<String, String?> = emptyMa
     val sorted = files.sortedWith { a, b -> NaturalOrder.compare(pathOf(a), pathOf(b)) }
     val groups = ArrayList<FolderGroup>()
     for (file in sorted) if (isM4b(file)) groups += FolderGroup.Single(file)
-    for ((dir, inDir) in byBookDir(sorted)) groups += planDir(dir, inDir, albums)
+    for ((dir, inDir) in bookDirs(sorted, albums)) groups += planDir(dir, inDir, albums)
     // In name order, so books are added as the folder shows them.
     fun sortPath(group: FolderGroup): String = when (group) {
         is FolderGroup.Tracks -> if (group.dir.isNotEmpty()) group.dir else group.files.firstOrNull()?.let(::pathOf) ?: ""
@@ -127,9 +147,12 @@ fun planAudioFolder(files: List<FileRef>, albums: Map<String, String?> = emptyMa
     return groups.sortedWith { a, b -> NaturalOrder.compare(sortPath(a), sortPath(b)) }
 }
 
-/** The files whose album tags planning needs: those in folders where the names do not read as chapters. */
-fun needsAlbums(files: List<FileRef>): List<FileRef> =
-    byBookDir(files).flatMap { (dir, inDir) -> if (inDir.size > 1 && !looksLikeTracks(inDir) && !hasDiscs(inDir, dir)) inDir else emptyList() }
+/** The files whose album tags planning needs: those in folders where the names do not read as chapters, and the first of each numbered volume. */
+fun needsAlbums(files: List<FileRef>): List<FileRef> {
+    val volumes = byBookDir(files).flatMap { (dir, inDir) -> volumes(dir, inDir).filterKeys { it != null }.values.takeIf { it.size > 1 }?.map { it.first() } ?: emptyList() }
+    val unnumbered = bookDirs(files, emptyMap()).flatMap { (dir, inDir) -> if (inDir.size > 1 && !looksLikeTracks(inDir) && !hasDiscs(inDir, dir)) inDir else emptyList() }
+    return (volumes + unnumbered).distinct()
+}
 
 /** The author a folder layout suggests: "Author/Book" gives "Author". */
 fun authorFromDir(dir: String): String {

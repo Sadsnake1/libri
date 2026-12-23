@@ -19,10 +19,10 @@ const val GROUND = 146
 const val SHELF = 2.5
 
 /**
- * How much of the field shows, up from the shelf's foot: the highest top (row 18), a jump and Libri over it, and a little
- * room. The view is fitted to this, not to the whole field, so the books stand large on the cover's foot.
+ * How much of the field shows, up from the shelf's foot: the highest top (row 18), a jump and Libri over it, and some
+ * room, so the books are seen from a little way off. The view is fitted to this, the shelf on the cover's foot.
  */
-const val SHOWN_H = 140
+const val SHOWN_H = 160
 
 /** Libri: its picture's left edge on the field, and its body inside the picture (the arms do not count). */
 object LIBRI {
@@ -474,6 +474,9 @@ fun tap(game: Game): Game {
     }
     return if (game.grounded) jumped(game) else game.copy(buffered = TAP_BUFFER)
 }
+
+/** The jump key still held: he jumps again as he lands. It begins no run. */
+fun hold(game: Game): Game = if (game.phase == GamePhase.RUNNING) tap(game) else game
 
 /** The running game `dt` seconds later (TICK at most): move on, find the top, fall or fly or land, check, deal. */
 private fun tick(game: Game, dt: Double): Game {

@@ -1,0 +1,26 @@
+THE MODEL: 80393 weights; THE FILE: 323044 bytes, read back the same numbers: True
+A FRAME: 0.492 13.871 -4.948 -11.018 2.978 -3.988 -11.813 -5.787 1.247
+   as the search holds it, the same: True
+no bar given, the search believes under 2.285; no voice map: True; band numbers tried: 1
+PAIRING: accepted True, places found 5 of 5, bands 1.0, a voice map False
+   character 3930  <->  second 166.83
+   character 11749  <->  second 602.70
+   character 19585  <->  second 1039.45
+   character 27409  <->  second 1475.53
+   character 35231  <->  second 1911.96
+TO BOOK  second   20.00: sentence 50, which begins at second 19.84, fit 0.337   (made as sentence 50)
+TO BOOK  second  205.00: sentence 177, which begins at second 204.70, fit 0.254   (made as sentence 177)
+TO BOOK  second  600.00: sentence 449, which begins at second 599.30, fit 0.260   (made as sentence 449)
+TO BOOK  second 1000.00: sentence 724, which begins at second 998.42, fit 0.258   (made as sentence 724)
+TO BOOK  second 1400.00: sentence 1000, which begins at second 1399.72, fit 0.233   (made as sentence 1000)
+TO BOOK  second 1800.00: sentence 1279, which begins at second 1799.76, fit 0.276   (made as sentence 1279)
+TO BOOK  second 2089.20: sentence 1471, which begins at second 2088.42, fit 0.251   (made as sentence 1471)
+TO SOUND sentence   10: not found   (made at nowhere: not read)
+TO SOUND sentence  100: begins at second 93.98, fit 0.240   (made at 94.00)
+TO SOUND sentence  500: begins at second 672.05, fit 0.274   (made at 672.08)
+TO SOUND sentence  900: begins at second 1251.29, fit 0.236   (made at 1251.30)
+TO SOUND sentence 1300: begins at second 1831.53, fit 0.227   (made at 1831.55)
+TO SOUND sentence 1499: not found   (made at 2127.87)
+THE WRONG BOOK: to book at second 1000.00: not found; to sound, sentence 500: not found
+   paired: False, places found 0 of 5
+spent: the voice 1069.6 s, the sound 6688.8 s decoded

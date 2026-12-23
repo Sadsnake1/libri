@@ -136,7 +136,7 @@ fun writeFolderBackup(
     val rebuildable = storage.all(Storage.BOOKS)
         .mapNotNull { b -> (b as? Map<*, *>)?.takeIf { !it.containsKey("coverSet") }?.get("id") as? String }
         .toSet()
-    val bytes = exportLibrary(storage, files, { now }) { store, key -> store == "covers" && key in rebuildable }
+    val bytes = exportLibrary(storage, files, { now }, MAPS_MOST_IN_FOLDER) { store, key -> store == "covers" && key in rebuildable }
     val expected = libraryCount(bytes)
     val name = folderBackupName(now, zone)
     // Not kept, the next try may only come sooner: go on, the backup is what matters.

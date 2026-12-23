@@ -27,6 +27,23 @@ object SyncText {
     fun isNote(types: String?, role: String?): Boolean =
         listOf(types, role).any { words -> words != null && words.split(' ', '\t', '\n').any { it in NOTES } }
 
+    /**
+     * The words of a sentence as `text` holds them, in order: each one's first character and just past its last, two
+     * numbers a word. What stands between two white spaces is a word, so they are as many as the sentence's own.
+     */
+    fun words(text: CharSequence, piece: Piece): IntArray {
+        val out = ArrayList<Int>()
+        var i = piece.start
+        while (i < piece.end) {
+            while (i < piece.end && text[i].isWhitespace()) i++
+            if (i >= piece.end) break
+            out += i
+            while (i < piece.end && !text[i].isWhitespace()) i++
+            out += i
+        }
+        return out.toIntArray()
+    }
+
     fun sentences(text: CharSequence): List<Piece> {
         val out = ArrayList<Piece>()
         var lineStart = 0

@@ -7,7 +7,8 @@ import libri.engine.io.Zip
 object Protection {
     /** Throws a [BookError] of kind Protected when the book cannot be read without a key. */
     fun check(zip: Zip) {
-        if (zip.find("META-INF/rights.xml") != null || zip.find("META-INF/sinf.xml") != null || zip.find("META-INF/license.lcpl") != null) {
+        // A rights.xml alone locks nothing: what is locked is named in encryption.xml.
+        if (zip.find("META-INF/sinf.xml") != null || zip.find("META-INF/license.lcpl") != null) {
             throw BookError(BookError.Kind.Protected, "the book is copy-protected")
         }
         val encryption = zip.read("META-INF/encryption.xml") ?: return

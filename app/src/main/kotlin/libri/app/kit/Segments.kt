@@ -85,6 +85,14 @@ class Segments(context: Context, private val labels: List<String>, spoken: List<
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
+    /** The least width, in px, that holds every option's words (or icon) on one line, with air inside the pill; the shadow's room apart. */
+    fun needs(): Int {
+        words.typeface = context.libri.type.ui(600)
+        words.textSize = wordsSize
+        val widest = if (marks != null) Tokens.dpf(context, ICON_DP) else labels.maxOf { words.measureText(it) }
+        return ceil(childCount * (widest + 2 * Tokens.dpf(context, OPTION_AIR))).toInt() + 2 * inset.toInt()
+    }
+
     /** A second, smaller line under each option's words (the books it shows), or none. */
     fun notes(notes: List<String>) {
         this.notes = notes
@@ -229,5 +237,7 @@ class Segments(context: Context, private val labels: List<String>, spoken: List<
         const val ICON_DP = 22f
         /** The room either side of an option's words, in dp. */
         const val OPTION_SIDE = 6f
+        /** The same where a track may choose how wide it is ([needs]). */
+        const val OPTION_AIR = 9f
     }
 }

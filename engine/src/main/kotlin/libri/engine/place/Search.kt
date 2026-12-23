@@ -10,7 +10,6 @@ import libri.engine.io.BookError
 import libri.engine.util.grown
 import libri.engine.xml.Dom
 import libri.engine.xml.Name
-import java.text.Normalizer
 
 /**
  * Search through a book's text straight from the parsed trees, case and accents not counting ("sa" finds "Să"), across
@@ -110,7 +109,7 @@ class Search(private val book: TextBook, private val entries: List<ContentsEntry
             if (TreeText.isSpace(c)) { space(node, i - a0); continue }
             val f = fold.of(c)
             when {
-                f == Fold.DROP -> if (isMark(c)) addChar(c, node, i - a0) // a mark is shown with its letter, and matched as nothing
+                f == Fold.DROP -> if (Fold.isMark(c)) addChar(c, node, i - a0) // a mark is shown with its letter, and matched as nothing
                 f == Fold.MANY -> { addChar(c, node, i - a0); for (k in fold.many(c)) addHay(k) }
                 f == ' ' -> space(node, i - a0)
                 else -> { addChar(c, node, i - a0); addHay(f) }
@@ -127,9 +126,9 @@ class Search(private val book: TextBook, private val entries: List<ContentsEntry
     /** A block starts or ends here. */
     private fun edge() {
         if (n == 0 || text[n - 1] == '\n') return
-        if (text[n - 1] == ' ') { text[n - 1] = '\n'; hay[m - 1] = APART; return }
+        if (text[n - 1] == ' ') { text[n - 1] = '\n'; hay[m - 1] = Fold.APART; return }
         addChar('\n', -1, 0)
-        addHay(APART)
+        addHay(Fold.APART)
     }
 
     private fun addChar(c: Char, node: Int, offset: Int) {
@@ -165,7 +164,7 @@ class Search(private val book: TextBook, private val entries: List<ContentsEntry
     private fun hit(chapter: Int, dom: Dom, at: Int, length: Int): SearchHit {
         val t0 = hayText[at]
         var t1 = hayText[at + length - 1] + 1
-        while (t1 < n && isMark(text[t1])) t1++ // the marks on the last letter go with it
+        while (t1 < n && Fold.isMark(text[t1])) t1++ // the marks on the last letter go with it
         val from = Place(chapter, textNode[t0], textOffset[t0])
         val to = Place(chapter, textNode[t1 - 1], textOffset[t1 - 1] + 1)
         // The words around, within the paragraph, cut at a space when one is near.
@@ -193,81 +192,8 @@ class Search(private val book: TextBook, private val entries: List<ContentsEntry
         return SearchHit(Cfi.range(from, to, book, dom), chapter, out.toString(), matchStart, matchEnd, fraction, entry)
     }
 
-    /** Case and accents folded away: a char becomes one char, several (ß as ss), or nothing (a mark); kept once worked out. */
-    private class Fold {
-        private val pages = arrayOfNulls<CharArray>(256)
-        private val expanded = HashMap<Char, String>()
-
-        fun of(c: Char): Char {
-            if (c < '\u0080') return if (c in 'A'..'Z') c + 32 else c
-            val page = pages[c.code ushr 8] ?: CharArray(256).also { pages[c.code ushr 8] = it }
-            var f = page[c.code and 0xFF]
-            if (f == UNKNOWN) { f = work(c); page[c.code and 0xFF] = f }
-            return f
-        }
-
-        /** What a char [of] says is [MANY] becomes. */
-        fun many(c: Char): String = expanded[c] ?: ""
-
-        /** A query folded the same way, white space folded to one space and trimmed. */
-        fun query(q: String): CharArray {
-            val out = StringBuilder(q.length)
-            for (c in q) {
-                val f = if (TreeText.isSpace(c)) ' ' else of(c)
-                when (f) {
-                    DROP, APART -> {}
-                    MANY -> out.append(many(c))
-                    ' ' -> if (out.isNotEmpty() && out[out.length - 1] != ' ') out.append(' ')
-                    else -> out.append(f)
-                }
-            }
-            if (out.isNotEmpty() && out[out.length - 1] == ' ') out.setLength(out.length - 1)
-            return out.toString().toCharArray()
-        }
-
-        private fun work(c: Char): Char {
-            when (c) {
-                ' ', ' ', ' ' -> return ' '
-                '­', '​', '‌', '‍', '⁠', '﻿' -> return DROP
-                '‘', '’', '‛', 'ʼ', '′' -> return '\''
-                '“', '”', '„', '‟', '″' -> return '"'
-                '‐', '‑' -> return '-'
-                'ς' -> return 'σ'
-                'ø', 'Ø' -> return 'o'
-                'đ', 'Đ' -> return 'd'
-                'ł', 'Ł' -> return 'l'
-                'ħ', 'Ħ' -> return 'h'
-                'ß', 'ẞ' -> { expanded[c] = "ss"; return MANY }
-            }
-            if (Character.isWhitespace(c)) return ' '
-            if (Character.isSurrogate(c)) return c
-            if (isMark(c)) return DROP
-            val bare = StringBuilder(2)
-            for (d in Normalizer.normalize(c.toString(), Normalizer.Form.NFKD)) if (!isMark(d)) bare.append(Character.toLowerCase(d))
-            return when (bare.length) {
-                0 -> DROP
-                1 -> bare[0].let { if (it == UNKNOWN || it == DROP || it == MANY || it == APART) c else it }
-                else -> { expanded[c] = bare.toString(); MANY }
-            }
-        }
-
-        companion object {
-            const val UNKNOWN = '\u0000'
-            const val DROP = '￿'
-            const val MANY = '￾'
-        }
-    }
-
     private companion object {
         /** How many chars of the paragraph an excerpt shows on each side of a find, at most. */
         const val CONTEXT = 50
-
-        /** Between blocks in the folded text: no query has it, so no find spans two blocks. */
-        const val APART = '\u0001'
-
-        fun isMark(c: Char): Boolean {
-            val type = Character.getType(c)
-            return type == Character.NON_SPACING_MARK.toInt() || type == Character.COMBINING_SPACING_MARK.toInt() || type == Character.ENCLOSING_MARK.toInt()
-        }
     }
 }

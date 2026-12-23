@@ -10,6 +10,7 @@ import libri.engine.io.Paths
 import libri.engine.io.Zip
 import libri.engine.place.Cfi
 import libri.engine.util.Interner
+import libri.engine.util.oneLine
 import libri.engine.xml.Dom
 import libri.engine.xml.Name
 import libri.engine.xml.XmlParser
@@ -31,6 +32,8 @@ class EpubBook(private val zip: Zip, private val names: Interner) : TextBook {
     private val ownContents: List<ContentsEntry>? by lazy { fromNav() ?: fromNcx() }
     private val contentsList: List<ContentsEntry> by lazy { ownContents ?: fromChapters() }
     private var uniqueId = ""
+    /** The first identifier that is a UUID, which Adobe's fonts are scrambled by; empty when there is none. */
+    private var uuid = ""
 
     override val details: BookDetails
 
@@ -64,7 +67,7 @@ class EpubBook(private val zip: Zip, private val names: Interner) : TextBook {
         val bytes = zip.read(path) ?: return null
         return when (fontMethods[path]) {
             FontKeys.IDPF -> FontKeys.idpf(bytes, uniqueId)
-            FontKeys.ADOBE -> FontKeys.adobe(bytes, uniqueId)
+            FontKeys.ADOBE -> FontKeys.adobe(bytes, uuid)
             else -> bytes
         }
     }
@@ -118,7 +121,7 @@ class EpubBook(private val zip: Zip, private val names: Interner) : TextBook {
                     }
                     c = dom.next[c]
                 }
-                val title = if (label > 0) dom.textOf(label) else ownText(dom, li)
+                val title = if (label > 0) dom.titleOf(label) else ownText(dom, li)
                 val href = if (label > 0 && dom.tag[label] == Name.A) dom.attrText(label, Name.HREF) else null
                 val at = out.size
                 if (sub > 0) navList(dom, sub, base, depth + 1, out)
@@ -148,7 +151,7 @@ class EpubBook(private val zip: Zip, private val names: Interner) : TextBook {
                 val content = dom.child(p, Name.CONTENT)
                 val at = out.size
                 ncxPoints(dom, p, base, depth + 1, out, point, label, text)
-                entry(if (t > 0) dom.textOf(t) else if (l > 0) dom.textOf(l) else "", if (content > 0) dom.attrText(content, Name.SRC) else null, base, depth, at, out)
+                entry(if (t > 0) dom.titleOf(t) else if (l > 0) dom.textOf(l) else "", if (content > 0) dom.attrText(content, Name.SRC) else null, base, depth, at, out)
             }
             p = dom.next[p]
         }
@@ -167,7 +170,7 @@ class EpubBook(private val zip: Zip, private val names: Interner) : TextBook {
                 var heading = -1
                 if (body > 0) for (node in body + 1 until dom.size) if (dom.isElement(node) && dom.tag[node] in headings) { heading = node; break }
                 // Only a heading: a chapter's <title> is too often the book's own, a file name or "Unknown".
-                if (heading > 0) title = clean(dom.textOf(heading))
+                if (heading > 0) title = oneLine(dom.titleOf(heading))
             }
             out.add(ContentsEntry(title, c, null, 0))
         }
@@ -184,7 +187,7 @@ class EpubBook(private val zip: Zip, private val names: Interner) : TextBook {
         if (href != null) {
             val hash = href.indexOf('#')
             val file = if (hash >= 0) href.substring(0, hash) else href
-            chapter = chapterOf(if (file.isEmpty()) base else Paths.resolve(base, Paths.percentDecode(file)))
+            chapter = chapterOf(if (file.isEmpty()) base else Paths.resolve(base, file))
             if (hash >= 0) fragment = Paths.percentDecode(href.substring(hash + 1)).ifEmpty { null }
         }
         if (chapter < 0) {
@@ -192,7 +195,7 @@ class EpubBook(private val zip: Zip, private val names: Interner) : TextBook {
             chapter = out[at].chapter
             fragment = out[at].fragment
         }
-        out.add(at, ContentsEntry(clean(title), chapter, fragment, depth))
+        out.add(at, ContentsEntry(oneLine(title), chapter, fragment, depth))
     }
 
     /** The text directly inside an element, not inside its children. */
@@ -207,16 +210,6 @@ class EpubBook(private val zip: Zip, private val names: Interner) : TextBook {
         var n = node
         while (n > ancestor) n = dom.parent[n]
         return n == ancestor
-    }
-
-    /** Runs of white space as one space, none at either end. */
-    private fun clean(text: String): String {
-        val out = StringBuilder(text.length)
-        for (c in text) {
-            if (c <= ' ') { if (out.isNotEmpty() && out[out.length - 1] != ' ') out.append(' ') } else out.append(c)
-        }
-        if (out.isNotEmpty() && out[out.length - 1] == ' ') out.setLength(out.length - 1)
-        return out.toString()
     }
 
     private fun readPackage(pkg: Dom): BookDetails {
@@ -244,7 +237,7 @@ class EpubBook(private val zip: Zip, private val names: Interner) : TextBook {
                 itemName -> {
                     val id = pkg.attrText(node, Name.ID) ?: continue
                     val href = pkg.attrText(node, Name.HREF) ?: continue
-                    val item = Item(Paths.resolve(packagePath, Paths.percentDecode(href)), pkg.attrText(node, Name.MEDIA_TYPE) ?: "", pkg.attrText(node, Name.PROPERTIES) ?: "")
+                    val item = Item(Paths.resolve(packagePath, href), pkg.attrText(node, Name.MEDIA_TYPE) ?: "", pkg.attrText(node, Name.PROPERTIES) ?: "")
                     items[id] = item
                     val properties = item.properties.split(' ')
                     if ("cover-image" in properties) coverPath = item.path
@@ -258,11 +251,12 @@ class EpubBook(private val zip: Zip, private val names: Interner) : TextBook {
                 identifierName -> {
                     val id = pkg.textOf(node).trim()
                     if (identifier.isEmpty()) identifier = id
+                    if (uuid.isEmpty() && FontKeys.uuid(id) != null) uuid = id
                     if (uniqueId.isEmpty() || (uniqueName != null && pkg.attrText(node, Name.ID) == uniqueName)) uniqueId = id
                 }
                 packageName -> uniqueName = pkg.attrText(node, names.intern("unique-identifier"))
                 referenceName -> if (guideCover == null && pkg.attrText(node, Name.TYPE).equals("cover", ignoreCase = true))
-                    pkg.attrText(node, Name.HREF)?.let { guideCover = Paths.resolve(packagePath, Paths.percentDecode(it.substringBefore('#'))) }
+                    pkg.attrText(node, Name.HREF)?.let { guideCover = Paths.resolve(packagePath, it.substringBefore('#')) }
             }
         }
         if (coverPath == null && coverId != null) coverPath = items[coverId]?.path

@@ -52,7 +52,7 @@ object HiddenNotes {
             val href = dom.attrText(node, Name.HREF) ?: continue
             val at = href.indexOf('#')
             if (at < 0 || at == href.length - 1) continue
-            if (at > 0 && Paths.resolve(path, Paths.percentDecode(href.substring(0, at))) != path) continue
+            if (at > 0 && Paths.resolve(path, href.substring(0, at)) != path) continue
             out += href.substring(at + 1)
         }
         return out

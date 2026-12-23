@@ -61,7 +61,7 @@ internal fun PageView.drawCurl(canvas: Canvas, c: PageCurl) {
     }
     canvas.save()
     mirrorCurl(canvas)
-    c.draw(canvas, s, content, width, height, pageColor(), darkPage())
+    c.draw(canvas, s, content, width, height, pageColor(), if (flat) null else paper.mesh, darkPage())
     canvas.restore()
 }
 

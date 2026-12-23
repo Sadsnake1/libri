@@ -131,6 +131,79 @@ class SyncSearchTest {
         assertEquals(1251.28, jump.toAudio(900)!!.start, 0.05)
     }
 
+    /**
+     * The reference's model_check (its expected output in model_check.txt): the search with a model in front of the laying,
+     * made in code ([MadeNet]). The same places, sentences, starts, fits and misses; no voice map and one band number, even
+     * given others; the wrong book refused. What a jump kept of a search with no model is not taken by one with it.
+     */
+    @Test fun withAModelMatchesTheReferences() {
+        val made = MADE
+        val sound = sound(made.pcm)
+        val net = MadeNet.net()
+        val voice = SyncVoice { text -> sentence(text.substring(1, 6).toLong(), 1.0) }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+        val parallel = libri.core.sync.SyncParallel { count, task -> (0 until count).map { i -> pool.submit { task(i) } }.forEach { it.get() } }
+        val e = libri.core.sync.Features.energies(made.pcm.copyOfRange(600 * 16000, 660 * 16000), libri.core.sync.Features.bank(1.0))
+        val frame = doubleArrayOf(0.492, 13.871, -4.948, -11.018, 2.978, -3.988, -11.813, -5.787, 1.247)
+        val through = net.through(e)
+        for (k in 0 until 9) assertEquals("the frame, number $k", frame[k], through.v[1500 * 9 + k].toDouble(), 0.001)
+
+        assertEquals("its own bar", libri.core.sync.SYNC_MODEL_BAR, Search(made.sentences, voice, sound, model = net, voiceMap = FloatArray(81), alpha = 1.2).bar, 0.0)
+        val s = Search(made.sentences, voice, sound, bar = 0.6, model = net, parallel = parallel, alpha = 1.2)
+        val p = s.pair(last = 1.2)
+        assertTrue(p.accepted)
+        assertEquals(5, p.found)
+        assertEquals(1.0, p.alpha, 0.0)
+        assertEquals("one band number tried", setOf(1.0), p.fits.keys)
+        assertNull(p.voiceMap)
+        val expected = listOf(3930.0 to 166.83, 11749.0 to 602.70, 19585.0 to 1039.45, 27409.0 to 1475.53, 35231.0 to 1911.96)
+        assertEquals(expected.size, s.known.a.size)
+        for ((i, x) in expected.withIndex()) {
+            assertEquals("place $i, its character", x.first, s.known.a[i].ch, 1.0)
+            assertEquals("place $i, its second", x.second, s.known.a[i].t, 0.1)
+        }
+        val places = s.known.a.toList()
+        val toBook = listOf(Triple(20.0, 50 to 19.84, 0.337), Triple(205.0, 177 to 204.70, 0.254), Triple(600.0, 449 to 599.30, 0.260), Triple(1000.0, 724 to 998.42, 0.258),
+            Triple(1400.0, 1000 to 1399.72, 0.233), Triple(1800.0, 1279 to 1799.76, 0.276), Triple(s.dur - 40.0, 1471 to 2088.42, 0.251))
+        for ((t, x, fit) in toBook) {
+            val r = s.toBook(t)
+            s.forget()
+            assertNotNull("to the book at $t", r)
+            assertEquals("to the book at $t", x.first, r!!.sentence)
+            assertEquals("to the book at $t, its start", x.second, r.start!!, 0.1)
+            assertEquals("to the book at $t, its fit", fit, r.fit, 0.02)
+        }
+        s.known.a = places
+        for ((sentence, x) in listOf(10 to null, 100 to (93.98 to 0.240), 500 to (672.05 to 0.274), 900 to (1251.29 to 0.236), 1300 to (1831.53 to 0.227), 1499 to null)) {
+            val r = s.toAudio(sentence)
+            s.forget()
+            if (x == null) { assertNull("to the sound, sentence $sentence", r); continue }
+            assertEquals("to the sound, sentence $sentence", x.first, r!!.start, 0.1)
+            assertEquals("to the sound, sentence $sentence, its fit", x.second, r.fit, 0.02)
+        }
+        assertEquals(1069.6, s.voiceS, 0.05)
+        assertEquals(6688.8, s.soundS, 0.05)
+        val other = SyncVoice { text -> sentence(5000 + text.substring(1, 6).toLong(), 1.0) }
+        val wrong = Search(made.sentences, other, sound, places = places, bar = 0.6, model = net)
+        assertNull(wrong.toBook(1000.0))
+        assertNull(wrong.toAudio(500))
+        val refused = Search(made.sentences, other, sound, bar = 0.6, model = net, parallel = parallel).pair()
+        assertFalse(refused.accepted)
+        assertEquals(0, refused.found)
+
+        // A jump's work goes on to the next jump through the same model, and to no other.
+        val before = Search(made.sentences, voice, sound, places = places, bar = 0.6, model = net)
+        val at = before.toAudio(900)!!.start
+        val next = Search(made.sentences, voice, sound, places = places, bar = 0.6, model = net, kept = before.work())
+        assertEquals(at, next.toAudio(900)!!.start, 0.0)
+        assertEquals("nothing read again", 0.0, next.voiceS, 0.0)
+        assertEquals("nothing decoded again", 0.0, next.soundS, 0.0)
+        val today = Search(made.sentences, voice, sound, places = places, bar = 0.6, mapBar = null, kept = before.work())
+        assertEquals(1251.28, today.toAudio(900)!!.start, 0.05)
+        assertTrue("read by itself", today.voiceS > 0.0 && today.soundS > 0.0)
+        pool.shutdown()
+    }
+
     /** The map's solve is numpy's: A X = B for a made system, A with a small pivot first so the rows must be swapped. */
     @Test fun theVoiceMapsSolveSwapsRows() {
         val a = doubleArrayOf(1e-9, 2.0, 3.0, 4.0)

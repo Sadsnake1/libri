@@ -1,13 +1,18 @@
 package libri.engine
 
+import java.io.ByteArrayOutputStream
+import java.io.File
+import libri.engine.epub.EpubBook
 import libri.engine.io.ArraySource
 import libri.engine.io.BookError
 import libri.engine.io.ChannelSource
 import libri.engine.io.Decode
 import libri.engine.io.Paths
 import libri.engine.io.Zip
+import libri.engine.pages.Comic
 import libri.engine.render.PictureProbe
 import libri.engine.util.Interner
+import libri.engine.xml.Name
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,8 +21,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
-import java.io.ByteArrayOutputStream
-import java.io.File
 
 class IoTest {
     // A file written over in place while it is open (a sync tool writing into the same file): the source still says the
@@ -171,5 +174,33 @@ class IoTest {
         }
         // Not a picture: no size.
         assertFalse(PictureProbe.size("plain words, not a picture".toByteArray(), size))
+    }
+
+    /** The review's F: a `#` in a file's name is a character of it, not a link's fragment. */
+    @Test fun aNameWithANumberSignIsItsOwn() {
+        val page = OtherBooks.png(30, 40)
+        for (names in listOf(listOf("Night Owl #1/001.jpg", "Night Owl #1/002.jpg"), listOf("Night Owl #1.jpg", "Night Owl #2.jpg"))) {
+            val comic = ArraySource(Books.zip(names.associateWith { page })).let { Comic(it, Zip(it)) }
+            assertEquals(names, comic.pages.map { it.name })
+        }
+        assertEquals("a/b#2.xhtml", Paths.clean("./a\\b#2.xhtml"))
+        assertEquals("text/part#1.xhtml", Paths.resolve("text/nav.xhtml", "part%231.xhtml#top"))
+        assertEquals("a 100%.xhtml", Paths.resolve("", "a%20100%25.xhtml"))
+        val items = "<item id=\"p1\" href=\"text/part%231.xhtml\" media-type=\"application/xhtml+xml\"/><item id=\"p2\" href=\"text/part%232.xhtml\" media-type=\"application/xhtml+xml\"/>"
+        val epub = Books.epub(listOf("<p>front</p>"), items = items, spine = "<itemref idref=\"p1\"/><itemref idref=\"p2\"/>",
+            extra = mapOf("OEBPS/text/part#1.xhtml" to Books.chapter("<p>one</p>").toByteArray(), "OEBPS/text/part#2.xhtml" to Books.chapter("<p>two</p>").toByteArray()))
+        val book = EpubBook(Zip(ArraySource(epub)), Name.interner())
+        assertEquals(listOf(true, true), listOf("one", "two").mapIndexed { i, w -> w in String(book.chapterBytes(i)) })
+        assertEquals(1, book.chapterOf(Paths.resolve("OEBPS/text/part#1.xhtml", "part%232.xhtml")))
+    }
+
+    /** The review's H: "utf-16" said over a file of single bytes. */
+    @Test fun aFileThatSaysUtf16AndIsNotIsReadAsUtf8() {
+        for (name in listOf("utf-16", "UTF-16LE", "utf-32")) {
+            val text = Decode.text("<?xml version=\"1.0\" encoding=\"$name\"?><p>Țară</p>".toByteArray())
+            assertTrue(name, "Țară" in String(text.chars, 0, text.length))
+        }
+        val real = Decode.text("\uFEFF<?xml version=\"1.0\" encoding=\"utf-16\"?><p>Țară</p>".toByteArray(Charsets.UTF_16LE))
+        assertTrue("one that is", "Țară" in String(real.chars, 0, real.length))
     }
 }

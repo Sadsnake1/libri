@@ -33,7 +33,6 @@ import kotlin.system.exitProcess
  *   search <book> <words…>                     times the reader's search of the whole book
  *   info   <book>                              prints its details and contents list
  *   sweep  <folder>                            every book in it at two page sizes: what it costs, what went odd, failed or was slowest, by counts only (Sweep)
- *   height <tile.png> <dx> <dy> <lit> <flat> <height.png> [relit.png]   a paper's height from its lit tile (Heighten)
  *
  * The page is 390 × 844 px with a 335.4375 × 748 text area at 3× unless LIBRI_PAGE says otherwise
  * ("width,height,textWidth,textHeight,scale,fontSize"). LIBRI_FONT names the reading font file (else the shipped Literata);
@@ -61,7 +60,6 @@ fun main(args: Array<String>) {
         return BookSession(TextBooks.open(ChannelSource.of(File(args[1])), names), names, text, text, "serif", hyphens)
             .also { it.firstFitOnly = System.getenv("LIBRI_FIRST_FIT") == "1" }
     }
-    if (args[0] == "height") { Heighten.run(args); return }
     when (args[0]) {
         "render" -> {
             val text = AwtText(font)

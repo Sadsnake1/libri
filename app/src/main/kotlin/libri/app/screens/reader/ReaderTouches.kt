@@ -19,6 +19,8 @@ internal class ReaderTouches(private val screen: ReaderScreen) : Gestures.Listen
         screen.selection.tap(x, y) { if (screen.pages?.wordless != false || !screen.pictures.openPictureAt(x, y)) tapZone(x, y) }
     }
 
+    override fun onMenu() = screen.showBars(true)
+
     private fun tapZone(x: Float, y: Float) {
         if (screen.bars.shown || screen.selection.active) return
         val s = screen.app.settings
@@ -86,11 +88,13 @@ internal class ReaderTouches(private val screen: ReaderScreen) : Gestures.Listen
     override fun onPan(dx: Float, dy: Float) {
         if (screen.selection.active) screen.selection.end()
         // E-ink: the text does not follow the finger; the drag, when it ends, moves it a screenful.
+        screen.listening.looked()
         if (Tokens.still) { stillDrag += dy; return }
         screen.page.pan(dy)
     }
 
     override fun onPanEnd(vx: Float, vy: Float) {
+        screen.listening.lifted()
         if (Tokens.still) {
             val way = stillTurn(stillDrag, screen.density)
             if (way != 0) screen.page.turn(way)

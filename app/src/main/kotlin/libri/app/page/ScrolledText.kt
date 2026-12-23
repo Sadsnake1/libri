@@ -56,6 +56,9 @@ internal class ScrolledText(private val view: PageView) {
 
     fun landing(): Float = model.landing()
 
+    /** Clips to the window the text is seen through. */
+    fun clipWindow(c: Canvas, w: Float) { c.clipRect(0f, scrollTop, w, scrollTop + model.seenFoot()) }
+
     /** Clips the next page coming in with a turn that lands it [landing] px up. */
     fun clipLanding(c: Canvas, landing: Float, w: Float) {
         c.clipRect(-w, scrollTop, 2 * w, scrollTop + model.pageHeight(1) - landing)
@@ -67,6 +70,13 @@ internal class ScrolledText(private val view: PageView) {
         if (!model.drag(dy)) return false
         if (model.pull > 0f && !wasPulled) startPull()
         if (model.pull > 0f) { view.removeCallbacks(springStep); spring = 0f }
+        moved()
+        return true
+    }
+
+    /** The text moved `dy` px by the voice it follows, never pulled past a chapter's end; false when it did not move. */
+    fun follow(dy: Float): Boolean {
+        if (!model.scrollBy(dy)) return false
         moved()
         return true
     }

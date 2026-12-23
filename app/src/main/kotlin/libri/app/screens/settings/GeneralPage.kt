@@ -13,7 +13,7 @@ import libri.core.reader.Orientation
 import libri.core.reader.withStillScreen
 
 /**
- * General: keeping the screen on, E-ink and how it turns, then what turns a book's pages. How the pages move is in Aa ›
+ * General: keeping the screen on, E-ink and how it turns, then what turns a book's pages and what listening in one marks. How the pages move is in Aa ›
  * Navigation. On a screen 600 dp wide or more Android 16 ignores an app's orientation lock, so that row only says so.
  */
 class GeneralPage : SettingsPage(Strings.Settings.GENERAL) {
@@ -48,7 +48,7 @@ class GeneralPage : SettingsPage(Strings.Settings.GENERAL) {
         turning(context)
     }
 
-    /** What turns the pages. */
+    /** What turns the pages, then what listening in a book marks. */
     private fun turning(context: Context) {
         val w = Strings.Settings
         heading(w.TURN_WITH)

@@ -34,8 +34,6 @@ enum class Icon(val res: Int) {
     Link(R.drawable.ic_link),
     /** Libri's own: an open link, for Unpair. */
     Unlink(R.drawable.ic_unlink_2),
-    /** Libri's own: a target, for Go to where you listened or read. */
-    Target(R.drawable.ic_libri_target),
     Play(R.drawable.ic_play), Pause(R.drawable.ic_pause),
     Sleep(R.drawable.ic_moon),
     /** The player's sleep timer: Lucide's moon with three z's in its hollow, Libri's own. */
@@ -46,6 +44,8 @@ enum class Icon(val res: Int) {
     Unrate(R.drawable.ic_star_off), Trash(R.drawable.ic_trash_2),
     Folder(R.drawable.ic_folder), FolderAdd(R.drawable.ic_folder_plus), FileAdd(R.drawable.ic_file_plus), Export(R.drawable.ic_file_up),
     Backup(R.drawable.ic_save), Refresh(R.drawable.ic_rotate_cw), Undo(R.drawable.ic_undo_2),
+    /** The mini player's: a sentence back, and on. */
+    CornerLeft(R.drawable.ic_corner_up_left), CornerRight(R.drawable.ic_corner_up_right),
     Image(R.drawable.ic_image), Calendar(R.drawable.ic_calendar), Download(R.drawable.ic_download),
     Info(R.drawable.ic_info), Done(R.drawable.ic_circle_check), Support(R.drawable.ic_coffee),
     /** Lucide's eye-closed, for About's Privacy. */

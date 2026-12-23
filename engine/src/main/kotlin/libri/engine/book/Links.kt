@@ -34,7 +34,7 @@ internal object Links {
         val hash = t.indexOf('#')
         val path = if (hash >= 0) t.substring(0, hash) else t
         val fragment = if (hash >= 0) Paths.percentDecode(t.substring(hash + 1)).ifEmpty { null } else null
-        val to = if (path.isEmpty()) chapter else book.chapterOf(Paths.resolve(book.chapterPath(chapter), Paths.percentDecode(path)))
+        val to = if (path.isEmpty()) chapter else book.chapterOf(Paths.resolve(book.chapterPath(chapter), path))
         return Target(to, fragment)
     }
 

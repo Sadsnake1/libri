@@ -24,6 +24,7 @@ import libri.core.game.FIELD_H
 import libri.core.game.Game
 import libri.core.game.GamePhase
 import libri.core.game.fitField
+import libri.core.game.hold as keepJumping
 import libri.core.game.newGame
 import libri.core.game.scoreOf
 import libri.core.game.step
@@ -57,12 +58,10 @@ class GameView(context: Context, private val best: () -> Int, private val saveBe
         }
     var onBack: () -> Unit = {}
 
-    /** Whether a docked pairing card stands at the cover's foot, over the game: the shelf then stands above it. */
-    var cardOver: () -> Boolean = { false }
-
-    /** The room the field was last fitted with, in px ([underRoom]). */
-    private var roomNow = 0
     val open: Boolean get() = showing
+
+    /** Open with no run begun since. */
+    val idle: Boolean get() = game?.phase == GamePhase.READY
 
     private var showing = false
     private var game: Game? = null
@@ -72,6 +71,8 @@ class GameView(context: Context, private val best: () -> Int, private val saveBe
 
     /** The app went to the background mid-run: the picture holds until the next tap. */
     private var held = false
+    /** When the finger that jumps went down, in the frame clock's time; 0 with none down. */
+    private var pressedAt = 0L
     private var unit = 1
     private var look = RunLook(ink = Color.BLACK, paper = Color.WHITE, gray = Color.LTGRAY, line = Color.GRAY)
     private var calm = false
@@ -121,8 +122,17 @@ class GameView(context: Context, private val best: () -> Int, private val saveBe
         game = null
         held = false
         backDown = false
+        release()
         stopLoop()
     }
+
+    /** A finger went down to jump: a tap, and held, he goes on jumping until [release]. */
+    fun press() {
+        pressedAt = System.nanoTime()
+        jump()
+    }
+
+    fun release() { pressedAt = 0L }
 
     /** A tap: starts a run, jumps, starts the next after a hit, or carries on after the app was away. */
     fun jump() {
@@ -146,6 +156,7 @@ class GameView(context: Context, private val best: () -> Int, private val saveBe
     fun hold() {
         if (!showing) return
         if (game?.phase == GamePhase.RUNNING) held = true
+        release()
         stopLoop()
     }
 
@@ -169,14 +180,10 @@ class GameView(context: Context, private val best: () -> Int, private val saveBe
         calm = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
     }
 
-    /** Room kept free at the view's foot, in px, while a docked pairing card stands there; none otherwise. */
-    private val underRoom: Int get() = if (cardOver()) Tokens.dp(context, UNDER_DP) else 0
-
-    /** The field as big as the view above [underRoom], a whole number of device pixels to a unit. */
+    /** The field as big as the view, a whole number of device pixels to a unit. */
     private fun fitCanvas() {
         if (width == 0 || height == 0) return
-        roomNow = underRoom
-        val field = fitField(width, maxOf(1, height - roomNow))
+        val field = fitField(width, height)
         unit = field.unit
         val g = game
         if (g != null && g.fieldW != field.fieldW) game = g.copy(fieldW = field.fieldW)
@@ -214,7 +221,7 @@ class GameView(context: Context, private val best: () -> Int, private val saveBe
         }
         val dt = if (lastFrameAt != 0L) min(0.05, (now - lastFrameAt) / 1e9) else 0.0
         lastFrameAt = now
-        val next = step(g, dt)
+        val next = step(if (pressedAt != 0L && now - pressedAt > HOLD_NS) keepJumping(g) else g, dt)
         game = next
         if (g.phase == GamePhase.RUNNING && next.phase == GamePhase.OVER) {
             keepBest(next)
@@ -254,9 +261,7 @@ class GameView(context: Context, private val best: () -> Int, private val saveBe
     override fun onDraw(canvas: Canvas) {
         val g = game ?: last ?: return
         if (width == 0 || height == 0) return
-        // A card docked or gone since: the field fitted again above it, or down to the foot.
-        if (underRoom != roomNow) fitCanvas()
-        painter.paintRunLibriRun(canvas, g, look, unit, width, height, calm, roomNow)
+        painter.paintRunLibriRun(canvas, g, look, unit, width, height, calm)
         drawMiniCover(canvas)
         val p = context.libri.palette
         val d = resources.displayMetrics.density
@@ -305,14 +310,15 @@ class GameView(context: Context, private val best: () -> Int, private val saveBe
                 // Nothing scrolls or zooms under the game.
                 parent?.requestDisallowInterceptTouchEvent(true)
                 backDown = inBack(event.x, event.y)
-                if (!backDown) jump()
+                if (!backDown) press()
             }
             MotionEvent.ACTION_UP -> {
                 val back = backDown && inBack(event.x, event.y)
                 backDown = false
+                release()
                 if (back) onBack()
             }
-            MotionEvent.ACTION_CANCEL -> backDown = false
+            MotionEvent.ACTION_CANCEL -> { backDown = false; release() }
         }
         return true
     }
@@ -335,8 +341,8 @@ class GameView(context: Context, private val best: () -> Int, private val saveBe
     private companion object {
         /** The small cover's outline by night: white at 14%. */
         val NIGHT_RING = Color.argb(36, 255, 255, 255)
-        /** [underRoom] in dp: the short card's 60 to 68 and the 8 it stands above the edge, less what it may hide of the paper. */
-        const val UNDER_DP = 64f
+        /** From here a press is held, not a tap: less than a jump takes, so the next follows the first. */
+        const val HOLD_NS = 250_000_000L
 
         /** The ink's share in the books' gray and in their faint page lines. */
         const val GRAY_SHARE = 0.17

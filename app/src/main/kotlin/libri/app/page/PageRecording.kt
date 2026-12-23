@@ -145,9 +145,13 @@ internal fun PageView.drawMarks(c: Canvas, offset: Int) {
     }
     if (offset != 0 || outlineRects.size < 4) return
     outlinePaint.color = outlineColor
-    outlinePaint.strokeWidth = 2f * d
+    outlinePaint.strokeWidth = (if (outlineUnder) PageView.LINE_THICK else 2f) * d
     val pad = 1.5f * d
     for (i in 0 until outlineRects.size / 4) {
+        if (outlineUnder) {
+            c.drawLine(outlineRects[i * 4], outlineRects[i * 4 + 3], outlineRects[i * 4 + 2], outlineRects[i * 4 + 3], outlinePaint)
+            continue
+        }
         c.drawRect(outlineRects[i * 4] - pad, outlineRects[i * 4 + 1], outlineRects[i * 4 + 2] + pad, outlineRects[i * 4 + 3], outlinePaint)
     }
 }

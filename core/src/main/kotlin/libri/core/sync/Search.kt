@@ -16,6 +16,10 @@ import kotlin.math.abs
 
 private const val FPS = Features.FPS
 const val SYNC_BAR = 2.80                    // a fit under this is believed
+/** With a model in front of the laying ([Net]) a fit under this is believed; it goes with that model's weights (phone_search's MODEL_BAR). */
+const val SYNC_MODEL_BAR = 2.285
+/** Seconds of sound more, each side of a stretch, that go through the model with it, for the half minute its mean is taken over. */
+private const val MODEL_SIDE = 15.0
 private const val HOP_S = 10.0               // windows of sound stand 10 s apart
 private const val BEST = 6                   // full layings after the cheap first look
 internal const val NARROW = 180.0             // every search starts 3 minutes each side
@@ -51,9 +55,11 @@ class Search(
     private var voice: SyncVoice,
     private val sound: SyncSound,
     places: List<Known.Place> = emptyList(),
-    var alpha: Double = 1.0,
+    alpha: Double = 1.0,
     var cps: Double = SYNC_CPS,
-    bar: Double = SYNC_BAR,
+    /** The model both sides pass through; null: today's nine numbers. With one there is no voice map and one band number, 1. */
+    private val model: Net? = null,
+    bar: Double = if (model == null) SYNC_BAR else SYNC_MODEL_BAR,
     private val cancelled: () -> Boolean = { false },
     private val parallel: SyncParallel = SyncParallel.ONE_BY_ONE,
     private val doing: (SyncPart) -> Unit = {},
@@ -61,16 +67,22 @@ class Search(
     wholeChars: Double? = null,
     private val outOfTime: () -> Boolean = { false },
     private val others: List<SyncVoice> = emptyList(),
-    private val mapBar: Double? = SYNC_MAP_BAR,
+    mapBar: Double? = SYNC_MAP_BAR,
     voiceMap: FloatArray? = null,
     /** What the jump before read and decoded, for a jump of the same pair ([work]); null: nothing held. */
     private val kept: Work? = null,
 ) {
+    /** The band number the voice is read by; always 1 with a model. */
+    var alpha: Double = if (model == null) alpha else 1.0
+    /** The band numbers tried for a narrator: with a model, none but 1. */
+    private val alphas = if (model == null) ALPHAS else doubleArrayOf(1.0)
+    private val mapBar: Double? = if (model == null) mapBar else null
     /** Learned at pairing's first place or given for a jump (phone_search's voice_map); always null with no `mapBar`. */
-    var voiceMap: FloatArray? = if (mapBar != null) voiceMap else null
+    var voiceMap: FloatArray? = if (this.mapBar != null) voiceMap else null
         private set(v) { field = v; layings.clear() }
     /** `mapBar` once a voice map is known, else the one given. */
-    private var bar: Double = if (this.voiceMap != null && mapBar != null) mapBar else bar
+    var bar: Double = if (this.voiceMap != null && mapBar != null) mapBar else bar
+        private set
 
     val dur: Double = sound.samples / 16000.0
     /** Where each sentence begins, in characters; the last, the whole text's length. */
@@ -85,8 +97,13 @@ class Search(
     var voiceNs = 0L
     var soundNs = 0L
     var layNs = 0L
+    /** Of [layNs], the time the model took, and the seconds of sound and voice that went through it. */
+    var modelNs = 0L
+        private set
+    var modelS = 0.0
+        private set
 
-    /** A sentence read: its features by band number, and its samples while another band number may be asked for. */
+    /** A sentence read: its features by band number (with a model its band energies, what the model is given), and its samples while another band number may be asked for. */
     internal class Spoken(var x: ShortArray?) {
         val f = HashMap<Double, Frames>()
     }
@@ -101,6 +118,7 @@ class Search(
         private set
     /** While pairing: a sentence's features are made by every band number at once, from one transform of its sound. */
     private var everyBand = false
+    /** A stretch of sound, seconds lo to hi: its band energies, or with a model the nine numbers it gave, from second lo. */
     internal class Held(val lo: Double, val hi: Double, val e: Frames)
 
     /** A reading of the voice: which voice, its sentences [i0, i1), and the band number its features were made by. */
@@ -114,19 +132,19 @@ class Search(
      * is kept only under the bar, where a look reads it. Let go with the voice map's change and at [forget].
      */
     private val layings = HashMap<LaidKey, Laying.Result>()
-    private val held = ArrayList<Held>().also { h -> kept?.let { h += it.held } }
+    private val held = ArrayList<Held>().also { h -> kept?.takeIf { it.model === model }?.let { h += it.held } }
     /** The stretches handed on by [kept], and those of them this search used: only those used are handed on again. */
-    private val inherited: Set<Held> = kept?.held?.toHashSet() ?: emptySet()
+    private val inherited: Set<Held> = held.toHashSet()
     private val used = HashSet<Held>()
 
     /**
      * What a jump read and decoded, kept for the next jump of the same pair while it is open: each sentence the voice
      * read, by its words (the next jump's window may begin elsewhere), as its features by band number `alpha` (a search
-     * by another takes none of them), and the stretch of sound its narrow look decoded, by its seconds. A jump given it
+     * by another, or through another model, takes none of them), and the stretch of sound its narrow look decoded, by its seconds. A jump given it
      * reads and decodes only what it lacks, and lands where a new search lands. Its review of 20 December (3.5): about
      * 14 MB after a jump that found nothing, when it kept the voice's samples and every stretch; under 2 MB now.
      */
-    class Work internal constructor(internal val spoken: Map<String, Spoken>, internal val held: List<Held>, internal val alpha: Double)
+    class Work internal constructor(internal val spoken: Map<String, Spoken>, internal val held: List<Held>, internal val alpha: Double, internal val model: Net?)
 
     /** The second the search's first look stood round, for [work]: NaN before it. */
     private var firstAt = Double.NaN
@@ -140,7 +158,7 @@ class Search(
         val byWords = HashMap<String, Spoken>()
         for ((i, s) in spoken) s.f[alpha]?.let { f -> byWords[sentences[i]] = Spoken(null).also { it.f[alpha] = f } }
         val near = held.filter { (it !in inherited || it in used) && it.lo <= firstAt && firstAt <= it.hi && it.hi - it.lo <= 2 * (NARROW + 15.0) + 1e-6 }
-        return Work(byWords, near.filter { h -> near.none { o -> o !== h && o.lo <= h.lo && h.hi <= o.hi } }, alpha)
+        return Work(byWords, near.filter { h -> near.none { o -> o !== h && o.lo <= h.lo && h.hi <= o.hi } }, alpha, model)
     }
     private val plain = Features.bank(1.0)
     /** The search thread's own laying, kept for its buffers until [forget]. */
@@ -196,7 +214,7 @@ class Search(
         val starts = IntArray(i1 - i0)
         var at = 0
         for (i in i0 until i1) {
-            val x = spoken[i] ?: kept?.takeIf { it.alpha == alpha }?.spoken?.get(sentences[i])?.also { spoken[i] = it } ?: run {
+            val x = spoken[i] ?: kept?.takeIf { it.alpha == alpha && it.model === model }?.spoken?.get(sentences[i])?.also { spoken[i] = it } ?: run {
                 check()
                 turnTo(SyncPart.VOICE)
                 val t0 = System.nanoTime()
@@ -213,7 +231,22 @@ class Search(
             out += f
         }
         if (voiceS > 20.0) cps = readChars / voiceS
-        return Minute(Frames.join(out, Features.NCEP), i0, starts, Read(voice, i0, i1, alpha))
+        // The model sees the reading as one stretch, so a sentence's first frames are seen with the last of the one before.
+        val r = if (model == null) Frames.join(out, Features.NCEP) else through(Frames.join(out, Features.NMEL))
+        return Minute(r, i0, starts, Read(voice, i0, i1, alpha))
+    }
+
+    /** Through the model, its time with the layings'. */
+    private fun through(e: Frames): Frames {
+        check()
+        turnTo(SyncPart.LAYING)
+        val t0 = System.nanoTime()
+        try { return model!!.through(e, parallel) } finally {
+            val took = System.nanoTime() - t0
+            layNs += took
+            modelNs += took
+            modelS += e.n.toDouble() / FPS
+        }
     }
 
     /**
@@ -223,12 +256,18 @@ class Search(
     private fun features(s: Spoken): Frames {
         val x = s.x ?: throw IllegalStateException("a band number pairing does not use")
         val none = x.size < Features.WIN
+        if (model != null) {
+            val e = Features.energies(x, plain)
+            s.f[alpha] = e
+            if (everyBand) s.x = null
+            return e
+        }
         if (!everyBand) {
             val f = if (none) Frames(0, Features.NCEP, FloatArray(0)) else Features.feats(Features.energies(x, Features.bank(alpha)))
             s.f[alpha] = f
             return f
         }
-        val by = (ALPHAS.toList() + alpha).distinct()
+        val by = (alphas.toList() + alpha).distinct()
         val e = if (none) null else Features.energies(x, by.map { Features.bank(it) })
         for ((k, a) in by.withIndex()) s.f[a] = if (e != null) Features.feats(e[k]) else Frames(0, Features.NCEP, FloatArray(0))
         s.x = null
@@ -237,13 +276,19 @@ class Search(
 
     // ---- the sound
 
-    /** The band energies of the sound from lo to hi seconds, decoding only what is not held yet. */
+    /**
+     * The sound from lo to hi seconds, decoding only what is not held yet: its band energies, or with a model its nine
+     * numbers, [MODEL_SIDE] more decoded each side and the stretch passed through once, every window cut from that.
+     */
     private fun hold(lo0: Double, hi0: Double): Held {
         val lo = maxOf(0.0, lo0)
         val hi = minOf(dur, hi0)
         for (h in held) if (h.lo <= lo && hi <= h.hi) { if (h in inherited) used += h; return h }
-        val from = (lo * 16000).toLong()
-        val to = (hi * 16000).toLong()
+        val side = if (model == null) 0.0 else MODEL_SIDE
+        val lo1 = maxOf(0.0, lo - side)
+        val hi1 = minOf(dur, hi + side)
+        val from = (lo1 * 16000).toLong()
+        val to = (hi1 * 16000).toLong()
         // Readied as a whole, so the sound can decode ahead while the stretch is measured piece by piece.
         sound.prepare(from, to)
         val stream = Features.Stream(plain)
@@ -260,16 +305,18 @@ class Search(
             if (x.size < count) break
             at += count
         }
-        soundS += hi - lo
-        val h = Held(lo, hi, stream.result())
+        soundS += hi1 - lo1
+        val e = stream.result()
+        val h = Held(lo, hi, if (model == null) e else through(e).part(Math.rint((lo - lo1) * FPS).toInt(), e.n))
         held += h
         return h
     }
 
     /** Readies the sound of a 3-minute look (or one `half` each side) round second t while the voice reads. */
     private fun prepareNarrow(t: Double, half: Double = NARROW) {
-        val lo = maxOf(0.0, t - half - 15.0)
-        val hi = minOf(dur, t + half + 15.0)
+        val side = 15.0 + if (model == null) 0.0 else MODEL_SIDE
+        val lo = maxOf(0.0, t - half - side)
+        val hi = minOf(dur, t + half + side)
         if (hi > lo) sound.prepare((lo * 16000).toLong(), (hi * 16000).toLong())
     }
 
@@ -294,7 +341,8 @@ class Search(
     /** As window(c), from the stretch [hold] gave; touches nothing of the search, so it may run side by side. */
     private fun window(h: Held, c: Double): Frames {
         val f0 = Math.rint((c - 15.0 - h.lo) * FPS).toInt()
-        return Features.feats(h.e, f0, f0 + 30 * FPS - 2)
+        val f1 = f0 + 30 * FPS - 2
+        return if (model == null) Features.feats(h.e, f0, f1) else h.e.part(f0, f1)
     }
 
     private class Hit(val fit: Double, val c: Double, val path: IntArray)
@@ -740,7 +788,7 @@ class Search(
         // For the minute: the first place's looks finished, and the band number that found the places (until step 3
         // chooses one); an earlier try's, to begin with.
         val lead = if (earlier != null && earlier.places.isEmpty()) earlier.alpha else last
-        val order = if (lead != null && ALPHAS.any { it == lead }) doubleArrayOf(lead) + ALPHAS.filter { it != lead } else ALPHAS
+        val order = if (lead != null && alphas.any { it == lead }) doubleArrayOf(lead) + alphas.filter { it != lead } else alphas
         var done = earlier?.looks ?: 0
         var by = earlier?.alpha ?: order[0]
         // 1. a first place. Breadth first: the 3-minute look at 50%, 30%, 70% by the first band number only, so a place
@@ -865,7 +913,7 @@ class Search(
             //    decoded), laid side by side.
             val found = rows.filter { it.second }.map { on.getValue(it.first) }
             val pairs = ArrayList<Pair<Frames, Frames>>()
-            for (a in ALPHAS) {
+            for (a in alphas) {
                 alpha = a
                 for (s in found) {
                     val st = known.tOf(c[s])
@@ -880,7 +928,7 @@ class Search(
             parallel.run(pairs.size) { k -> if (!stopped()) laid[k] = layApart(pairs[k].first, pairs[k].second).fit }
             layNs += System.nanoTime() - t0
             check()
-            for ((i, a) in ALPHAS.withIndex()) med[a] = median((0 until found.size).map { laid[i * found.size + it] })
+            for ((i, a) in alphas.withIndex()) med[a] = median((0 until found.size).map { laid[i * found.size + it] })
             val best = med.entries.minBy { it.value }.key
             alpha = best
             by = best
@@ -934,7 +982,7 @@ class Search(
                 voice = v
                 spoken = heard[k]
                 try {
-                    for (a in ALPHAS) {
+                    for (a in alphas) {
                         alpha = a
                         val m = minute(c[s])
                         if (m.r.n == 0) break

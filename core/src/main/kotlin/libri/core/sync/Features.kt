@@ -18,6 +18,13 @@ import kotlin.math.sqrt
 /** `n` frames of `d` numbers each, row after row in `v`. */
 class Frames(@JvmField val n: Int, @JvmField val d: Int, @JvmField val v: FloatArray) {
 
+    /** Frames `from` until `to`, as numpy's slice takes them: no more than there are. */
+    fun part(from: Int, to: Int): Frames {
+        val a = from.coerceIn(0, n)
+        val b = to.coerceIn(a, n)
+        return Frames(b - a, d, v.copyOfRange(a * d, b * d))
+    }
+
     companion object {
         /** Frames one after another, as numpy's concatenate puts them. */
         fun join(parts: List<Frames>, d: Int): Frames {
