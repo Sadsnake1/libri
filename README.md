@@ -17,7 +17,7 @@
 Most reading apps are a web page in a box. Libri is not that!
 No web view, no account, no ads. Yada-yada-yada...
 
-Libri packs an all-new Book engine, an Ink & Paper engine and a fast Audiobook pairing algo! New stuff here...really new stuff!
+Libri packs an all-new Book engine, an Ink & Paper engine and the FASTEST Audiobook pairing engine on the planet! New stuff here...really new stuff!
 Most of all, Libri is simple & easy to use.
 
 ## The Libri engine
@@ -39,9 +39,11 @@ It's not just some filters and a background picture. It's the real deal!
 </div>
 
 ## Audio Books pairing
+Libri packs a brand new Audiobook pairing engine, probably the fastest on the planet. It pairs a 30h book in under 10 seconds. Yeah!
+It works fully on your phone, works with most Latin and Cyrillic languages and it has full on karaoke.
+The engine doesn't transcribe anything. It hears the rhythm of vowels, consonants and pauses in a few short samples, and finds the same rhythm in the book's text. That’s it!
 
 Do you listen to an audiobook in your car or doing the dishes and then you want to read? Done!
-
 Pair a book with its audiobook and jump to your last position easily. It goes both ways!
 
 <div align="center">
