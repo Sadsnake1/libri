@@ -18,8 +18,8 @@ interface SystemControls {
     /** Opens an http, https or mailto link outside the app. False when nothing could. */
     fun openLink(url: String): Boolean
 
-    /** While a handler is set, the volume keys turn pages instead of changing the volume. */
-    fun volumeKeys(handler: ((up: Boolean) -> Unit)?)
+    /** While a handler is set, the volume keys turn pages; one it answers false to changes the volume. */
+    fun volumeKeys(handler: ((up: Boolean) -> Boolean)?)
 }
 
 /** Everything that is the phone's, behind small interfaces. */

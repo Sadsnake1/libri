@@ -62,7 +62,7 @@ class MainActivity : Activity() {
     private var hideToast: (() -> Unit)? = null
 
     /** What a volume key does while a reading screen asks for it (SystemControls.volumeKeys). */
-    var volumeKeys: ((up: Boolean) -> Unit)? = null
+    var volumeKeys: ((up: Boolean) -> Boolean)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -408,8 +408,7 @@ class MainActivity : Activity() {
         }
         val keys = volumeKeys
         val volume = keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
-        if (volume && keys != null && sheets.open == null && !app.platform.audio.state().playing) {
-            keys(keyCode == KeyEvent.KEYCODE_VOLUME_UP)
+        if (volume && keys != null && sheets.open == null && !app.platform.audio.state().playing && keys(keyCode == KeyEvent.KEYCODE_VOLUME_UP)) {
             takenKey = keyCode
             if (Tokens.still) goWithKey()
             return true

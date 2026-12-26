@@ -7,7 +7,7 @@ plugins { id("com.android.application") }
 
 // The release this source makes: its APK is Libri-<n>.apk, its tag v<n>, its version name the same number.
 // One more than the newest v* tag; set before each release is built (docs/RELEASING.md).
-val releaseNumber = 104
+val releaseNumber = 105
 
 android {
     namespace = "libri.app"

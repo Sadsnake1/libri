@@ -76,6 +76,8 @@ internal class Listening(private val screen: ReaderScreen) {
     /** The voice plays: the time is counted as listening alone (Stats.readAlong). */
     var reads = false
         private set(value) { if (field != value) { field = value; app.stats.readAlong(value) } }
+    /** It plays, or will once it is where it was sent: the volume keys are its volume. */
+    val sounds: Boolean get() = on && (plays(player.state()) || moving && wantsPlay)
     /** Something is looked up on the page; the voice was paused for it at this sentence, -1 when it was not. */
     private var lookingUp = false
         set(value) { if (field != value) { field = value; screen.jumps.showBack() } }
@@ -83,6 +85,8 @@ internal class Listening(private val screen: ReaderScreen) {
     /** The reader sent the voice to the words selected ([sending]), and it is on its way: it does not go back to where it paused for them. */
     private var sending = false
     private var awakeAt = 0L
+    /** [sounds] as the screen was last kept on for it; null when that is to be asked anew. */
+    private var awake: Boolean? = null
     private var toldAt = 0L
     private val marks = VoiceMarks(screen) { on && !following.held }
 
@@ -146,7 +150,10 @@ internal class Listening(private val screen: ReaderScreen) {
     private fun aside(start: BeadMap.Start) { if (start.beside) screen.host.toast(Strings.Sync.aboutHere(start.awayS)) }
 
     /** The book's pair is taken apart or made anew (`made`): what is played is the old one's. */
-    fun pairChanged(pair: Pairing?) { if (on && (pair == null || text?.serves(pair) != true)) close() }
+    fun pairChanged(pair: Pairing?) { if (on && (pair == null || text?.serves(pair) != true)) close(pause = !handed) }
+
+    /** Unpaired in the player over the book: the audiobook plays on there. */
+    fun unpaired(audioId: String) { if (audio?.id == audioId) pairChanged(null) }
 
     /** A place whose sound is not heard yet takes some seconds: `say` tells it when it does. */
     private fun slow(mine: Int, say: () -> Unit) {
@@ -203,6 +210,7 @@ internal class Listening(private val screen: ReaderScreen) {
         hopped = true
         following.follows()
         expected = null
+        awake = null
         if (on) return
         on = true
         screen.bars.listening = true
@@ -442,7 +450,9 @@ internal class Listening(private val screen: ReaderScreen) {
         reads = s.playing
         val plays = plays(s)
         screen.bars.listen.show(plays || moving && wantsPlay, s.speed)
-        if (now - awakeAt > AWAKE_MS) { awakeAt = now; (app.platform.system as? AndroidSystem)?.stillThere() }
+        // Paused, the screen goes off as in any book: a phone put down, or a sleep timer run out, must not leave it lit.
+        if (sounds != awake) { awake = sounds; screen.keepAwake() }
+        if (awake == true && now - awakeAt > AWAKE_MS) { awakeAt = now; (app.platform.system as? AndroidSystem)?.stillThere() }
         if (plays == s.playing) wantsPlay = VoiceStep.wants(s, a.id, moving, wantsPlay)
         if (moving) return
         if (s.ended) { close(); return }

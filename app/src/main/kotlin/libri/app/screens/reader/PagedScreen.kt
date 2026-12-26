@@ -282,7 +282,7 @@ class PagedScreen(internal val book: BookRecord, internal val visiting: Boolean 
         sys.keepScreenOn(keepsScreenOn(s))
         sys.setOrientation(s.orientation)
         sys.setBrightness(s.brightness?.toFloat() ?: -1f)
-        sys.volumeKeys(if (s.volumeKeys) { up -> onward(up == s.volumeUpForward) } else null)
+        sys.volumeKeys(if (s.volumeKeys) { up -> if (selection.picked != null) false else { onward(up == s.volumeUpForward); true } } else null)
         host.pageKeys = { k ->
             if (selection.picked != null) false else {
                 when (k) {

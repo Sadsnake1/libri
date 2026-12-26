@@ -99,6 +99,7 @@ private fun mix(a: Int, b: Int, share: Double): Int {
  * follow the paper, or the app's palette while the bars are up.
  */
 internal fun ReaderScreen.phoneBars() {
+    if (!onTop) return
     val s = app.settings
     val pageDark = themeOf(s).dark
     val onFrames = if (bars.shown) !app.palette.dark else !pageDark

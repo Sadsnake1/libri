@@ -114,7 +114,7 @@ class AndroidSystem(private val activity: () -> MainActivity?) : SystemControls 
         }
     }
 
-    override fun volumeKeys(handler: ((up: Boolean) -> Unit)?) {
+    override fun volumeKeys(handler: ((up: Boolean) -> Boolean)?) {
         activity()?.volumeKeys = handler
     }
 

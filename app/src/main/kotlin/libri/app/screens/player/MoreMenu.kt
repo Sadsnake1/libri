@@ -6,6 +6,7 @@ import android.view.View
 import libri.app.kit.Icon
 import libri.app.kit.Menu
 import libri.app.kit.Strings
+import libri.app.screens.reader.ReaderScreen
 import libri.app.screens.stats.FinishedParts
 import libri.app.screens.sync.PairSheet
 import libri.app.screens.sync.PairingCard
@@ -48,6 +49,7 @@ internal class MoreMenu(private val screen: PlayerScreen) {
 
     private fun unpair(audioId: String) {
         screen.app.threads.load({ screen.app.sync.unpair(audioId) }) {
+            for (s in screen.host.screens.all()) (s as? ReaderScreen)?.listening?.unpaired(audioId)
             if (!screen.destroyed) { screen.host.toast(Strings.Sync.UNPAIRED); screen.pairChanged() }
         }
     }
