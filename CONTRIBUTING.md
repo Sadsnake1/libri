@@ -22,8 +22,10 @@ An engine change shows `tools/kc.sh desk bench <book> <chapter>` before and afte
 
 ## Not planned
 
-- AZW3, fixed-layout EPUB, vertical text, WOFF2 fonts, RAR and CB7.
-- Dictionary files: words are looked up in Wiktionary or Dexonline.
-- Sync between devices, accounts, ads, tracking.
-- Editing a book's details or deleting its file.
-- Reading a book aloud with the phone's voice.
+- AZW3, fixed-layout EPUB, vertical text, WOFF2 fonts, RAR and CB7
+- Offline dictionary files
+- Notes or Annotations
+- Sync between devices, accounts, ads, tracking
+- Editing a book's details or deleting its file
+- Reading a book aloud with the phone's voice
+- Android 12 and below
