@@ -4,6 +4,7 @@ import libri.app.kit.Strings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.lang.reflect.Modifier
 
 /**
@@ -29,6 +30,13 @@ class StringsTest {
     @Test fun thereAreManyToCheck() {
         // The walk reaches the nested groups: a change that hid them would make the other checks pass on nothing.
         assertTrue(constants().size > 500)
+    }
+
+    /** Forgotten once, in 105: the number was raised and About › What's new still ended at 104. */
+    @Test fun whatsNewBeginsWithTheReleaseMadeNext() {
+        val number = Regex("releaseNumber = (\\d+)").find(File("build.gradle.kts").readText())!!.groupValues[1]
+        assertEquals("Version $number", Strings.WhatsNew.RELEASES.first().first)
+        assertTrue(File("../docs/releases/$number.md").exists())
     }
 
     @Test fun everyFixedStringIsInAmericanSpelling() {

@@ -20,9 +20,15 @@ class Confirm(private val context: Context, private val question: String, privat
         }
     }
 
+    /** For two answers that each do something: null by back or a tap outside, which does neither. */
+    fun choose(done: (Boolean?) -> Unit) {
+        val host = context as? MainActivity ?: return done(null)
+        host.sheets.show(AskCard(question, no, yes, host.sheets.open, done))
+    }
+
     fun show(done: (Boolean) -> Unit) {
         val host = context as? MainActivity ?: return done(false)
-        host.sheets.show(AskCard(question, no, yes, host.sheets.open, done))
+        host.sheets.show(AskCard(question, no, yes, host.sheets.open) { done(it == true) })
     }
 }
 
@@ -30,9 +36,9 @@ class Confirm(private val context: Context, private val question: String, privat
  * The card a question or a message stands on. When either key's words would not fit half the row, the keys stack, the
  * answer that goes on first. Closed, it puts back the sheet it replaced (`under`), then answers, once.
  */
-private class AskCard(private val words: String, private val no: String?, private val yes: String, private val under: Sheet?, private val answer: (Boolean) -> Unit) : Sheet() {
+private class AskCard(private val words: String, private val no: String?, private val yes: String, private val under: Sheet?, private val answer: (Boolean?) -> Unit) : Sheet() {
     override val card: Boolean get() = true
-    private var picked = false
+    private var picked: Boolean? = null
 
     override fun create(context: Context): View {
         val card = PageCard(context)
@@ -62,7 +68,7 @@ private class AskCard(private val words: String, private val no: String?, privat
         return card
     }
 
-    // By a key, its answer; by back or a tap outside, no.
+    // By a key, its answer; by back or a tap outside, none.
     override fun onClose() {
         under?.let { host.sheets.show(it) }
         answer(picked)

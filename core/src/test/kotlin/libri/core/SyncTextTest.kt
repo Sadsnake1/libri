@@ -136,6 +136,32 @@ class SyncTextTest {
         assertEquals(3, pairs.of("a1")!!.places.size)
     }
 
+    // A pair by the voice from before the sound was tried first is offered to be paired again, until the sound was tried and
+    // could not place the book; whatever else changes in the pair, that is remembered. One by the sound is never offered.
+    @Test fun aPairByTheVoiceIsOlderUntilTheSoundWasTried() {
+        val storage = MemoryStorage()
+        val pairs = Pairings(storage)
+        fun pair(audio: String, made: Long, voice: String = "en-us-x-voice", mapped: Boolean = false, tried: Boolean = false) =
+            Pairing(audio, "b$audio", made, 1.0, voice, "en", 14.5, emptyList(), listOf(100, 200), "b$audio-1", "k", mapped = mapped, soundTried = tried)
+        pairs.save(pair("a1", 1L))
+        pairs.save(pair("a2", 2L, voice = "", mapped = true))
+        pairs.save(pair("a3", 3L, tried = true))
+        assertEquals(listOf(true, false, false), listOf("a1", "a2", "a3").map { pairs.of(it)!!.older })
+        pairs.soundTried("a1", 9L)
+        assertTrue("another pairing's by now", pairs.of("a1")!!.older)
+        pairs.soundTried("a1", 1L)
+        pairs.places("a1", listOf(Known.Place(10.0, 20.0)))
+        pairs.healed(pairs.of("a1")!!.withLengths("k2", listOf(5L)))
+        pairs.relinked("ba1", "ba1-1", "b9", "b9-1")
+        val kept = Pairings(storage).forBook("b9")!!
+        assertFalse(kept.older)
+        assertEquals("the rest of it as it was", listOf("en-us-x-voice", "k2", 1), listOf(kept.voice, kept.audioKey, kept.places.size))
+        assertTrue(pairs.ended(3L, pair("a3", 4L, tried = true)))
+        assertFalse(pairs.of("a3")!!.older)
+        pairs.save(pair("a1", 5L))
+        assertTrue("paired anew", pairs.of("a1")!!.older)
+    }
+
     // The band number a voice's last pair was kept with outlives the pair, by the voice's name: the next pairing with that
     // voice tries it first. A pairing answered at its third place and then ended leaves the number it ended with.
     @Test fun keepsEachVoicesLastBandNumber() {

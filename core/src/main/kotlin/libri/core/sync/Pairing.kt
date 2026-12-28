@@ -44,10 +44,17 @@ class Pairing(
      * kept, whose key holds the lengths themselves.
      */
     val lengths: List<Long> = emptyList(),
+    /** A pair by the voice whose book the sound alone was tried with too, and could not place: no reading along in it. */
+    val soundTried: Boolean = false,
 ) {
-    fun withPlaces(places: List<Known.Place>) = Pairing(audioId, bookId, made, alpha, voice, language, cps, places, sections, bookKey, audioKey, voiceMap, mapped, lengths)
+    /** Made before the sound was tried first: paired again by it, the book can be read along in. */
+    val older: Boolean get() = !mapped && !soundTried
 
-    fun withLengths(audioKey: String, lengths: List<Long>) = Pairing(audioId, bookId, made, alpha, voice, language, cps, places, sections, bookKey, audioKey, voiceMap, mapped, lengths)
+    fun withPlaces(places: List<Known.Place>) = Pairing(audioId, bookId, made, alpha, voice, language, cps, places, sections, bookKey, audioKey, voiceMap, mapped, lengths, soundTried)
+
+    fun withLengths(audioKey: String, lengths: List<Long>) = Pairing(audioId, bookId, made, alpha, voice, language, cps, places, sections, bookKey, audioKey, voiceMap, mapped, lengths, soundTried)
+
+    fun triedBySound() = Pairing(audioId, bookId, made, alpha, voice, language, cps, places, sections, bookKey, audioKey, voiceMap, mapped, lengths, true)
 
     /**
      * The pair for the book under its new id and file key (BookRecord.fileKey: id, size and time). `was` is the key its
@@ -55,7 +62,7 @@ class Pairing(
      * had come loose before takes the new id alone and stays loose.
      */
     fun withBook(id: String, was: String, key: String) = Pairing(audioId, id, made, alpha, voice, language, cps, places, sections,
-        if (bookKey == was) key else if (bookKey.startsWith("$bookId-")) id + bookKey.substring(bookId.length) else bookKey, audioKey, voiceMap, mapped, lengths)
+        if (bookKey == was) key else if (bookKey.startsWith("$bookId-")) id + bookKey.substring(bookId.length) else bookKey, audioKey, voiceMap, mapped, lengths, soundTried)
 }
 
 /** An audiobook's files by their addresses, in order: the key of a pair that keeps its lengths. */
@@ -143,6 +150,9 @@ class Pairings(private val storage: Storage) {
         if (of(pair.audioId)?.made == pair.made) keep(list().map { if (it.audioId == pair.audioId) it.withLengths(pair.audioKey, pair.lengths) else it })
     }
 
+    /** The sound alone could not place the pair's book: the pair stays as it is, and is not offered to be paired again. */
+    @Synchronized fun soundTried(audioId: String, made: Long) = keep(list().map { if (it.audioId == audioId && it.made == made) it.triedBySound() else it })
+
     /**
      * A pairing answered at its third place has ended: the pair kept at the answer (made at `answered`) becomes `end`,
      * keeping its book's id and key (a rename since may have changed them). A pair unpaired or made anew since is left
@@ -151,7 +161,7 @@ class Pairings(private val storage: Storage) {
     @Synchronized fun ended(answered: Long, end: Pairing): Boolean {
         val p = of(end.audioId)?.takeIf { it.made == answered } ?: return false
         val now = Pairing(p.audioId, p.bookId, end.made, end.alpha, end.voice, end.language, end.cps, end.places, end.sections, p.bookKey, end.audioKey,
-            end.voiceMap, end.mapped, end.lengths)
+            end.voiceMap, end.mapped, end.lengths, end.soundTried)
         keep(list().map { if (it.audioId == p.audioId) now else it })
         keepBand(now.voice, now.alpha)
         return true
@@ -195,7 +205,7 @@ class Pairings(private val storage: Storage) {
         private const val BANDS = "pairBands"
         /** A pair's fields this version writes ([fields]). */
         private val FIELDS = setOf("audioId", "bookId", "made", "alpha", "voice", "language", "cps", "places", "sections", "bookKey", "audioKey", "voiceMap",
-            "mapped", "lengths")
+            "mapped", "lengths", "soundTried")
 
         /**
          * The pairs of a library file brought in (`theirs`) with this phone's (`mine`), both as kept: mine stay, and of
@@ -214,7 +224,7 @@ class Pairings(private val storage: Storage) {
             "language" to p.language, "cps" to p.cps,
             "places" to p.places.map { linkedMapOf("ch" to it.ch, "t" to it.t) },
             "sections" to p.sections, "bookKey" to p.bookKey, "audioKey" to p.audioKey,
-        ).apply { p.voiceMap?.let { m -> put("voiceMap", m.map { it.toDouble() }) }; if (p.mapped) put("mapped", true); if (p.lengths.isNotEmpty()) put("lengths", p.lengths) }
+        ).apply { p.voiceMap?.let { m -> put("voiceMap", m.map { it.toDouble() }) }; if (p.mapped) put("mapped", true); if (p.lengths.isNotEmpty()) put("lengths", p.lengths); if (p.soundTried) put("soundTried", true) }
 
         private fun parse(value: Any?): Pairing? {
             val r = Record.of(value) ?: return null
@@ -235,7 +245,7 @@ class Pairings(private val storage: Storage) {
             // 81 numbers, else none.
             val map = r.list("voiceMap").mapNotNull { (it as? Number)?.toFloat() }.takeIf { it.size == 81 }?.toFloatArray()
             return Pairing(audioId, bookId, r.long("made"), r.number("alpha", 1.0), voice, r.string("language"), r.number("cps", SYNC_CPS),
-                places, sections, r.string("bookKey"), r.string("audioKey"), map, mapped, lengths)
+                places, sections, r.string("bookKey"), r.string("audioKey"), map, mapped, lengths, (value as? Map<*, *>)?.get("soundTried") == true)
         }
     }
 }

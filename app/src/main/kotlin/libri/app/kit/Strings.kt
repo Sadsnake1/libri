@@ -372,6 +372,13 @@ object Strings {
         const val MATCH_AGAIN_MAP = "The book or the audiobook has changed since they were matched, or what Libri knew of them is gone. Match them again?"
         const val MATCH_AGAIN = "Match again"
 
+        // The headphones on words selected, in a pair an older Libri made.
+        const val READ_ALONG_ASK = "An older Libri paired this book. Pair it again to read along, with the words lit as they are read?"
+        const val PAIR_AGAIN = "Pair again"
+        /** On the card once that is done. */
+        const val PAIRED_AGAIN = "Paired. Select a word to listen."
+        const val NOT_READ_ALONG = "Libri can't light the words of this book. It stays paired, and the player opens at your place as before."
+
         // A jump.
         const val FINDING = "Finding this place…"
         // A jump that found nothing: what to try instead (misses come in stretches, so a little further on often works).
@@ -1334,6 +1341,13 @@ object Strings {
     /** About › What's new: each release's changes, the latest first. */
     object WhatsNew {
         val RELEASES: List<Pair<String, List<String>>> = listOf(
+            "Version 106" to listOf(
+                "Old audiobook pairs: pair again in one tap for karaoke.",
+                "Some fixes.",
+            ),
+            "Version 105" to listOf(
+                "Some fixes.",
+            ),
             "Version 104" to listOf(
                 "New audiobook pairing engine.",
                 "New karaoke feature.",

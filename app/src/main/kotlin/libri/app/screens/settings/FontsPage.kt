@@ -59,7 +59,7 @@ class FontsPage : SettingsPage(Strings.Settings.FONTS) {
         heading(w.FONTS_FOLDER)
         if (folder == null) {
             add(Label(context, Tokens.BODY, muted = true).apply { text = w.FONTS_NONE })
-            add(JoinedRows(context).apply { row(Row(context, w.CHOOSE_FOLDER, icon = Icon.FolderAdd).apply { onTap { choose() } }) }, Tokens.S4)
+            add(JoinedRows(context).apply { row(WideKey(context, w.CHOOSE_FOLDER, icon = Icon.FolderAdd).apply { onTap { choose() } }) }, Tokens.S4)
         } else {
             // The folder, the warning when Libri can no longer read it (in the text's color, with its mark), its two keys.
             val box = JoinedRows(context)

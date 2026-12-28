@@ -64,12 +64,22 @@ internal object ReadAndListen {
             if (pair?.mapped == true && audio != null && selected && !reader.closed) { reader.listening.start(pair, audio, place); return@load }
             reader.listening.unsent()
             if (pair == null || audio == null || reader.closed) return@load
-            find(reader.host, pair, reader.book, audio, if (selected) Strings.Sync.NOT_FOUND_SENTENCE else Strings.Sync.NOT_FOUND_PAGE,
-                { j -> j.toAudio(place, selected) }) { outcome ->
-                if (outcome is Jump.Outcome.ToAudio) {
-                    if (pair.mapped) reader.listening.expect(pair, audio)
-                    toPlayer(reader.host, reader, audio, outcome.index, outcome.ms)
-                }
+            if (!selected || !pair.older) { toAudio(reader, pair, audio, place, selected); return@load }
+            // A pair from an older Libri has no words to light: paired again it has, and till then the player opens as it did.
+            Confirm(reader.host, Strings.Sync.READ_ALONG_ASK, Strings.Sync.PAIR_AGAIN, Strings.Sync.OPEN_PLAYER).choose { again ->
+                if (again == true) PairingCard.start(reader.host, reader.book, audio, pair)
+                else if (again == false && !reader.closed) toAudio(reader, pair, audio, place, true)
+            }
+        }
+    }
+
+    /** The player at `place`, found by the pair. */
+    private fun toAudio(reader: ReaderScreen, pair: Pairing, audio: AudiobookRecord, place: Place, selected: Boolean) {
+        find(reader.host, pair, reader.book, audio, if (selected) Strings.Sync.NOT_FOUND_SENTENCE else Strings.Sync.NOT_FOUND_PAGE,
+            { j -> j.toAudio(place, selected) }) { outcome ->
+            if (outcome is Jump.Outcome.ToAudio) {
+                if (pair.mapped) reader.listening.expect(pair, audio)
+                toPlayer(reader.host, reader, audio, outcome.index, outcome.ms)
             }
         }
     }

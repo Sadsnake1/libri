@@ -152,7 +152,7 @@ internal class PairingCard private constructor(private val host: MainActivity, p
     /** What a pair of these two is kept with, known before the search begins; `started`: when the pairing did. */
     private inner class Matched(val started: Long, val language: String, val sections: List<SyncBook.Section>, val lengths: List<Long>, val bookKey: String, val audioKey: String) {
         fun pairing(s: Search, alpha: Double, voiceMap: FloatArray?): Pairing = Pairing(audio.id, book.id, System.currentTimeMillis(), alpha, voiceNames[s.chosen],
-            language, s.cps, s.known.a, sections.map { it.chars }, bookKey, audioKey, voiceMap, lengths = lengths)
+            language, s.cps, s.known.a, sections.map { it.chars }, bookKey, audioKey, voiceMap, lengths = lengths, soundTried = true)
     }
 
     /** The pairing, on the sync thread: its steps ([match]), and what is said and let go however they end. */
@@ -577,11 +577,12 @@ internal class PairingCard private constructor(private val host: MainActivity, p
 
         /**
          * Pairs `book` with `audio` by the sound (SoundPairing), which hands a book it cannot read to the phone's voice. In
-         * a card over the screens. With one under way, says so instead.
+         * a card over the screens. With one under way, says so instead. `again`: a pair by the voice, to be read along in; it
+         * stands when the sound cannot place the book.
          */
-        fun start(host: MainActivity, book: BookRecord, audio: AudiobookRecord) {
+        fun start(host: MainActivity, book: BookRecord, audio: AudiobookRecord, again: Pairing? = null) {
             busyLine(book.id, audio.id)?.let { host.toast(it); return }
-            SoundPairing.start(host, book, audio)
+            SoundPairing.start(host, book, audio, again)
         }
 
         fun startByVoice(host: MainActivity, book: BookRecord, audio: AudiobookRecord) {
