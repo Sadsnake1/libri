@@ -1,6 +1,7 @@
 package libri.app.screens.library
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -79,6 +80,13 @@ class MadeCoverPainter(private val context: Context) {
             val left = when (t.anchor) { "middle" -> x - w / 2; "end" -> x - w; else -> x }
             canvas.drawText(t.text, left, box.top + t.y.toFloat() * sy, words)
         }
+    }
+
+    /** An audiobook's small made cover as a picture of its own, for where one is drawn at every frame. */
+    fun square(title: String, author: String, side: Int): Bitmap {
+        val bitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+        draw(Canvas(bitmap), RectF(0f, 0f, side.toFloat(), side.toFloat()), title, author, small = true, ratio = 1.0)
+        return bitmap
     }
 
     private fun alpha(hex: String, opacity: Double): Int {

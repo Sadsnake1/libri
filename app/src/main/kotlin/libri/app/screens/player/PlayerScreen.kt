@@ -152,7 +152,8 @@ class PlayerScreen(private val audiobook: AudiobookRecord, arriving: SavedPositi
 
         val deck = DeckPanel(context)
 
-        cover = CoverView(context, MadeCoverPainter(context))
+        val made = MadeCoverPainter(context)
+        cover = CoverView(context, made)
         cover.title = audiobook.title
         cover.author = audiobook.author
         cover.contentDescription = Strings.Game.PLAY
@@ -162,6 +163,7 @@ class PlayerScreen(private val audiobook: AudiobookRecord, arriving: SavedPositi
             if (best > s.runLibriRunBest) app.saveSettings(s.copy(runLibriRunBest = best))
         })
         game.onBack = { closeGame() }
+        game.miniCover = made.square(audiobook.title, audiobook.author, Tokens.dp(context, GameView.COVER)) // until a picture comes
         game.alpha = 0f
         // Clipped to the cover's shape: the holders let shadows out, so the game's lines would run past its sides.
         game.outlineProvider = object : ViewOutlineProvider() {

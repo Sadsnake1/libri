@@ -463,7 +463,7 @@ internal class Listening(private val screen: ReaderScreen) {
         val read = r?.let { sentenceOf(it) }
         if (r != null && read != null) look(r, read, now)
         if (!following.held && (s.playing || hopped)) (reading(s, (if (Tokens.still) STILL_AHEAD_S else AHEAD_S) * s.speed) ?: r)?.let { keepUp(it, now) }
-        if (r == null) marks.nothing(now) else if (read != null) mark(r, read, plays && !following.away)
+        if (r == null) marks.nothing(now) else if (read != null) mark(r, read, plays)
         if (app.settings.scrollText && (plays || pointed)) marks.hold()
     }
 

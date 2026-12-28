@@ -46,7 +46,7 @@ fun gameLabel(game: Game): String = when (game.phase) {
  * score and has one action, back to the cover. After [hide] it still draws its last picture, so a fade out shows it.
  */
 class GameView(context: Context, private val best: () -> Int, private val saveBest: (Int) -> Unit) : View(context) {
-    /** The small cover in the top left corner; null: a plain box in the paper's color. */
+    /** The small cover in the top left corner: the book's picture, or the cover made for a book without one. */
     var miniCover: Bitmap? = null
         set(value) {
             field = value
@@ -83,7 +83,7 @@ class GameView(context: Context, private val best: () -> Int, private val saveBe
     private var lastFrameAt = 0L
     private val frame = Choreographer.FrameCallback { now -> onFrame(now) }
 
-    // The small cover: a 34 dp square 9 dp in, its touch area 44 dp from 4 dp in.
+    // The small cover: a square ([COVER]) 9 dp in, its touch area 44 dp from 4 dp in.
     private val coverSrc = Rect()
     private val coverBox = RectF()
     private val coverRing = RectF()
@@ -274,7 +274,7 @@ class GameView(context: Context, private val best: () -> Int, private val saveBe
     /** The way back: a small copy of the cover in a thin ink outline (by night a faint white one). */
     private fun drawMiniCover(canvas: Canvas) {
         val p = context.libri.palette
-        val side = Tokens.dpf(context, 34f)
+        val side = Tokens.dpf(context, COVER)
         val at = backIn + (backSize - side) / 2
         val radius = Tokens.dpf(context, Tokens.COVER) * Style.of(p.dark).corners
         coverBox.set(at, at, at + side, at + side)
@@ -338,18 +338,22 @@ class GameView(context: Context, private val best: () -> Int, private val saveBe
         return super.performAccessibilityAction(action, arguments)
     }
 
-    private companion object {
+    companion object {
+        /** The small cover's side, dp. */
+        const val COVER = 34f
+
         /** The small cover's outline by night: white at 14%. */
-        val NIGHT_RING = Color.argb(36, 255, 255, 255)
+        private val NIGHT_RING = Color.argb(36, 255, 255, 255)
+
         /** From here a press is held, not a tap: less than a jump takes, so the next follows the first. */
-        const val HOLD_NS = 250_000_000L
+        private const val HOLD_NS = 250_000_000L
 
         /** The ink's share in the books' gray and in their faint page lines. */
-        const val GRAY_SHARE = 0.17
-        const val LINE_SHARE = 0.29
+        private const val GRAY_SHARE = 0.17
+        private const val LINE_SHARE = 0.29
 
         /** `share` of `a`, the rest `b`, each channel rounded. */
-        fun mix(a: Int, b: Int, share: Double): Int = Color.rgb(
+        private fun mix(a: Int, b: Int, share: Double): Int = Color.rgb(
             (Color.red(a) * share + Color.red(b) * (1 - share)).roundToInt(),
             (Color.green(a) * share + Color.green(b) * (1 - share)).roundToInt(),
             (Color.blue(a) * share + Color.blue(b) * (1 - share)).roundToInt(),

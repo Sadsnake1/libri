@@ -7,20 +7,23 @@ import android.graphics.PorterDuffXfermode
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.round
+import libri.engine.book.Page
 import libri.engine.layout.HitTest
 
 /**
  * What the page shows of a voice reading it (PageView.voice). While it plays ([inks]) all it has read stands in full ink and
  * what is to come is faint, the rest of its sentence as well: the page fills word by word. Paused, and on E-ink, the text is
- * whole and the lines stand under the sentence. A sentence across two pages has a part on each.
+ * whole and the lines stand under the sentence. A sentence across two pages has a part on each. A page the reader turns or
+ * scrolls to stands the same way, so [stands] tells of each kept page (-1, 0, 1) how far it is read: across the view and down
+ * from its text area's top as it stands unscrolled; null, all of it.
  */
-class Voice(val parts: List<Part>, val inks: Boolean, val cameOn: Boolean) {
+class Voice(val parts: List<Part>, val inks: Boolean, val cameOn: Boolean, val stands: (Int) -> HitTest.Edge?) {
     /**
      * Rectangles as left, top, right, bottom: px across the view, and down from the page's top, which [top] gives as it stands now
      * (NaN: not shown). They and `edge` are Reader.SpokenOn's. `cameOn` above: the voice came here from the word or the
      * sentence before, so the change is eased; sent elsewhere, the page stands so at once.
      */
-    class Part(val lines: FloatArray, val word: FloatArray, val fresh: FloatArray, val edge: HitTest.Edge?, val top: () -> Float)
+    class Part(val page: Page, val lines: FloatArray, val word: FloatArray, val fresh: FloatArray, val edge: HitTest.Edge?, val top: () -> Float)
 }
 
 /** The ink of a [Voice] over time: how far the word and the whole of it have come. [calm]: no motion. */
@@ -54,9 +57,6 @@ internal class VoiceInk(private val calm: () -> Boolean) {
         voice = v
     }
 
-    /** The page is drawn without it (a leaf that curls): it comes in anew after. */
-    fun hidden(now: Long) { if (level.to == 1f && !calm()) level = Ease(0f, 1f, now, LEVEL_MS) }
-
     /** After a frame: whether another is needed. */
     fun settle(now: Long): Boolean {
         val runs = level.runs(now) || voice?.inks == true && word.runs(now)
@@ -80,7 +80,8 @@ internal class VoiceInk(private val calm: () -> Boolean) {
 
 /** Draws a [Voice] over the page. */
 internal class VoicePainter(density: Float) {
-    private val air = WORD_AIR * density
+    /** The air left round a word, in px. */
+    val air = WORD_AIR * density
     private val thick = max(1f, round(LINE_DP * density))
     private val line = Paint()
     private val cover = Paint()
@@ -88,29 +89,22 @@ internal class VoicePainter(density: Float) {
 
     /**
      * The paper again over all that is not read yet, partly through, on a view of `w` by `h`: a flat one in `color`, else by
-     * `paper`. The part the voice is in tells where; with none of them shown the page is still to be read.
+     * `paper`. `edge`: where in the view that begins, null for nowhere. `eased`: the words just come to are still coming in.
      */
-    fun ink(canvas: Canvas, v: Voice, ink: VoiceInk, now: Long, w: Float, h: Float, flat: Boolean, color: Int, paper: (Canvas) -> Unit) {
+    fun ink(canvas: Canvas, v: Voice, ink: VoiceInk, now: Long, w: Float, h: Float, flat: Boolean, color: Int, edge: HitTest.Edge?, eased: Boolean,
+        paper: (Canvas) -> Unit) {
         val far = ink.ahead(now)
-        if (far <= 0f) return
-        val tops = v.parts.map { it.top() }
-        var from = 0f
-        var foot = 0f
-        var left = 0f
-        var right = 0f
-        if (tops.any { !it.isNaN() }) {
-            val k = v.parts.indices.firstOrNull { !tops[it].isNaN() && v.parts[it].edge != null } ?: return
-            val e = v.parts[k].edge!!
-            from = tops[k] + e.top
-            foot = tops[k] + e.foot
-            // Beside the word, to the row's end.
-            left = if (e.left) 0f else e.x + air
-            right = if (e.left) e.x - air else w
-        }
+        if (far <= 0f || edge == null) return
+        val from = edge.top
+        val foot = edge.foot
+        // Beside the word, to the row's end.
+        val left = if (edge.left) 0f else edge.x + air
+        val right = if (edge.left) edge.x - air else w
+        val fresh = if (eased) ink.fresh(now) else 0f
+        val tops = if (fresh > 0f) v.parts.map { it.top() } else emptyList()
         fun each(boxes: (Voice.Part) -> FloatArray, draw: (Float, Float, Float, Float) -> Unit) {
             for ((k, p) in v.parts.withIndex()) if (!tops[k].isNaN()) boxes(p).let { b -> for (i in b.indices step 4) draw(b[i] - air, tops[k] + b[i + 1], b[i + 2] + air, tops[k] + b[i + 3]) }
         }
-        val fresh = ink.fresh(now)
         canvas.save()
         if (flat) {
             fun fill(a: Float) { cover.color = color; cover.alpha = (a * 255).toInt() }

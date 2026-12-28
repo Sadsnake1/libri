@@ -1341,6 +1341,10 @@ object Strings {
     /** About › What's new: each release's changes, the latest first. */
     object WhatsNew {
         val RELEASES: List<Pair<String, List<String>>> = listOf(
+            "Version 107" to listOf(
+                "Improved page sliding.",
+                "Improved karaoke.",
+            ),
             "Version 106" to listOf(
                 "Old audiobook pairs: pair again in one tap for karaoke.",
                 "Some fixes.",

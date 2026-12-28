@@ -84,6 +84,8 @@ internal class VoiceMarks(private val screen: ReaderScreen, private val follows:
         val end = page.end
         val under = tp.next.takeIf { screen.app.settings.scrollText && it?.chapter == page.chapter && (end == null || to > end) }
         val at = if (word >= 0) s.toOf(word) else s.from
+        // The voice in the middle of a page beside the shown one: how far, for a reader who turns to it.
+        val beside = if (Tokens.still || !playing) null else listOf(tp.next, tp.previous).firstOrNull { it != null && it !== under && at > it.place && !readTo(it, at) }
         val before = last
         // On from the word before it, or from the sentence before: what lies between comes into ink with it.
         val since = when {
@@ -92,19 +94,42 @@ internal class VoiceMarks(private val screen: ReaderScreen, private val follows:
             before.first == r.sentence - 1 && word < WORDS_ON -> s.from
             else -> null
         }
-        val cameOn = since != null || before != null && before.first == r.sentence - 1
+        val on = since != null || before != null && before.first == r.sentence - 1
         last = Triple(r.sentence, word, at)
         fun drawn(parts: List<Voice.Part>) {
             out = false
-            screen.page.voice(Voice(parts, inks = playing && !Tokens.still, cameOn))
+            // On a page looked at while the voice reads another no word comes in: nothing to move.
+            val cameOn = on && parts.any { it.fresh.isNotEmpty() }
             this.parts = parts
+            stood = parts
+            this.at = at
+            screen.page.voice(Voice(parts, inks = playing && !Tokens.still, cameOn, ::stands))
         }
-        fun ask(p: Page, done: (Voice.Part) -> Unit) = reader.spokenOn(p, from, to, if (word >= 0) s.fromOf(word) else null, at, since) { on ->
-            if (mine != run) return@spokenOn
-            // Not laid out as shown (a page shown quickly, before its chapter): asked again at the next tick.
-            if (on == null) { out = false; shown = null } else done(part(p, on))
+        fun ask(p: Page, done: (Voice.Part?) -> Unit) = reader.spokenOn(p, from, to, if (word >= 0) s.fromOf(word) else null, at, since) { on ->
+            if (mine == run) done(on?.let { part(p, it) })
         }
-        ask(page) { here -> if (under == null) drawn(listOf(here)) else ask(under) { drawn(listOf(here, it)) } }
+        // Not laid out as shown (a page shown quickly, before its chapter): asked again at the next tick.
+        fun again() { out = false; shown = null }
+        // The page beside, not on screen now, stands as it did when it cannot be asked.
+        fun rest(parts: List<Voice.Part>) = if (beside == null) drawn(parts) else ask(beside) { b ->
+            drawn(parts + listOfNotNull(b ?: stood.firstOrNull { screen.samePage(it.page, beside) }))
+        }
+        ask(page) { here ->
+            if (here == null) again() else if (under == null) rest(listOf(here)) else ask(under) { if (it == null) again() else rest(listOf(here, it)) }
+        }
+    }
+
+    /** What was shown last and where the voice had read up to: kept while the next is asked for, and while the marks fade. */
+    private var stood = emptyList<Voice.Part>()
+    private var at: Place? = null
+
+    /** How far kept page `offset` is read ([Voice.stands]), asked of the pages as they stand: a page turned to is right in its first frame. */
+    private fun stands(offset: Int): HitTest.Edge? {
+        val tp = screen.pages ?: return null
+        val p = (if (offset > 0) tp.next else if (offset < 0) tp.previous else tp.current) ?: return null
+        val at = at ?: return null
+        val edge = standing(p, at, stood.firstOrNull { screen.samePage(it.page, p) }) ?: return null
+        return HitTest.Edge(edge.x, edge.top + tp.top, edge.foot + tp.top, edge.left)
     }
 
     /** What a page shows, in the view's px across, and from the page's top down. */
@@ -114,7 +139,7 @@ internal class VoiceMarks(private val screen: ReaderScreen, private val follows:
         val left = tp?.left ?: 0f
         fun px(r: FloatArray) = FloatArray(r.size) { i -> r[i] * scale + if (i % 2 == 0) left else 0f }
         val edge = on.edge?.let { HitTest.Edge(it.x * scale + left, it.top * scale, it.foot * scale, it.left) }
-        return Voice.Part(px(on.lines), px(on.word), px(on.fresh), edge) { screen.topOf(page) ?: Float.NaN }
+        return Voice.Part(page, px(on.lines), px(on.word), px(on.fresh), edge) { screen.topOf(page) ?: Float.NaN }
     }
 
     /** Scrolled text: moved so the row read stands where it should. Asked at every tick, so a page that was not here yet is no end of it. */
@@ -167,10 +192,19 @@ internal class VoiceMarks(private val screen: ReaderScreen, private val follows:
         try { return screen.page.follow(-by) } finally { moves = false }
     }
 
-    private companion object {
+    internal companion object {
+        /** Nothing of the page is read: a row of no height at its top. */
+        private val TO_COME = HitTest.Edge(0f, 0f, 0f, false)
+
+        /** Whether page `p` is read to its end when the voice has read up to `at`. */
+        fun readTo(p: Page, at: Place): Boolean = at.chapter > p.chapter || at.chapter == p.chapter && p.end.let { it != null && at >= it }
+
+        /** Where what is not read yet begins on page `p`, null for nowhere: as `known` has it, else all of the page or none by its place. */
+        fun standing(p: Page, at: Place, known: Voice.Part?): HitTest.Edge? = if (known != null) known.edge else if (readTo(p, at)) null else TO_COME
+
         /** Nothing read for this long: the marks go. Shorter, and a pause between chapters would flash the page. */
-        const val NOTHING_MS = 4000L
+        private const val NOTHING_MS = 4000L
         /** The voice is on from the word before when it is no further than so many words: a tick may miss one. */
-        const val WORDS_ON = 4
+        private const val WORDS_ON = 4
     }
 }

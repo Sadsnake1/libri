@@ -55,8 +55,8 @@ class PaperParams(val page: Int, val dark: Boolean, val layers: List<PaperLayer>
 /**
  * The paper behind every page: the page color, the paper's texture under the text, and over it the layers that stay
  * with the screen (light, gutter, vignette). Texture and veil are each baked once, off the main thread, into a
- * view-sized picture holding no page color, so a page color being slid shows at once; a turn moves the text over a
- * still sheet. Two bakes are kept (day and night); a newer bake makes an older one's result stale.
+ * view-sized picture holding no page color, so a page color being slid shows at once; a turn moves the whole sheet
+ * under a still veil. Two bakes are kept (day and night); a newer bake makes an older one's result stale.
  */
 class PaperPainter(private val work: Work) {
     var page: Int = Color.WHITE
@@ -77,9 +77,12 @@ class PaperPainter(private val work: Work) {
     /** `back` is the texture of the sheet's back: the front's own picture on every paper whose back looks the same. */
     private class Baked(val key: Key, val texture: Bitmap?, val veil: Bitmap?, val height: Height? = null, val back: Bitmap? = texture) {
         /** The back's texture to draw through a mesh (the Curl). */
-        val mesh: BitmapShader? by lazy(LazyThreadSafetyMode.NONE) {
-            back?.let { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { filterMode = BitmapShader.FILTER_MODE_LINEAR } }
-        }
+        val mesh: BitmapShader? by lazy(LazyThreadSafetyMode.NONE) { of(back) }
+        /** The front's, for a leaf that curls with a part of its text faint. */
+        val front: BitmapShader? by lazy(LazyThreadSafetyMode.NONE) { if (texture === back) mesh else of(texture) }
+
+        private fun of(b: Bitmap?) =
+            b?.let { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { filterMode = BitmapShader.FILTER_MODE_LINEAR } }
     }
 
     private var shown: Baked? = null
@@ -267,6 +270,9 @@ class PaperPainter(private val work: Work) {
 
     /** The back's texture of the paper drawn now, with no page color, to draw through a mesh; null on a plain page. */
     val mesh: BitmapShader? get() = shown?.takeIf { fits(it) }?.mesh
+
+    /** The front's texture likewise. */
+    val front: BitmapShader? get() = shown?.takeIf { fits(it) }?.front
 
     /** Whether the paper now is ready to draw: plain, or baked. */
     val ready: Boolean get() = layers.isEmpty() || shown?.key?.of(layers, dark) == true

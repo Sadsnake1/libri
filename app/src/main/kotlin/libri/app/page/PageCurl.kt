@@ -162,13 +162,13 @@ internal class PageCurl(private val work: Work, private val redraw: () -> Unit) 
     }
 
     /** Draws the turning page's flat part from its picture, cut along the fold, no clip; nothing with no picture. */
-    fun drawFlat(canvas: Canvas, page: Any, content: Int, stamp: Int, width: Int, height: Int) {
+    fun drawFlat(canvas: Canvas, page: Any, content: Int, stamp: Int, width: Int, height: Int, faint: FaintLeaf?) {
         val picture = flatPicture(page, content, stamp, width, height) ?: return
         val w = width.toFloat()
         val h = height.toFloat()
         val n = FoldCut.flat(nx, ny, d0, w, h, flatPoints)
         if (n < 3) return
-        flatPaint.shader = picture
+        flatPaint.shader = faint?.over(picture) ?: picture
         canvas.drawVertices(Canvas.VertexMode.TRIANGLE_FAN, n * 2, flatPoints, 0, flatPoints, 0, null, 0, null, 0, 0, flatPaint)
         flatPaint.shader = null
     }
@@ -204,9 +204,9 @@ internal class PageCurl(private val work: Work, private val redraw: () -> Unit) 
 
     /**
      * Draws the bend and its shadows over the flat parts, the page's back with its paper's `texture`. On a `dark` page the
-     * shadow is a faint light.
+     * shadow is a faint light. `faint`: what of its front is not read yet; the back shows its text too weakly for that.
      */
-    fun draw(canvas: Canvas, page: Any, content: Int, width: Int, height: Int, paper: Int, texture: BitmapShader?, dark: Boolean) {
+    fun draw(canvas: Canvas, page: Any, content: Int, width: Int, height: Int, paper: Int, texture: BitmapShader?, dark: Boolean, faint: FaintLeaf?) {
         if (sMax <= 0f) return
         val from = max(0f, sMin)
         val bend = PI_F * r
@@ -221,9 +221,9 @@ internal class PageCurl(private val work: Work, private val redraw: () -> Unit) 
         // An older still is fine for the bend, but not one on another page color: plain paper until the new still comes.
         val picture = pictureFor(page, content, width, height)?.takeIf { colorOf(page) == paper }
         val frontTo = min(sMax, HALF_PI * r)
-        if (frontTo > from + 0.25f) strip(canvas, from, frontTo, false, picture, paper, texture, dark)
+        if (frontTo > from + 0.25f) strip(canvas, from, frontTo, false, picture, paper, texture, dark, faint)
         val backFrom = max(from, HALF_PI * r)
-        if (sMax > backFrom + 0.25f) strip(canvas, backFrom, sMax, true, picture, paper, texture, dark)
+        if (sMax > backFrom + 0.25f) strip(canvas, backFrom, sMax, true, picture, paper, texture, dark, null)
         canvas.restore()
     }
 
@@ -317,7 +317,8 @@ internal class PageCurl(private val work: Work, private val redraw: () -> Unit) 
      * One strip of the bend from `from` to `to`: the front (the picture, shaded) or the back (shaded paper with its
      * texture, the picture faintly through it, and the highlight).
      */
-    private fun strip(canvas: Canvas, from: Float, to: Float, back: Boolean, picture: BitmapShader?, paper: Int, texture: BitmapShader?, dark: Boolean) {
+    private fun strip(canvas: Canvas, from: Float, to: Float, back: Boolean, picture: BitmapShader?, paper: Int, texture: BitmapShader?, dark: Boolean,
+        faint: FaintLeaf?) {
         columns(from, to, true)
         var n = 0
         val bend = PI_F * r
@@ -373,12 +374,12 @@ internal class PageCurl(private val work: Work, private val redraw: () -> Unit) 
         if (back || picture == null) canvas.drawVertices(mode, count, verts, 0, null, 0, paperColors, 0, null, 0, 0, plain)
         // The front's picture has its paper in it; the back's, faint, does not bring enough of it.
         if (texture != null && (back || picture == null)) through(canvas, texture, count, grainColors)
-        if (picture != null) through(canvas, picture, count, inkColors)
+        if (picture != null) through(canvas, faint?.over(picture) ?: picture, count, inkColors)
         if (back) canvas.drawVertices(mode, count, verts, 0, null, 0, glowColors, 0, null, 0, 0, plain)
     }
 
     /** Draws `picture` through the strip's mesh, each column in its color. */
-    private fun through(canvas: Canvas, picture: BitmapShader, count: Int, colors: IntArray) {
+    private fun through(canvas: Canvas, picture: Shader, count: Int, colors: IntArray) {
         textured.shader = picture
         canvas.drawVertices(Canvas.VertexMode.TRIANGLE_STRIP, count, verts, 0, texs, 0, colors, 0, null, 0, 0, textured)
         textured.shader = null

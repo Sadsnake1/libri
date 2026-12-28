@@ -712,7 +712,7 @@ class ReaderScreen(
         return null
     }
 
-    private fun samePage(a: Page?, b: Page): Boolean = a != null && a.chapter == b.chapter && a.index == b.index && a.place == b.place
+    internal fun samePage(a: Page?, b: Page): Boolean = a != null && a.chapter == b.chapter && a.index == b.index && a.place == b.place
 
     /** The book's language, for the dictionary and Translate. */
     internal val bookLanguage: String get() = textLanguage.ifBlank { book.language }

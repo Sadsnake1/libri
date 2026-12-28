@@ -14,7 +14,7 @@ class VoiceInkTest {
     private var calm = false
     private val ink = VoiceInk { calm }
 
-    private fun voice(inks: Boolean = true, cameOn: Boolean = true) = Voice(emptyList(), inks, cameOn)
+    private fun voice(inks: Boolean = true, cameOn: Boolean = true) = Voice(emptyList(), inks, cameOn) { null }
 
     /** The strength left of the text to come and of a word coming in. */
     private fun stands(now: Long, ahead: Float, word: Float) {
@@ -53,13 +53,6 @@ class VoiceInkTest {
         assertNotNull(ink.voice)
         assertFalse(ink.settle(4450))
         assertNull(ink.voice)
-    }
-
-    @Test fun aLeafThatCurlsLeavesThePageWholeAndItComesInAfter() {
-        ink.show(voice(), 1000, false)
-        ink.hidden(2000)
-        stands(2000, 1f, 1f)
-        stands(2300, 0.30f, 1f)
     }
 
     @Test fun withNoMotionTheStrengthsAreTheSame() {
